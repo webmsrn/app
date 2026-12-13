@@ -1,0 +1,2554 @@
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import {
+  ArrowLeft,
+  HeartHandshake,
+  Trophy,
+  Lock,
+  Unlock,
+  KeyRound,
+  Users,
+  CheckCircle2,
+  Sparkles,
+  MessageCircle,
+  RefreshCw,
+  LogOut,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Send,
+  X,
+  Check,
+  Clock,
+  Home,
+  User,
+  History,
+  GitCompareArrows,
+  ChevronRight,
+  ChevronDown,
+  FileSpreadsheet,
+  AlertTriangle,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import {
+  Student,
+  StudentPinSourceType,
+  SiblingSecurityMode,
+  StudentTarbiyahRecord,
+  TarbiyahCycle,
+  TarbiyahQuestion,
+  TarbiyahCadenceBucketKey,
+  CentralUsthad,
+  verifyStrictStudentPin,
+  getPasswordFieldMetaMl,
+  getEffectiveStudentPinInfo,
+  evaluateParentEntryLockStatus,
+  getLocalTodayYmd,
+  isClassApplicableToTarbiyahCycle,
+  isTarbiyahParentQuestion,
+  computeTarbiyahQuestionMaxPoints,
+  evaluateTarbiyahPortalVisibility,
+  evaluateTarbiyahResultPublished,
+} from "../types";
+import {
+  HUB_KEYS,
+  normalizeHubClass,
+  normalizeHubDivision,
+  sanitizeStudentRecord,
+  loadCentralUsthads,
+} from "../utils/centralHubSync";
+import { renderQuestionInputWidget } from "./TarbiyahManager";
+import { TarbiyahBonusToggle, TarbiyahWidgetFeedbackMeta } from "./tarbiyah/TarbiyahWidgets";
+import { ParentProgramCalendarPanel } from "./tarbiyah/ParentProgramCalendarPanel";
+import { ParentTarbiyahSwipeDeck } from "./tarbiyah/ParentTarbiyahSwipeDeck";
+import {
+  TarbiyahFloatingParticle,
+  TarbiyahFlyingParticles,
+} from "./tarbiyah/TarbiyahGamifiedOverlay";
+import {
+  isTarbiyahSfxMuted,
+  playTarbiyahPointSound,
+  playTarbiyahVictoryFanfare,
+  prefersReducedMotion,
+  setTarbiyahSfxMuted,
+  triggerTarbiyahHaptic,
+} from "../utils/tarbiyahGamifiedFeedback";
+import {
+  loadTarbiyahV2Store,
+  persistTarbiyahV2Store,
+} from "../utils/tarbiyahStore";
+import {
+  scrubRecordForParentView,
+} from "../utils/tarbiyahEngine";
+import {
+  ALL_TARBIYAH_CADENCE_BUCKETS,
+  getQuestionCadenceBucket,
+  isPeriodicBucket,
+  getCadenceShortMl,
+  formatPeriodKeyMl,
+  resolveActivePeriodKeyForQuestion,
+  mergeSidePeriodSubmission,
+  evaluateParentCategorySubmitLock,
+  computeTarbiyahHomePrioritySummary,
+  resolveParentCadenceUrgentCountdown,
+  partitionQuestionsByPendingPriority,
+  buildParentProgramDayCalendar,
+  computeQuestionBaseMaxPoints,
+  computeQuestionBonusMaxPoints,
+} from "../utils/tarbiyahCadence";
+import {
+  buildDemoParentDirectory,
+  buildDemoParentStudentPayload,
+  saveDemoParentTarbiyahSubmission,
+} from "../utils/demoMadrasaSandbox";
+import { triggerCelebration, sortClassNames } from "../utils/tarbiyahCelebration";
+import LiveCountdownTimer from "./LiveCountdownTimer";
+import { SavingButtonContent } from "./SavingProgressLabel";
+import ConfirmModal, { ConfirmDialogOptions } from "./ConfirmModal";
+import PortalLoadingSkeleton, { InlineLoginSpinner } from "./PortalLoadingSkeleton";
+import { formatDeadlineDisplayMl } from "../utils/deadlineTime";
+import { getSheetsAccessToken } from "../services/googleAuth";
+import {
+  loadSheetsConfig,
+  pullFullWorkspaceFromSheet,
+  upsertSingleTarbiyahRecordToSheet,
+  appendPatchEntryToSheet,
+  FullSheetWorkspaceSnapshot,
+} from "../services/googleSheetsDb";
+
+export type ParentPortalTab = "home" | "tarbiyah" | "profile";
+
+interface DirectoryStudentItem {
+  id: string;
+  name: string;
+  division: string;
+  rollNo?: string | number;
+  hasCustomPin?: boolean;
+}
+
+interface MadrasaHeaderMeta {
+  madrasaName: string;
+  madrasaPlace: string;
+  madrasaRegNo: string;
+  madrasaWhatsapp: string;
+  academicYear: string;
+}
+
+interface TarbiyahCyclePayload extends Partial<TarbiyahCycle> {
+  record: StudentTarbiyahRecord | null;
+  isParentWindowOpen?: boolean;
+  isPostSubmitLocked?: boolean;
+  hasPostSubmitUnlock?: boolean;
+  isPublishedBySadar?: boolean;
+  portalVisibilityStatus?: "hidden" | "upcoming" | "visible" | "archived";
+  classStats?: {
+    totalStudents: number;
+    evaluatedCount: number;
+    highestScore: number;
+    averagePercentage: number;
+  };
+}
+
+interface ScopedStudentPayload {
+  student: {
+    id: string;
+    name: string;
+    classLevel: string;
+    division: string;
+    rollNo?: string | number;
+    admissionNumber?: string;
+    fatherName?: string;
+    gender?: "Male" | "Female";
+    hasCustomPin?: boolean;
+    phoneMasked?: string;
+    pinResetRequest?: {
+      newPin: string;
+      requestedAt: string;
+      status: "pending" | "approved" | "rejected";
+      reviewedAt?: string;
+      reviewedBy?: string;
+    };
+  };
+  tarbiyah: TarbiyahCyclePayload | null;
+  tarbiyahCycles?: TarbiyahCyclePayload[];
+  adminLinkedSiblings: Array<{
+    id: string;
+    name: string;
+    classLevel: string;
+    division: string;
+    rollNo?: string | number;
+  }>;
+}
+
+interface ParentTarbiyahOutboxItem {
+  id: string;
+  studentId: string;
+  cycleId: string;
+  cadence: TarbiyahCadenceBucketKey;
+  targetPeriodKey?: string;
+  classLevel: string;
+  record: StudentTarbiyahRecord;
+  createdAt: string;
+}
+
+interface ParentPortalProps {
+  instId?: string;
+  defaultMadrasaId?: string;
+  onBackToLanding?: () => void;
+}
+
+function getParentTarbiyahOutboxKey(instKey: string, studentId: string): string {
+  return `parent_tarbiyah_outbox_${instKey}_${studentId}`;
+}
+
+function readParentOutboxesForStudent(instKey: string, studentId: string): ParentTarbiyahOutboxItem[] {
+  try {
+    const raw = localStorage.getItem(getParentTarbiyahOutboxKey(instKey, studentId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveParentOutboxItem(instKey: string, item: ParentTarbiyahOutboxItem): void {
+  try {
+    const existing = readParentOutboxesForStudent(instKey, item.studentId).filter(
+      (i) => !(i.cycleId === item.cycleId && i.cadence === item.cadence)
+    );
+    existing.push(item);
+    localStorage.setItem(getParentTarbiyahOutboxKey(instKey, item.studentId), JSON.stringify(existing));
+  } catch {}
+}
+
+function removeParentOutboxItem(
+  instKey: string,
+  studentId: string,
+  cycleId: string,
+  cadence: TarbiyahCadenceBucketKey
+): void {
+  try {
+    const next = readParentOutboxesForStudent(instKey, studentId).filter(
+      (i) => !(i.cycleId === cycleId && i.cadence === cadence)
+    );
+    if (next.length === 0) {
+      localStorage.removeItem(getParentTarbiyahOutboxKey(instKey, studentId));
+    } else {
+      localStorage.setItem(getParentTarbiyahOutboxKey(instKey, studentId), JSON.stringify(next));
+    }
+  } catch {}
+}
+
+function normalizePhone10(raw?: string): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function buildStudentPayloadFromRaw(
+  studentObj: Student,
+  allStudents: Student[],
+  cyclesList: TarbiyahCycle[],
+  siblingSecurityMode: SiblingSecurityMode
+): ScopedStudentPayload {
+  const cls = normalizeHubClass(studentObj.classLevel);
+  const today = getLocalTodayYmd();
+
+  const visibleCycles: TarbiyahCyclePayload[] = cyclesList
+    .map((tc): TarbiyahCyclePayload | null => {
+      if (!tc || tc.isArchived || tc.status === "draft") return null;
+      if (!isClassApplicableToTarbiyahCycle(tc, cls)) return null;
+      const visEval = evaluateTarbiyahPortalVisibility(tc);
+      if (visEval.status === "hidden") return null;
+
+      const rawRec = tc.records?.[cls]?.[studentObj.id] || null;
+      const lockEval = evaluateParentEntryLockStatus(tc, cls, studentObj.id, today);
+      const pubEval = evaluateTarbiyahResultPublished(tc);
+      const isPublished = pubEval.isPublished;
+      const isInvited = visEval.status === "visible" && !lockEval.isLocked;
+      const hasSubmitted = Boolean(rawRec?.parentVerified);
+      if (!isPublished && !isInvited && !hasSubmitted && visEval.status !== "upcoming") return null;
+
+      const scrubbedRec = rawRec
+        ? scrubRecordForParentView(tc, rawRec)
+        : null;
+
+      // Compute classStats safely without leaking private student identities
+      const allClsRecs = Object.values(tc.records?.[cls] || {}).filter(Boolean);
+      const parentSubmittedCount = allClsRecs.filter((r) => r.parentVerified).length;
+      const highestScore = allClsRecs.reduce(
+        (max, r) => Math.max(max, Number(r.totalScore || 0)),
+        0
+      );
+      const averagePercentage =
+        allClsRecs.length > 0
+          ? Math.round(
+              allClsRecs.reduce((sum, r) => sum + Number(r.percentage || 0), 0) /
+                allClsRecs.length
+            )
+          : 0;
+
+      return {
+        ...tc,
+        records: undefined,
+        record: scrubbedRec,
+        isParentWindowOpen: !lockEval.isLocked,
+        hasPostSubmitUnlock: lockEval.unlockSource === "student_override",
+        isPublishedBySadar: isPublished,
+        portalVisibilityStatus:
+          visEval.status === "ended" ? "archived" : visEval.status,
+        classStats: {
+          totalStudents: allClsRecs.length,
+          evaluatedCount: parentSubmittedCount,
+          highestScore,
+          averagePercentage,
+        },
+      };
+    })
+    .filter((c): c is TarbiyahCyclePayload => Boolean(c));
+
+  const myPhone10 = normalizePhone10(studentObj.phone);
+  const adminLinkedSiblings = allStudents
+    .filter((other) => {
+      if (!other || other.id === studentObj.id || other.isActive === false) return false;
+      if (studentObj.familyId && other.familyId && other.familyId === studentObj.familyId) {
+        return true;
+      }
+      if (siblingSecurityMode === "admin_linked_only") {
+        return false;
+      }
+      return Boolean(myPhone10 && normalizePhone10(other.phone) === myPhone10);
+    })
+          .map((s) => ({
+            id: s.id,
+            name: s.name,
+            classLevel: normalizeHubClass(s.classLevel),
+            division: normalizeHubDivision(s.division),
+            rollNo: s.rollNo ?? s.rollNumber ?? "",
+          }));
+
+  const phoneDigits = String(studentObj.phone || "").replace(/\D/g, "");
+  return {
+    student: {
+      id: studentObj.id,
+      name: studentObj.name,
+      classLevel: cls,
+      division: normalizeHubDivision(studentObj.division),
+      rollNo: studentObj.rollNo ?? studentObj.rollNumber ?? "",
+      admissionNumber: studentObj.admissionNumber || "",
+      fatherName: studentObj.fatherName || "",
+      gender: studentObj.gender === "Female" ? "Female" : "Male",
+      hasCustomPin: Boolean(studentObj.customPin),
+      phoneMasked: phoneDigits.length >= 4 ? `******${phoneDigits.slice(-4)}` : "",
+      pinResetRequest: studentObj.pinResetRequest,
+    },
+    tarbiyah: visibleCycles[0] || null,
+    tarbiyahCycles: visibleCycles,
+    adminLinkedSiblings,
+  };
+}
+
+export default function ParentPortal({
+  instId = "default",
+  defaultMadrasaId = "default",
+  onBackToLanding,
+}: ParentPortalProps) {
+  const urlParams = useMemo(() => {
+    if (typeof window === "undefined") {
+      return {
+        inst: instId || defaultMadrasaId,
+        classLevel: "",
+        division: "",
+        studentId: "",
+        cycle: "",
+        tab: "home" as ParentPortalTab,
+        isDemo: false,
+      };
+    }
+    const sp = new URLSearchParams(window.location.search);
+    const rawTab = (sp.get("tab") || "").trim();
+    const mappedTab: ParentPortalTab =
+      rawTab === "tarbiyah" ? "tarbiyah" : rawTab === "profile" ? "profile" : "home";
+    return {
+      inst: (sp.get("inst") || instId || defaultMadrasaId || "default").trim(),
+      classLevel: (sp.get("class") || "").trim(),
+      division: (sp.get("division") || "").trim(),
+      studentId: (sp.get("student") || "").trim(),
+      cycle: (sp.get("cycle") || "").trim(),
+      tab: mappedTab,
+      isDemo: sp.get("demo") === "true" || window.location.hash.includes("demo"),
+    };
+  }, [instId, defaultMadrasaId]);
+
+  const effectiveInstKey = urlParams.inst || "default";
+
+  const [loadingDirectory, setLoadingDirectory] = useState<boolean>(true);
+  const [directoryError, setDirectoryError] = useState<string>("");
+  const [dataSourceMode, setDataSourceMode] = useState<"sheets" | "local" | "demo">("local");
+  const [sheetsSnapshot, setSheetsSnapshot] = useState<FullSheetWorkspaceSnapshot | null>(null);
+
+  const [madrasaMeta, setMadrasaMeta] = useState<MadrasaHeaderMeta>({
+    madrasaName: "മദ്റസ പാരന്റ് പോർട്ടൽ",
+    madrasaPlace: "",
+    madrasaRegNo: "",
+    madrasaWhatsapp: "",
+    academicYear: "2025-2026",
+  });
+  const [allRawStudents, setAllRawStudents] = useState<Student[]>([]);
+  const [allRawCycles, setAllRawCycles] = useState<TarbiyahCycle[]>([]);
+  const [madrasaUsthads, setMadrasaUsthads] = useState<CentralUsthad[]>([]);
+  const [directoryClasses, setDirectoryClasses] = useState<Record<string, DirectoryStudentItem[]>>(
+    {}
+  );
+  const [studentPinSource, setStudentPinSource] = useState<StudentPinSourceType>("dob");
+  const [siblingSecurityMode, setSiblingSecurityMode] = useState<SiblingSecurityMode>("strict_family_phone");
+
+  // Selection & Login State
+  const [selectedClass, setSelectedClass] = useState<string>(
+    urlParams.classLevel ? normalizeHubClass(urlParams.classLevel) : ""
+  );
+  const [selectedDivision, setSelectedDivision] = useState<string>(urlParams.division || "All");
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(urlParams.studentId || "");
+  const [enteredPin, setEnteredPin] = useState<string>("");
+  const [showPinText, setShowPinText] = useState<boolean>(false);
+  const [loginLoading, setLoginLoading] = useState<boolean>(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  // Authenticated Parent State
+  const [linkedChildren, setLinkedChildren] = useState<Record<string, ScopedStudentPayload>>({});
+  const [activeChildId, setActiveChildId] = useState<string>("");
+  const [activeTab, setActiveTab] = useState<ParentPortalTab>(urlParams.tab || "home");
+
+  // Tarbiyah Interactive State
+  const [selectedTarbiyahCycleId, setSelectedTarbiyahCycleId] = useState<string>(
+    urlParams.cycle || ""
+  );
+  const [activeParentCadenceTab, setActiveParentCadenceTab] =
+    useState<TarbiyahCadenceBucketKey>("daily");
+  const [activeTargetPeriodKeyOverride, setActiveTargetPeriodKeyOverride] = useState<string>("");
+  const [tarScores, setTarScores] = useState<Record<string, number>>({});
+  const [tarBonusChecked, setTarBonusChecked] = useState<Record<string, boolean>>({});
+  const [tarParentName, setTarParentName] = useState<string>("");
+  const [tarDeclaration, setTarDeclaration] = useState<boolean>(false);
+  const [tarSubmitting, setTarSubmitting] = useState<boolean>(false);
+  const [isTarbiyahFocusMode, setIsTarbiyahFocusMode] = useState<boolean>(false);
+  const [gamifiedSfxMuted, setGamifiedSfxMuted] = useState<boolean>(() => isTarbiyahSfxMuted());
+  const [gamifiedHudBumpKey, setGamifiedHudBumpKey] = useState<number>(0);
+  const [tarbiyahParticles, setTarbiyahParticles] = useState<TarbiyahFloatingParticle[]>([]);
+  const particleIdRef = useRef<number>(1);
+  const [timerRefreshTick, setTimerRefreshTick] = useState<number>(0);
+
+  // Modals & Confirm
+  const [confirmOptions, setConfirmOptions] = useState<ConfirmDialogOptions | null>(null);
+  const [isResetPinOpen, setIsResetPinOpen] = useState<boolean>(false);
+  const [resetStudentId, setResetStudentId] = useState<string>("");
+  const [resetNewPin, setResetNewPin] = useState<string>("");
+  const [resetConfirmPin, setResetConfirmPin] = useState<string>("");
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetConfirmStep, setResetConfirmStep] = useState<boolean>(false);
+  const [isResettingPin, setIsResettingPin] = useState<boolean>(false);
+
+  const [isTarbiyahHistoryOpen, setIsTarbiyahHistoryOpen] = useState<boolean>(false);
+  const [isTarbiyahCompareOpen, setIsTarbiyahCompareOpen] = useState<boolean>(false);
+  const [compareBaseCycleId, setCompareBaseCycleId] = useState<string>("");
+  const [toastMsg, setToastMsg] = useState<{
+    text: string;
+    type: "success" | "error" | "info";
+  } | null>(null);
+  const [pendingOutboxList, setPendingOutboxList] = useState<ParentTarbiyahOutboxItem[]>([]);
+  const [manualSyncBusy, setManualSyncBusy] = useState<boolean>(false);
+
+  const showToast = useCallback(
+    (text: string, type: "success" | "error" | "info" = "success") => {
+      setToastMsg({ text, type });
+      setTimeout(() => {
+        setToastMsg((cur) => (cur?.text === text ? null : cur));
+      }, 4000);
+    },
+    []
+  );
+
+  const toggleGamifiedMute = () => {
+    const next = !gamifiedSfxMuted;
+    setGamifiedSfxMuted(next);
+    setTarbiyahSfxMuted(next);
+  };
+
+  const fireGamifiedWidgetFeedback = useCallback((meta: TarbiyahWidgetFeedbackMeta) => {
+    const delta = Number(meta.delta ?? 0);
+    if (delta !== 0) {
+      playTarbiyahPointSound(delta, { isMilestone: meta.isMilestone });
+    }
+    if (delta > 0) {
+      setGamifiedHudBumpKey((k) => k + 1);
+    }
+    triggerTarbiyahHaptic(meta.isMilestone ? "milestone" : "tap");
+
+    if (delta > 0 && !prefersReducedMotion()) {
+      const pid = particleIdRef.current++;
+      const x =
+        meta.x && meta.x > 0
+          ? meta.x
+          : typeof window !== "undefined"
+          ? window.innerWidth / 2
+          : 180;
+      const y =
+        meta.y && meta.y > 0
+          ? meta.y
+          : typeof window !== "undefined"
+          ? window.innerHeight * 0.45
+          : 240;
+      setTarbiyahParticles((prev) => [
+        ...prev.slice(-8),
+        { id: pid, x, y, delta, isMilestone: meta.isMilestone },
+      ]);
+      window.setTimeout(() => {
+        setTarbiyahParticles((prev) => prev.filter((p) => p.id !== pid));
+      }, 900);
+    }
+  }, []);
+
+  const hydrateDirectoryClasses = useCallback((students: Student[]) => {
+    const clsMap: Record<string, DirectoryStudentItem[]> = {};
+    students
+      .filter((s) => s && s.isActive !== false)
+      .forEach((s) => {
+        const cls = normalizeHubClass(s.classLevel);
+        if (!clsMap[cls]) clsMap[cls] = [];
+        clsMap[cls].push({
+          id: s.id,
+          name: s.name,
+          division: normalizeHubDivision(s.division),
+          rollNo: s.rollNo ?? s.rollNumber ?? "",
+          hasCustomPin: Boolean(s.customPin),
+        });
+      });
+    setDirectoryClasses(clsMap);
+    const classesSorted = sortClassNames(Object.keys(clsMap));
+    if (urlParams.classLevel) {
+      const norm = normalizeHubClass(urlParams.classLevel);
+      if (clsMap[norm]) setSelectedClass(norm);
+    } else if (classesSorted.length > 0) {
+      setSelectedClass((prev) => (prev && clsMap[prev] ? prev : classesSorted[0]));
+    }
+    if (urlParams.studentId) {
+      for (const [cName, arr] of Object.entries(clsMap)) {
+        const match = arr.find((x) => x.id === urlParams.studentId);
+        if (match) {
+          setSelectedClass(cName);
+          setSelectedStudentId(match.id);
+          break;
+        }
+      }
+    }
+  }, [urlParams.classLevel, urlParams.studentId]);
+
+  // --- LOAD DIRECTORY FROM GOOGLE SHEETS, LOCAL HUB, OR DEMO ---
+  const loadPortalDirectory = useCallback(async () => {
+    setLoadingDirectory(true);
+    setDirectoryError("");
+
+    if (urlParams.isDemo || effectiveInstKey === "demo_madrasa") {
+      const demo = buildDemoParentDirectory();
+      setDataSourceMode("demo");
+      setMadrasaMeta({
+        madrasaName: demo.madrasaMeta.madrasaName,
+        madrasaPlace: demo.madrasaMeta.madrasaPlace,
+        madrasaRegNo: demo.madrasaMeta.madrasaRegNo,
+        madrasaWhatsapp: demo.madrasaMeta.madrasaWhatsapp,
+        academicYear: demo.madrasaMeta.academicYear,
+      });
+      setAllRawStudents(demo.students);
+      setStudentPinSource("dob");
+      hydrateDirectoryClasses(demo.students);
+      setLoadingDirectory(false);
+      return;
+    }
+
+    const cfg = loadSheetsConfig();
+    if (cfg?.spreadsheetId) {
+      try {
+        const snap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+          accessToken: getSheetsAccessToken(),
+          bridgeUrl: cfg.bridgeUrl,
+        });
+        setDataSourceMode("sheets");
+        setSheetsSnapshot(snap);
+        setMadrasaMeta({
+          madrasaName: snap.meta.madrasaName || snap.spreadsheetTitle || "മദ്റസ",
+          madrasaPlace: snap.meta.madrasaPlace || "",
+          madrasaRegNo: snap.meta.madrasaRegNo || "",
+          madrasaWhatsapp: snap.meta.madrasaWhatsapp || "",
+          academicYear: snap.meta.academicYear || "2025-2026",
+        });
+        setStudentPinSource(snap.meta.studentPinSource || "dob");
+        setSiblingSecurityMode(snap.meta.siblingSecurityMode || "strict_family_phone");
+        setAllRawStudents(snap.students || []);
+        setAllRawCycles(snap.cycles || []);
+        setMadrasaUsthads(snap.usthads || []);
+        hydrateDirectoryClasses(snap.students || []);
+        setLoadingDirectory(false);
+        return;
+      } catch (err: any) {
+        setDirectoryError(
+          err?.message ||
+            "Google Sheet വായിക്കാൻ സാധിച്ചില്ല. സദർ ഉസ്താദ് ഷീറ്റ് പബ്ലിഷ് ചെയ്തതോ Apps Script Bridge ചേർത്തതോ ഉറപ്പാക്കുക."
+        );
+        setLoadingDirectory(false);
+        return;
+      }
+    }
+
+    // Same-browser local fallback
+    try {
+      const rawSt = localStorage.getItem(HUB_KEYS.STUDENTS);
+      const localStudents: Student[] = rawSt ? JSON.parse(rawSt) : [];
+      const store = loadTarbiyahV2Store(effectiveInstKey);
+      const localUsthads = loadCentralUsthads(effectiveInstKey);
+
+      setDataSourceMode("local");
+      setMadrasaMeta({
+        madrasaName: localStorage.getItem(HUB_KEYS.MADRASA_NAME) || "മദ്റസ",
+        madrasaPlace: localStorage.getItem(HUB_KEYS.MADRASA_PLACE) || "",
+        madrasaRegNo: localStorage.getItem(HUB_KEYS.MADRASA_REG_NO) || "",
+        madrasaWhatsapp: localStorage.getItem(HUB_KEYS.MADRASA_PHONE) || "",
+        academicYear: localStorage.getItem(HUB_KEYS.ACADEMIC_YEAR) || "2025-2026",
+      });
+      setStudentPinSource(
+        (localStorage.getItem("madrasa_student_pin_source") as StudentPinSourceType) || "dob"
+      );
+      setAllRawStudents(localStudents);
+      setAllRawCycles(store.cycles || []);
+      setMadrasaUsthads(localUsthads);
+      hydrateDirectoryClasses(localStudents);
+
+      if (localStudents.length === 0) {
+        setDirectoryError(
+          "മദ്റസ ഡാറ്റ ഇതുവരെ ലഭ്യമല്ല. സദർ ഉസ്താദിൽ നിന്ന് Google Sheet പോർട്ടൽ ലിങ്ക് വാങ്ങുക."
+        );
+      }
+    } catch {
+      setDirectoryError("ഡാറ്റ ലോഡ് ചെയ്യുന്നതിൽ തടസ്സമുണ്ടായി.");
+    } finally {
+      setLoadingDirectory(false);
+    }
+  }, [urlParams.isDemo, effectiveInstKey, hydrateDirectoryClasses]);
+
+  useEffect(() => {
+    void loadPortalDirectory();
+  }, [loadPortalDirectory]);
+
+  // Auto-restore sticky parent login if present
+  useEffect(() => {
+    if (loadingDirectory || activeChildId || allRawStudents.length === 0) return;
+    try {
+      const saved = localStorage.getItem(`parent_portal_session_${effectiveInstKey}`);
+      if (!saved) return;
+      const parsed = JSON.parse(saved);
+      const stu = allRawStudents.find((s) => s.id === parsed?.activeChildId && s.isActive !== false);
+      if (!stu) return;
+      const payload =
+        dataSourceMode === "demo"
+          ? (buildDemoParentStudentPayload(stu) as unknown as ScopedStudentPayload)
+          : buildStudentPayloadFromRaw(stu, allRawStudents, allRawCycles, siblingSecurityMode);
+      setLinkedChildren({ [stu.id]: payload });
+      setActiveChildId(stu.id);
+    } catch {}
+  }, [loadingDirectory, activeChildId, allRawStudents, allRawCycles, siblingSecurityMode, dataSourceMode, effectiveInstKey]);
+
+  const activeChild = useMemo(
+    () => (activeChildId ? linkedChildren[activeChildId] || null : null),
+    [linkedChildren, activeChildId]
+  );
+
+  useEffect(() => {
+    if (!activeChild) {
+      setPendingOutboxList([]);
+      return;
+    }
+    setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, activeChild.student.id));
+  }, [activeChild, effectiveInstKey]);
+
+  const visibleTarbiyahCyclesList = useMemo(() => {
+    if (!activeChild) return [];
+    if (Array.isArray(activeChild.tarbiyahCycles) && activeChild.tarbiyahCycles.length > 0) {
+      return activeChild.tarbiyahCycles;
+    }
+    return activeChild.tarbiyah ? [activeChild.tarbiyah] : [];
+  }, [activeChild]);
+
+  const activeTarbiyahCycle = useMemo(() => {
+    if (!activeChild || visibleTarbiyahCyclesList.length === 0) return null;
+    if (selectedTarbiyahCycleId) {
+      const found = visibleTarbiyahCyclesList.find((c) => c.id === selectedTarbiyahCycleId);
+      if (found) return found;
+    }
+    return visibleTarbiyahCyclesList[0] || null;
+  }, [activeChild, visibleTarbiyahCyclesList, selectedTarbiyahCycleId]);
+
+  const publishedRecurringCycles = useMemo(
+    () => visibleTarbiyahCyclesList.filter((c) => c.isPublishedBySadar),
+    [visibleTarbiyahCyclesList]
+  );
+
+  const hydrateTarbiyahDraftForPeriod = useCallback(
+    (
+      cycle: TarbiyahCyclePayload,
+      studentId: string,
+      fatherName?: string,
+      overridePk?: string
+    ) => {
+      const qs = (cycle.questions || []).filter(isTarbiyahParentQuestion);
+      const rec = cycle.record;
+      const nextScores: Record<string, number> = {};
+      const nextBonus: Record<string, boolean> = {};
+
+      qs.forEach((q) => {
+        const bucket = getQuestionCadenceBucket(q);
+        if (isPeriodicBucket(bucket)) {
+          const pk = overridePk || resolveActivePeriodKeyForQuestion(cycle as Partial<TarbiyahCycle>, q, "parent");
+          const entry = rec?.periodLogs?.parent?.[pk]?.[q.id];
+          if (entry && typeof entry.score === "number") {
+            nextScores[q.id] = entry.score;
+            if (typeof entry.bonusScore === "number" && entry.bonusScore > 0) nextBonus[q.id] = true;
+          }
+        } else {
+          if (typeof rec?.parentScores?.[q.id] === "number") {
+            nextScores[q.id] = rec.parentScores[q.id];
+          }
+          if (typeof rec?.parentBonusScores?.[q.id] === "number" && rec.parentBonusScores[q.id] > 0) {
+            nextBonus[q.id] = true;
+          }
+        }
+      });
+
+      setTarScores(nextScores);
+      setTarBonusChecked(nextBonus);
+      setTarParentName(rec?.parentEvaluatorName || fatherName || "രക്ഷിതാവ്");
+      setTarDeclaration(Boolean(rec?.parentVerified));
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!activeChild || !activeTarbiyahCycle?.id) return;
+    hydrateTarbiyahDraftForPeriod(
+      activeTarbiyahCycle,
+      activeChild.student.id,
+      activeChild.student.fatherName,
+      activeTargetPeriodKeyOverride || undefined
+    );
+  }, [
+    activeChild?.student.id,
+    activeTarbiyahCycle?.id,
+    activeTargetPeriodKeyOverride,
+    hydrateTarbiyahDraftForPeriod,
+    activeChild,
+    activeTarbiyahCycle,
+  ]);
+
+  // --- LOGIN & SIBLING LINKING ---
+  const handleParentLogin = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setLoginError(null);
+
+    if (!selectedStudentId) {
+      setLoginError("ദയവായി വിദ്യാർത്ഥിയുടെ പേര് തിരഞ്ഞെടുക്കുക.");
+      return;
+    }
+
+    const stu = allRawStudents.find((s) => s.id === selectedStudentId && s.isActive !== false);
+    if (!stu) {
+      setLoginError("വിദ്യാർത്ഥി വിവരം കണ്ടെത്താനായില്ല.");
+      return;
+    }
+
+    setLoginLoading(true);
+    await new Promise((r) => setTimeout(r, 150));
+
+    const cleanPin = enteredPin.trim();
+    if (studentPinSource !== "open_access") {
+      if (!cleanPin) {
+        setLoginError("ദയവായി വിദ്യാർത്ഥിയുടെ PIN / ജനനത്തീയതി നൽകുക.");
+        setLoginLoading(false);
+        return;
+      }
+      const isValid = verifyStrictStudentPin(stu, cleanPin, studentPinSource);
+      if (!isValid) {
+        setLoginError("നൽകിയ PIN / വിവരം ശരിയല്ല. ദയവായി വീണ്ടും പരിശോധിക്കുക.");
+        setLoginLoading(false);
+        return;
+      }
+    }
+
+    const primaryPayload =
+      dataSourceMode === "demo"
+        ? (buildDemoParentStudentPayload(stu) as unknown as ScopedStudentPayload)
+        : buildStudentPayloadFromRaw(stu, allRawStudents, allRawCycles, siblingSecurityMode);
+
+    const childrenMap: Record<string, ScopedStudentPayload> = {
+      [stu.id]: primaryPayload,
+    };
+
+    // Hydrate eligible siblings so parent can switch children without logging out
+    primaryPayload.adminLinkedSiblings.forEach((sib) => {
+      const sibRaw = allRawStudents.find((x) => x.id === sib.id);
+      if (sibRaw) {
+        childrenMap[sib.id] =
+          dataSourceMode === "demo"
+            ? (buildDemoParentStudentPayload(sibRaw) as unknown as ScopedStudentPayload)
+            : buildStudentPayloadFromRaw(sibRaw, allRawStudents, allRawCycles, siblingSecurityMode);
+      }
+    });
+
+    setLinkedChildren(childrenMap);
+    setActiveChildId(stu.id);
+    setEnteredPin("");
+    setLoginLoading(false);
+
+    try {
+      localStorage.setItem(
+        `parent_portal_session_${effectiveInstKey}`,
+        JSON.stringify({ activeChildId: stu.id })
+      );
+    } catch {}
+  };
+
+  const handleParentLogout = () => {
+    setIsTarbiyahFocusMode(false);
+    try {
+      localStorage.removeItem(`parent_portal_session_${effectiveInstKey}`);
+    } catch {}
+    setLinkedChildren({});
+    setActiveChildId("");
+    setEnteredPin("");
+    setSelectedTarbiyahCycleId("");
+    setActiveTargetPeriodKeyOverride("");
+    setTarScores({});
+    setTarBonusChecked({});
+    setTarDeclaration(false);
+    setActiveTab("home");
+    setLoginError(null);
+    showToast("പോർട്ടലിൽ നിന്ന് വിജയകരമായി പുറത്തിറങ്ങി.", "info");
+  };
+
+  const refreshParentPortalData = useCallback(async () => {
+    setTimerRefreshTick((t) => t + 1);
+    await loadPortalDirectory();
+    if (activeChildId) {
+      const stu = allRawStudents.find((s) => s.id === activeChildId);
+      if (stu) {
+        const nextPayload =
+          dataSourceMode === "demo"
+            ? (buildDemoParentStudentPayload(stu) as unknown as ScopedStudentPayload)
+            : buildStudentPayloadFromRaw(stu, allRawStudents, allRawCycles, siblingSecurityMode);
+        setLinkedChildren((prev) => ({ ...prev, [stu.id]: nextPayload }));
+      }
+    }
+    showToast("വിവരങ്ങൾ പുതുക്കി!", "info");
+  }, [loadPortalDirectory, activeChildId, allRawStudents, allRawCycles, siblingSecurityMode, dataSourceMode, showToast]);
+
+  // --- SUBMIT TARBIYAH SCORES ---
+  const executeParentTarbiyahWrite = async (
+    targetCycle: TarbiyahCyclePayload,
+    submitCadence: TarbiyahCadenceBucketKey,
+    mergedRecord: StudentTarbiyahRecord,
+    demoScores?: Record<string, number>,
+    demoBonus?: Record<string, boolean>
+  ) => {
+    if (!activeChild || !targetCycle.id) return;
+    setTarSubmitting(true);
+    const cls = normalizeHubClass(activeChild.student.classLevel);
+    const stuId = activeChild.student.id;
+
+    try {
+      if (dataSourceMode === "demo") {
+        saveDemoParentTarbiyahSubmission(
+          stuId,
+          mergedRecord.parentEvaluatorName || activeChild.student.fatherName || "രക്ഷിതാവ്",
+          demoScores || {},
+          targetCycle.id,
+          demoBonus || {},
+          submitCadence,
+          activeTargetPeriodKeyOverride || undefined
+        );
+        const rawStu = allRawStudents.find((s) => s.id === stuId);
+        if (rawStu) {
+          setLinkedChildren((prev) => ({
+            ...prev,
+            [stuId]: buildDemoParentStudentPayload(rawStu) as unknown as ScopedStudentPayload,
+          }));
+        }
+        triggerCelebration();
+        playTarbiyahVictoryFanfare();
+        setIsTarbiyahFocusMode(false);
+        showToast("🎉 അൽഹംദുലില്ലാഹ്! ഡെമോ തർബിയ്യത്ത് സമർപ്പിച്ചു.");
+        return;
+      }
+
+      // Persist locally in tarbiyahStore + linkedChildren immediately
+      const store = loadTarbiyahV2Store(effectiveInstKey);
+      const nextCycles = store.cycles.map((c) =>
+        c.id === targetCycle.id
+          ? {
+              ...c,
+              records: {
+                ...(c.records || {}),
+                [cls]: {
+                  ...(c.records?.[cls] || {}),
+                  [stuId]: mergedRecord,
+                },
+              },
+              updatedAt: new Date().toISOString(),
+            }
+          : c
+      );
+      void persistTarbiyahV2Store({
+        madrasaId: effectiveInstKey,
+        store: {
+          ...store,
+          cycles: nextCycles,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+
+      setLinkedChildren((prev) => {
+        const cur = prev[stuId];
+        if (!cur) return prev;
+        const patchCy = (cy: TarbiyahCyclePayload) =>
+          cy.id === targetCycle.id ? { ...cy, record: mergedRecord } : cy;
+        return {
+          ...prev,
+          [stuId]: {
+            ...cur,
+            tarbiyah: cur.tarbiyah ? patchCy(cur.tarbiyah) : null,
+            tarbiyahCycles: (cur.tarbiyahCycles || []).map(patchCy),
+          },
+        };
+      });
+
+      const cfg = loadSheetsConfig();
+      if (cfg?.spreadsheetId) {
+        const res = await upsertSingleTarbiyahRecordToSheet(cfg.spreadsheetId, {
+          cycleId: targetCycle.id,
+          className: cls,
+          studentId: stuId,
+          studentName: activeChild.student.name,
+          admissionNo: activeChild.student.admissionNumber,
+          record: mergedRecord,
+        });
+        if (res.ok) {
+          removeParentOutboxItem(effectiveInstKey, stuId, targetCycle.id, submitCadence);
+          setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
+          triggerCelebration();
+          playTarbiyahVictoryFanfare();
+          setIsTarbiyahFocusMode(false);
+          setActiveTargetPeriodKeyOverride("");
+          showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് Google Sheet-ലേക്ക് സേവ് ചെയ്തു.");
+          return;
+        }
+        // Save to outbox if sheet is read-only without Bridge URL
+        saveParentOutboxItem(effectiveInstKey, {
+          id: `${Date.now()}_ptar`,
+          studentId: stuId,
+          cycleId: targetCycle.id,
+          cadence: submitCadence,
+          targetPeriodKey: activeTargetPeriodKeyOverride || undefined,
+          classLevel: cls,
+          record: mergedRecord,
+          createdAt: new Date().toISOString(),
+        });
+        setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
+        setIsTarbiyahFocusMode(false);
+        showToast(
+          "ഫോണിൽ സേവ് ചെയ്തു. Google Sheet-ലേക്ക് നേരിട്ട് എഴുതാൻ മദ്റസ Apps Script Bridge ആവശ്യമാണ്.",
+          "error"
+        );
+        return;
+      }
+
+      triggerCelebration();
+      playTarbiyahVictoryFanfare();
+      setIsTarbiyahFocusMode(false);
+      showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് രേഖപ്പെടുത്തി.");
+    } catch (err: any) {
+      saveParentOutboxItem(effectiveInstKey, {
+        id: `${Date.now()}_ptar`,
+        studentId: stuId,
+        cycleId: targetCycle.id,
+        cadence: submitCadence,
+        targetPeriodKey: activeTargetPeriodKeyOverride || undefined,
+        classLevel: cls,
+        record: mergedRecord,
+        createdAt: new Date().toISOString(),
+      });
+      setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
+      showToast(err?.message || "സേവ് ചെയ്യുന്നതിൽ തടസ്സം — ഫോണിൽ സൂക്ഷിച്ചിട്ടുണ്ട്.", "error");
+    } finally {
+      setTarSubmitting(false);
+    }
+  };
+
+  const handleSubmitTarbiyahCategory = (submitCadence: TarbiyahCadenceBucketKey) => {
+    if (!activeChild || !activeTarbiyahCycle || !activeTarbiyahCycle.id) return;
+    if (!tarDeclaration) {
+      showToast("ദയവായി സത്യപ്രതിജ്ഞ ടിക്ക് ചെയ്യുക.", "error");
+      return;
+    }
+
+    const parentQs = (activeTarbiyahCycle.questions || []).filter(isTarbiyahParentQuestion);
+    const catQs = parentQs.filter((q) => getQuestionCadenceBucket(q) === submitCadence);
+    const scopedScores: Record<string, number> = {};
+    const scopedBonus: Record<string, boolean> = {};
+    catQs.forEach((q) => {
+      if (typeof tarScores[q.id] === "number") scopedScores[q.id] = tarScores[q.id];
+      if (tarBonusChecked[q.id]) scopedBonus[q.id] = true;
+    });
+
+    const merged = mergeSidePeriodSubmission({
+      questions: activeTarbiyahCycle.questions || [],
+      existingRec: activeTarbiyahCycle.record || undefined,
+      side: "parent",
+      periodBaseScores: scopedScores,
+      periodBonusChecked: scopedBonus,
+      studentMeta: {
+        studentId: activeChild.student.id,
+        studentName: activeChild.student.name,
+        classLevel: activeChild.student.classLevel,
+        division: activeChild.student.division,
+        rollNo: String(activeChild.student.rollNo || ""),
+        admissionNumber: activeChild.student.admissionNumber || "",
+      },
+      evaluatorName: tarParentName.trim() || activeChild.student.fatherName || "രക്ഷിതാവ്",
+      nowIso: new Date().toISOString(),
+      cycle: activeTarbiyahCycle as Partial<TarbiyahCycle>,
+      targetPeriodKeyOverride: activeTargetPeriodKeyOverride || undefined,
+      skippedDates: activeTarbiyahCycle.cadenceSchedules?.daily?.skippedDates,
+      skippedWeeks: activeTarbiyahCycle.cadenceSchedules?.weekly?.skippedWeeks,
+    });
+
+    const finalRecord: StudentTarbiyahRecord = {
+      ...(activeTarbiyahCycle.record || {}),
+      ...merged,
+      parentVerified: true,
+      parentEvaluatorName: tarParentName.trim() || activeChild.student.fatherName || "രക്ഷിതാവ്",
+      parentEvaluatedAt: new Date().toISOString(),
+    };
+
+    const cfg = loadSheetsConfig();
+    if (dataSourceMode !== "demo" && cfg?.spreadsheetId) {
+      setConfirmOptions({
+        title: "തർബിയ്യത്ത് സമർപ്പിക്കണോ?",
+        message: `${activeChild.student.name}-ന്റെ ${getCadenceShortMl(
+          submitCadence
+        )} തർബിയ്യത്ത് സ്കോറുകൾ മദ്റസ Google Sheet-ലേക്ക് സമർപ്പിക്കും.`,
+        confirmText: "സമർപ്പിക്കുക",
+        cancelText: "പരിശോധിക്കാം",
+        type: "success",
+        icon: "sparkles",
+        onConfirm: () => {
+          void executeParentTarbiyahWrite(
+            activeTarbiyahCycle,
+            submitCadence,
+            finalRecord,
+            scopedScores,
+            scopedBonus
+          );
+        },
+      });
+    } else {
+      void executeParentTarbiyahWrite(
+        activeTarbiyahCycle,
+        submitCadence,
+        finalRecord,
+        scopedScores,
+        scopedBonus
+      );
+    }
+  };
+
+  const handleManualOutboxSync = async () => {
+    if (!activeChild || pendingOutboxList.length === 0) return;
+    const cfg = loadSheetsConfig();
+    if (!cfg?.spreadsheetId) {
+      showToast("Google Sheet ബന്ധിപ്പിച്ചിട്ടില്ല.", "error");
+      return;
+    }
+
+    setConfirmOptions({
+      title: "ബാക്കിയുള്ള സ്കോറുകൾ സിങ്ക് ചെയ്യണോ?",
+      message: `ഫോണിൽ സൂക്ഷിച്ച ${pendingOutboxList.length} തർബിയ്യത്ത് സമർപ്പണങ്ങൾ Google Sheet-ലേക്ക് അയക്കും.`,
+      confirmText: "സിങ്ക് ചെയ്യുക",
+      cancelText: "വേണ്ട",
+      type: "info",
+      icon: "upload",
+      onConfirm: async () => {
+        setManualSyncBusy(true);
+        try {
+          for (const item of pendingOutboxList) {
+            const res = await upsertSingleTarbiyahRecordToSheet(cfg.spreadsheetId, {
+              cycleId: item.cycleId,
+              className: item.classLevel,
+              studentId: item.studentId,
+              studentName: activeChild.student.name,
+              record: item.record,
+            });
+            if (!res.ok) throw new Error("Google Sheet write ആക്സസ് ലഭ്യമല്ല.");
+            removeParentOutboxItem(effectiveInstKey, item.studentId, item.cycleId, item.cadence);
+          }
+          setPendingOutboxList([]);
+          showToast("✅ എല്ലാം Google Sheet-ലേക്ക് സിങ്ക് ചെയ്തു!");
+        } catch (err: any) {
+          showToast(err?.message || "സിങ്ക് പരാജയപ്പെട്ടു.", "error");
+        } finally {
+          setManualSyncBusy(false);
+        }
+      },
+    });
+  };
+
+  // --- PIN RESET REQUEST ---
+  const openResetPinModal = (studentIdToReset: string) => {
+    setResetStudentId(studentIdToReset);
+    setResetNewPin("");
+    setResetConfirmPin("");
+    setResetError(null);
+    setResetConfirmStep(false);
+    setIsResetPinOpen(true);
+  };
+
+  const handleConfirmPinReset = async () => {
+    setResetError(null);
+    const cleanPin = resetNewPin.trim();
+    if (!/^[a-zA-Z0-9]{4,8}$/.test(cleanPin) || cleanPin === "1234" || cleanPin === "0000") {
+      setResetError("സുരക്ഷിതമായ 4-8 അക്ക/അക്ഷര PIN നൽകുക (1234, 0000 ഒഴിവാക്കുക).");
+      return;
+    }
+    if (cleanPin !== resetConfirmPin.trim()) {
+      setResetError("പുതിയ PIN-ഉം കൺഫേം PIN-ഉം ഒരുപോലെയല്ല.");
+      return;
+    }
+
+    const submitPinReset = async () => {
+      setIsResettingPin(true);
+      try {
+        const nowIso = new Date().toISOString();
+        const cfg = loadSheetsConfig();
+        if (dataSourceMode === "sheets" && cfg?.spreadsheetId) {
+          const res = await appendPatchEntryToSheet(cfg.spreadsheetId, {
+            id: `${Date.now()}_ppin`,
+            type: "pin_reset_request",
+            targetId: resetStudentId,
+            payload: {
+              studentId: resetStudentId,
+              newPin: cleanPin,
+              requestedAt: nowIso,
+            },
+            status: "pending",
+            createdAt: nowIso,
+          });
+          if (!res.ok) {
+            throw new Error("Google Sheet-ലേക്ക് അപേക്ഷ അയക്കാൻ Apps Script Bridge ആവശ്യമാണ്.");
+          }
+        }
+        setLinkedChildren((prev) => {
+          const cur = prev[resetStudentId];
+          if (!cur) return prev;
+          return {
+            ...prev,
+            [resetStudentId]: {
+              ...cur,
+              student: {
+                ...cur.student,
+                pinResetRequest: {
+                  newPin: cleanPin,
+                  requestedAt: nowIso,
+                  status: "pending",
+                },
+              },
+            },
+          };
+        });
+        setResetConfirmStep(true);
+        showToast("PIN മാറ്റാനുള്ള അപേക്ഷ ഉസ്താദിന്റെ അംഗീകാരത്തിനായി സമർപ്പിച്ചു!");
+      } catch (err: any) {
+        setResetError(err?.message || "PIN അപേക്ഷ സമർപ്പിക്കാൻ കഴിഞ്ഞില്ല.");
+      } finally {
+        setIsResettingPin(false);
+      }
+    };
+
+    const cfg = loadSheetsConfig();
+    if (dataSourceMode === "sheets" && cfg?.spreadsheetId) {
+      setConfirmOptions({
+        title: "PIN മാറ്റാൻ അപേക്ഷ സമർപ്പിക്കണോ?",
+        message: "നിങ്ങൾ നൽകിയ പുതിയ PIN ഉസ്താദിന്റെ അംഗീകാരത്തിനായി Google Sheet-ലേക്ക് അയക്കും.",
+        confirmText: "അപേക്ഷ അയക്കുക",
+        cancelText: "വേണ്ട",
+        type: "info",
+        icon: "upload",
+        onConfirm: () => {
+          void submitPinReset();
+        },
+      });
+    } else {
+      await submitPinReset();
+    }
+  };
+
+  // =========================================================================
+  // RENDER 1: PARENT LOGIN SCREEN
+  // =========================================================================
+  if (!activeChild) {
+    const classNames = sortClassNames(Object.keys(directoryClasses));
+    const classStudents = (directoryClasses[selectedClass] || []).filter((s) =>
+      selectedDivision && selectedDivision !== "All" ? s.division === selectedDivision : true
+    );
+    const pinMeta = getPasswordFieldMetaMl(studentPinSource);
+
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between px-4 py-6">
+        <div className="max-w-md w-full mx-auto space-y-5">
+          <div className="text-center space-y-1.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center mx-auto shadow-sm">
+              <HeartHandshake className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-extrabold text-slate-900">{madrasaMeta.madrasaName}</h1>
+            <p className="text-xs text-slate-500">
+              {madrasaMeta.madrasaPlace ? `${madrasaMeta.madrasaPlace} · ` : ""}
+              പാരന്റ് & സ്റ്റുഡന്റ് തർബിയ്യത്ത് പോർട്ടൽ
+            </p>
+            {dataSourceMode === "sheets" && (
+              <p className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1 justify-center">
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Google Sheets തത്സമയ കണക്ഷൻ സജീവം</span>
+              </p>
+            )}
+          </div>
+
+          {loadingDirectory ? (
+            <PortalLoadingSkeleton variant="parent" label="വിദ്യാർത്ഥി പട്ടിക ലോഡ് ചെയ്യുന്നു..." />
+          ) : directoryError ? (
+            <div className="bg-white border border-rose-200 rounded-3xl p-6 text-center space-y-3">
+              <AlertTriangle className="w-8 h-8 text-rose-500 mx-auto" />
+              <p className="text-sm font-bold text-slate-800">{directoryError}</p>
+              <button
+                type="button"
+                onClick={() => void loadPortalDirectory()}
+                className="min-h-[44px] px-5 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+              >
+                വീണ്ടും ശ്രമിക്കുക
+              </button>
+            </div>
+          ) : (
+            <form
+              onSubmit={(e) => void handleParentLogin(e)}
+              className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xs"
+            >
+              <div>
+                <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                  ക്ലാസ്സ് തിരഞ്ഞെടുക്കുക
+                </label>
+                <select
+                  value={selectedClass}
+                  onChange={(e) => {
+                    setSelectedClass(e.target.value);
+                    setSelectedDivision("All");
+                    setSelectedStudentId("");
+                    setLoginError(null);
+                  }}
+                  className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                >
+                  <option value="">-- ക്ലാസ്സ് തിരഞ്ഞെടുക്കുക --</option>
+                  {classNames.map((cls) => (
+                    <option key={cls} value={cls}>
+                      {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                  വിദ്യാർത്ഥിയുടെ പേര്
+                </label>
+                <select
+                  value={selectedStudentId}
+                  onChange={(e) => {
+                    setSelectedStudentId(e.target.value);
+                    setLoginError(null);
+                  }}
+                  className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                >
+                  <option value="">-- കുട്ടിയെ തിരഞ്ഞെടുക്കുക --</option>
+                  {classStudents.map((stu) => (
+                    <option key={stu.id} value={stu.id}>
+                      {stu.rollNo ? `${stu.rollNo}. ` : ""}
+                      {stu.name} {stu.division ? `(${stu.division})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {selectedStudentId && studentPinSource !== "open_access" && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-extrabold text-slate-700">
+                      {pinMeta.shortFieldMl} / PIN
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => openResetPinModal(selectedStudentId)}
+                      className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      PIN മറന്നോ / മാറ്റണോ?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPinText ? "text" : "password"}
+                      value={enteredPin}
+                      onChange={(e) => {
+                        setEnteredPin(e.target.value);
+                        setLoginError(null);
+                      }}
+                      placeholder={pinMeta.exampleMl || "DOB (DD/MM/YYYY) അല്ലെങ്കിൽ PIN"}
+                      className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPinText((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
+                    >
+                      {showPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {loginError && (
+                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">
+                  {loginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginLoading || !selectedStudentId}
+                className="w-full min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition shadow-sm"
+              >
+                {loginLoading ? (
+                  <InlineLoginSpinner label="പരിശോധിക്കുന്നു..." />
+                ) : (
+                  <>
+                    <KeyRound className="w-4 h-4" />
+                    <span>പോർട്ടലിൽ പ്രവേശിക്കുക</span>
+                  </>
+                )}
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div className="max-w-md w-full mx-auto pt-6 text-center">
+          {onBackToLanding && (
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>പ്രധാന പേജിലേക്ക് മടങ്ങുക</span>
+            </button>
+          )}
+        </div>
+
+        {/* PIN Reset Request Modal on Login screen */}
+        {isResetPinOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-extrabold text-slate-900">പുതിയ PIN-ന് അപേക്ഷിക്കുക</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsResetPinOpen(false)}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              {resetConfirmStep ? (
+                <div className="space-y-3 text-center py-2">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                  <p className="text-sm font-extrabold text-slate-900">അപേക്ഷ സമർപ്പിച്ചു!</p>
+                  <p className="text-xs text-slate-600">
+                    ക്ലാസ് ഉസ്താദ് അംഗീകരിച്ചാൽ പുതിയ PIN ഉപയോഗിച്ച് പ്രവേശിക്കാം.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIsResetPinOpen(false)}
+                    className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                  >
+                    അടയ്ക്കുക
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">പുതിയ PIN (4-8 അക്കങ്ങൾ)</label>
+                    <input
+                      type="text"
+                      value={resetNewPin}
+                      onChange={(e) => setResetNewPin(e.target.value)}
+                      placeholder="ഉദാ: 4589"
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">PIN വീണ്ടും നൽകുക</label>
+                    <input
+                      type="text"
+                      value={resetConfirmPin}
+                      onChange={(e) => setResetConfirmPin(e.target.value)}
+                      placeholder="വീണ്ടും നൽകുക"
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                    />
+                  </div>
+                  {resetError && <p className="text-rose-600 font-bold">{resetError}</p>}
+                  <button
+                    type="button"
+                    disabled={isResettingPin}
+                    onClick={() => void handleConfirmPinReset()}
+                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white font-extrabold cursor-pointer"
+                  >
+                    {isResettingPin ? "സമർപ്പിക്കുന്നു..." : "അപേക്ഷ അയക്കുക"}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <ConfirmModal
+          isOpen={Boolean(confirmOptions)}
+          options={confirmOptions}
+          onClose={() => setConfirmOptions(null)}
+          lang="ml"
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // RENDER 2: AUTHENTICATED PARENT PORTAL
+  // =========================================================================
+  const openTarCards = visibleTarbiyahCyclesList
+    .map((cycle) => {
+      const lockEval = evaluateParentEntryLockStatus(
+        cycle as Partial<TarbiyahCycle>,
+        activeChild.student.classLevel,
+        activeChild.student.id
+      );
+      const evalInfo = computeTarbiyahHomePrioritySummary(
+        cycle as Partial<TarbiyahCycle>,
+        cycle.record,
+        activeChild.student.id,
+        Date.now()
+      );
+      return { cycle, evalInfo, lockEval };
+    })
+    .filter((item) => item.evalInfo.isOpenNow && !item.lockEval.isLocked);
+
+  const tabs: { id: ParentPortalTab; label: string; icon: any }[] = [
+    { id: "home", label: "ഹോം", icon: Home },
+    { id: "tarbiyah", label: "തർബിയ്യത്ത്", icon: HeartHandshake },
+    { id: "profile", label: "പ്രൊഫൈൽ", icon: User },
+  ];
+
+  const classUsthad =
+    madrasaUsthads.find(
+      (u) =>
+        normalizeHubClass(u.classLevel) === normalizeHubClass(activeChild.student.classLevel) &&
+        (!u.division || u.division === "All" || u.division === activeChild.student.division)
+    ) || madrasaUsthads[0];
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col pb-24 md:pb-10">
+      <TarbiyahFlyingParticles particles={tarbiyahParticles} />
+
+      {/* TOP HEADER */}
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
+        <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBackToLanding && (
+              <button
+                type="button"
+                onClick={onBackToLanding}
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold text-emerald-700 truncate">
+                {madrasaMeta.madrasaName}
+              </p>
+              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                {activeChild.student.name}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {Object.keys(linkedChildren).length > 1 && (
+              <select
+                value={activeChild.student.id}
+                onChange={(e) => {
+                  setActiveChildId(e.target.value);
+                  setActiveTargetPeriodKeyOverride("");
+                }}
+                className="min-h-[38px] px-2.5 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-extrabold text-emerald-900 outline-none cursor-pointer"
+              >
+                {(Object.values(linkedChildren) as ScopedStudentPayload[]).map((ch) => (
+                  <option key={ch.student.id} value={ch.student.id}>
+                    {ch.student.name} ({ch.student.classLevel})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void refreshParentPortalData()}
+              className="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">പുതുക്കുക</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleParentLogout}
+              className="min-h-[38px] px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ലോഗൗട്ട്</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* FLOATING TOAST */}
+      {toastMsg && (
+        <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 left-4 sm:left-auto z-50 max-w-sm">
+          <div
+            className={`p-3.5 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 text-white shadow-xl border ${
+              toastMsg.type === "error"
+                ? "bg-rose-600 border-rose-500"
+                : toastMsg.type === "info"
+                ? "bg-slate-900 border-slate-700"
+                : "bg-emerald-600 border-emerald-500"
+            }`}
+          >
+            <span>{toastMsg.text}</span>
+            <button
+              type="button"
+              onClick={() => setToastMsg(null)}
+              className="p-1 rounded-lg hover:bg-white/15 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MAIN CONTENT */}
+      <main className="max-w-5xl mx-auto w-full px-3.5 sm:px-6 pt-4 space-y-4 flex-1">
+        {/* DESKTOP TABS */}
+        <div className="hidden md:flex bg-white border border-slate-200 rounded-2xl p-2 shadow-2xs items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            {tabs.map((t) => {
+              const Icon = t.icon;
+              const isCur = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition ${
+                    isCur ? "bg-emerald-600 text-white shadow-2xs" : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-xs font-bold text-slate-500 px-2">
+            {activeChild.student.classLevel} · ഡിവിഷൻ {activeChild.student.division}
+          </div>
+        </div>
+
+        {/* PENDING OUTBOX ALERT */}
+        {pendingOutboxList.length > 0 && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-amber-950">
+              {pendingOutboxList.length} തർബിയ്യത്ത് സമർപ്പണം Google Sheet-ലേക്ക് സിങ്ക് ചെയ്യാൻ ബാക്കിയാണ്.
+            </span>
+            <button
+              type="button"
+              disabled={manualSyncBusy}
+              onClick={() => void handleManualOutboxSync()}
+              className="min-h-[38px] px-3.5 rounded-xl bg-amber-600 text-white font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${manualSyncBusy ? "animate-spin" : ""}`} />
+              <span>ഇപ്പോൾ സിങ്ക് ചെയ്യുക</span>
+            </button>
+          </div>
+        )}
+
+        {/* ==================== TAB: HOME ==================== */}
+        {activeTab === "home" && (
+          <div className="space-y-4">
+            <div className="bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-900 rounded-3xl p-5 sm:p-6 text-white shadow-md">
+              <p className="text-[11px] font-bold text-emerald-200 uppercase tracking-wider">
+                പാരന്റ് തർബിയ്യത്ത് ഡാഷ്ബോർഡ്
+              </p>
+              <h2 className="text-lg sm:text-xl font-extrabold mt-1">
+                അസ്സലാമു അലൈക്കും, {activeChild.student.fatherName || "രക്ഷിതാവ്"}
+              </h2>
+              <p className="text-xs text-emerald-100/85 mt-1">
+                {activeChild.student.name} · {activeChild.student.classLevel} (ഡിവിഷൻ{" "}
+                {activeChild.student.division}) · അധ്യയന വർഷം {madrasaMeta.academicYear}
+              </p>
+            </div>
+
+            {openTarCards.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {openTarCards.map(({ cycle: openTarCycle, evalInfo }) => {
+                  const openDeadline = openTarCycle.parentDeadline || openTarCycle.endDate;
+                  const primaryCad = evalInfo.openCadences[0] || "daily";
+                  const urgentCd = resolveParentCadenceUrgentCountdown(
+                    openTarCycle as Partial<TarbiyahCycle>,
+                    primaryCad,
+                    openTarCycle.questions || [],
+                    null,
+                    openDeadline
+                  );
+                  return (
+                    <div
+                      key={openTarCycle.id || openTarCycle.title}
+                      className="bg-emerald-50/90 border-2 border-emerald-400 rounded-2xl p-5 space-y-3 shadow-sm"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                          <HeartHandshake className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 block">
+                            ഇപ്പോൾ തുറന്നത് · {getCadenceShortMl(primaryCad)}
+                          </span>
+                          <h4 className="font-extrabold text-sm text-emerald-950 truncate">
+                            {openTarCycle.title || "തർബിയ്യത്ത് വിലയിരുത്തൽ"}
+                          </h4>
+                          <p className="text-xs text-emerald-800">
+                            {evalInfo.openPendingCount > 0
+                              ? `${evalInfo.openPendingCount} ചോദ്യങ്ങൾ രേഖപ്പെടുത്താനുണ്ട്`
+                              : "തർബിയ്യത്ത് രേഖപ്പെടുത്താൻ തുറന്നിരിക്കുന്നു"}
+                          </p>
+                        </div>
+                      </div>
+
+                      {urgentCd.targetIso && (
+                        <LiveCountdownTimer
+                          refreshNonce={timerRefreshTick}
+                          target={urgentCd.targetIso}
+                          label={urgentCd.labelMl}
+                          variant="cards"
+                          tone="emerald"
+                          expiredLabel="സമയം അവസാനിച്ചു"
+                          refreshLabel="റീഫ്രഷ്"
+                          onRefresh={() => void refreshParentPortalData()}
+                        />
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (openTarCycle.id) setSelectedTarbiyahCycleId(openTarCycle.id);
+                          if (evalInfo.openCadences[0]) {
+                            setActiveParentCadenceTab(evalInfo.openCadences[0]);
+                          }
+                          setActiveTab("tarbiyah");
+                          setIsTarbiyahFocusMode(true);
+                        }}
+                        className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        <HeartHandshake className="w-4 h-4" />
+                        <span>ഇപ്പോൾ രേഖപ്പെടുത്തുക</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-3xl p-6 text-center space-y-2">
+                <ShieldCheck className="w-9 h-9 text-emerald-600 mx-auto" />
+                <h4 className="text-sm font-extrabold text-slate-900">
+                  നിലവിൽ പെൻഡിംഗ് തർബിയ്യത്ത് ടാസ്കുകളില്ല
+                </h4>
+                <p className="text-xs text-slate-500">
+                  പുതിയ തർബിയ്യത്ത് ടേമോ ഫലപ്രഖ്യാപനമോ മദ്റസയിൽ നിന്ന് പ്രസിദ്ധീകരിക്കുമ്പോൾ ഇവിടെ കാണാവുന്നതാണ്.
+                </p>
+                {visibleTarbiyahCyclesList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("tarbiyah")}
+                    className="mt-2 min-h-[42px] px-5 rounded-xl bg-slate-900 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    തർബിയ്യത്ത് വിവരങ്ങൾ കാണുക
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Published Tarbiyah Cards */}
+            {publishedRecurringCycles.length > 0 && (
+              <div className="space-y-2.5">
+                <h3 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                  പ്രസിദ്ധീകരിച്ച തർബിയ്യത്ത് ഫലങ്ങൾ
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {publishedRecurringCycles.map((cy) => {
+                    const r = cy.record;
+                    return (
+                      <div
+                        key={cy.id}
+                        className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-extrabold text-slate-900 truncate">{cy.title}</p>
+                          <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                            സ്കോർ: {r?.totalScore ?? 0} / {r?.maxTotalScore ?? 0} ({r?.percentage ?? 0}%)
+                            {r?.rank ? ` · റാങ്ക് #${r.rank}` : ""}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (cy.id) setSelectedTarbiyahCycleId(cy.id);
+                            setActiveTab("tarbiyah");
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold cursor-pointer shrink-0"
+                        >
+                          കാണുക
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== TAB: TARBIYAH ==================== */}
+        {activeTab === "tarbiyah" && (() => {
+          const tc = activeTarbiyahCycle;
+          if (!tc || visibleTarbiyahCyclesList.length === 0) {
+            return (
+              <div className="bg-white rounded-2xl p-8 border border-slate-200 text-center space-y-3">
+                <HeartHandshake className="w-10 h-10 text-emerald-600 mx-auto" />
+                <h3 className="text-sm font-extrabold text-slate-900">തർബിയ്യത്ത് വിവരങ്ങൾ സജ്ജമായിട്ടില്ല</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  നിലവിൽ ഈ അധ്യയന വർഷത്തെ തർബിയ്യത്ത് മൂല്യനിർണ്ണയം മദ്റസയിൽ നിന്ന് ആരംഭിച്ചിട്ടില്ല.
+                </p>
+              </div>
+            );
+          }
+
+          const rec = tc.record;
+          const pubEval = evaluateTarbiyahResultPublished(tc as Partial<TarbiyahCycle>);
+          const isPublishedBySadar = tc.isPublishedBySadar === true || pubEval.isPublished;
+          const showTeacherMarks = pubEval.showTeacherMarks;
+          const showQuestionBreakdown = pubEval.showQuestionBreakdown;
+          const parentTarbiyahQuestions = (tc.questions || []).filter(isTarbiyahParentQuestion);
+          const cadencesPresent = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) =>
+            parentTarbiyahQuestions.some((q) => getQuestionCadenceBucket(q) === b)
+          );
+          const curCad: TarbiyahCadenceBucketKey = cadencesPresent.includes(activeParentCadenceTab)
+            ? activeParentCadenceTab
+            : cadencesPresent[0] || "daily";
+
+          const lockEval = evaluateParentEntryLockStatus(
+            tc as Partial<TarbiyahCycle>,
+            activeChild.student.classLevel,
+            activeChild.student.id
+          );
+          const catEval = evaluateParentCategorySubmitLock(
+            tc as Partial<TarbiyahCycle>,
+            parentTarbiyahQuestions,
+            rec,
+            activeChild.student.id,
+            curCad,
+            Date.now(),
+            lockEval.isLocked
+          );
+
+          const catQuestions = parentTarbiyahQuestions.filter(
+            (q) => getQuestionCadenceBucket(q) === curCad
+          );
+          const { pendingPriority, completedCurrent, lockedOrClosed } =
+            partitionQuestionsByPendingPriority(
+              catQuestions,
+              rec,
+              "parent",
+              tc as Partial<TarbiyahCycle>
+            );
+          const effectiveFixedOpen = [
+            ...pendingPriority,
+            ...completedCurrent,
+            ...lockedOrClosed,
+          ];
+
+          let catEarnedPts = 0;
+          let catMaxPts = 0;
+          catQuestions.forEach((q) => {
+            const baseMax = computeQuestionBaseMaxPoints(q);
+            const bonusMax = computeQuestionBonusMaxPoints(q);
+            catMaxPts += baseMax + bonusMax;
+            catEarnedPts += Number(tarScores[q.id] ?? 0);
+            if (tarBonusChecked[q.id]) catEarnedPts += bonusMax;
+          });
+
+          const isGamifiedTerm = tc.uiStyle !== "classic";
+          const urgentCountdown = resolveParentCadenceUrgentCountdown(
+            tc as Partial<TarbiyahCycle>,
+            curCad,
+            parentTarbiyahQuestions,
+            null,
+            tc.parentDeadline || tc.endDate
+          );
+
+          const calendarData = buildParentProgramDayCalendar(
+            tc as Partial<TarbiyahCycle>,
+            parentTarbiyahQuestions,
+            rec,
+            {
+              isPublishedBySadar,
+              showTeacherMarks,
+              showQuestionBreakdown,
+              allQuestions: tc.questions,
+            }
+          );
+
+          return (
+            <div className="space-y-4">
+              {/* Term Header */}
+              <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                    <HeartHandshake className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                      {tc.title || "തർബിയ്യത്ത് വിലയിരുത്തൽ"}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 font-semibold">
+                      {isPublishedBySadar
+                        ? "ഫലം പ്രസിദ്ധീകരിച്ചു"
+                        : lockEval.isLocked
+                        ? "രക്ഷിതാക്കളുടെ എൻട്രി സമയം അവസാനിച്ചു"
+                        : "രക്ഷിതാവിന്റെ വിലയിരുത്തൽ തുറന്നിരിക്കുന്നു"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isGamifiedTerm && (
+                    <button
+                      type="button"
+                      onClick={toggleGamifiedMute}
+                      className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {gamifiedSfxMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                      <span>{gamifiedSfxMuted ? "മ്യൂട്ട്" : "ശബ്ദം"}</span>
+                    </button>
+                  )}
+                  {visibleTarbiyahCyclesList.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setIsTarbiyahHistoryOpen(true)}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-800 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <History className="w-4 h-4" />
+                      <span>മുൻകാല ടേമുകൾ</span>
+                    </button>
+                  )}
+                  {publishedRecurringCycles.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompareBaseCycleId(publishedRecurringCycles[1]?.id || "");
+                        setIsTarbiyahCompareOpen(true);
+                      }}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-extrabold text-indigo-800 flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <GitCompareArrows className="w-4 h-4" />
+                      <span>താരതമ്യം</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Term Switcher */}
+              {visibleTarbiyahCyclesList.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {visibleTarbiyahCyclesList.map((cy) => {
+                    const isSel = cy.id === tc.id;
+                    return (
+                      <button
+                        key={cy.id}
+                        type="button"
+                        onClick={() => {
+                          if (cy.id) {
+                            setActiveTargetPeriodKeyOverride("");
+                            setSelectedTarbiyahCycleId(cy.id);
+                          }
+                        }}
+                        className={`min-h-[42px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border transition ${
+                          isSel
+                            ? "bg-emerald-600 text-white border-emerald-600"
+                            : "bg-white text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {cy.title || "തർബിയ്യത്ത് ടേം"}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Published Scorecard (If Published) */}
+              {isPublishedBySadar && rec && (
+                <div className="bg-gradient-to-br from-emerald-900 to-teal-900 rounded-3xl p-5 text-white space-y-4 shadow-md">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-bold text-emerald-200 uppercase">
+                        ഔദ്യോഗിക തർബിയ്യത്ത് ഫലം
+                      </span>
+                      <h4 className="text-lg font-extrabold">{activeChild.student.name}</h4>
+                    </div>
+                    {rec.rank && pubEval.showRank && (
+                      <div className="px-4 py-2 rounded-2xl bg-amber-400 text-slate-950 font-black text-sm flex items-center gap-1.5">
+                        <Trophy className="w-4 h-4" />
+                        <span>റാങ്ക് #{rec.rank}</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2.5 text-center">
+                    <div className="bg-white/10 rounded-2xl p-3 border border-white/15">
+                      <p className="text-lg font-black tabular-nums">{rec.totalParentPoints}</p>
+                      <p className="text-[11px] text-emerald-100">രക്ഷിതാവ് ({rec.maxParentPoints})</p>
+                    </div>
+                    {showTeacherMarks && (
+                      <div className="bg-white/10 rounded-2xl p-3 border border-white/15">
+                        <p className="text-lg font-black tabular-nums">{rec.totalTeacherPoints}</p>
+                        <p className="text-[11px] text-emerald-100">ഉസ്താദ് ({rec.maxTeacherPoints})</p>
+                      </div>
+                    )}
+                    <div className="bg-white/10 rounded-2xl p-3 border border-white/15">
+                      <p className="text-lg font-black tabular-nums">{rec.percentage}%</p>
+                      <p className="text-[11px] text-emerald-100">
+                        ആകെ ({rec.totalScore}/{rec.maxTotalScore})
+                      </p>
+                    </div>
+                  </div>
+                  {pubEval.showRemarks && rec.remarks && (
+                    <div className="p-3 rounded-2xl bg-white/10 text-xs text-emerald-50">
+                      <strong>ഉസ്താദിന്റെ കുറിപ്പ്:</strong> {rec.remarks}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Cadence Category Selector + Entry Area */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className={calendarData.days.length > 1 ? "lg:col-span-7 space-y-4" : "lg:col-span-12 space-y-4"}>
+                  {cadencesPresent.length > 1 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {cadencesPresent.map((cad) => (
+                        <button
+                          key={cad}
+                          type="button"
+                          onClick={() => {
+                            setActiveTargetPeriodKeyOverride("");
+                            setActiveParentCadenceTab(cad);
+                          }}
+                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-extrabold cursor-pointer border whitespace-nowrap ${
+                            curCad === cad
+                              ? "bg-slate-900 text-white border-slate-900"
+                              : "bg-white text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {getCadenceShortMl(cad)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {activeTargetPeriodKeyOverride && (
+                    <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-2 text-xs text-sky-900 font-bold">
+                      <span>
+                        വിട്ടുപോയ തിയ്യതി തിരുത്തുന്നു:{" "}
+                        {formatPeriodKeyMl(activeTargetPeriodKeyOverride, tc as Partial<TarbiyahCycle>)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTargetPeriodKeyOverride("")}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-800 cursor-pointer"
+                      >
+                        ഇന്നത്തേക്ക് മടങ്ങുക
+                      </button>
+                    </div>
+                  )}
+
+                  {lockEval.isLocked && !activeTargetPeriodKeyOverride ? (
+                    <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950 flex items-center gap-2">
+                      <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>
+                        രക്ഷിതാക്കളുടെ മാർക്ക് എൻട്രി സമയം അവസാനിച്ചു.
+                        {lockEval.effectiveDeadline
+                          ? ` (${formatDeadlineDisplayMl(lockEval.effectiveDeadline)})`
+                          : ""}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+                      {urgentCountdown.targetIso && !activeTargetPeriodKeyOverride && (
+                        <LiveCountdownTimer
+                          refreshNonce={timerRefreshTick}
+                          target={urgentCountdown.targetIso}
+                          label={urgentCountdown.labelMl}
+                          variant="compact"
+                          tone="emerald"
+                          expiredLabel="സമയം അവസാനിച്ചു"
+                          refreshLabel="റീഫ്രഷ്"
+                          onRefresh={() => void refreshParentPortalData()}
+                        />
+                      )}
+
+                      {effectiveFixedOpen.length > 0 && (
+                        <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-sm font-extrabold text-emerald-950">
+                                {effectiveFixedOpen.length} ചോദ്യങ്ങൾ ({getCadenceShortMl(curCad)})
+                              </p>
+                              <p className="text-xs font-semibold text-emerald-800 tabular-nums">
+                                സ്കോർ: {Number(catEarnedPts.toFixed(1))} / {Number(catMaxPts.toFixed(1))}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setIsTarbiyahFocusMode(true)}
+                              className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                            >
+                              <Sparkles className="w-4 h-4" />
+                              <span>ഫോക്കസ് സ്വൈപ്പ് വ്യൂ</span>
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Direct Form Cards */}
+                      <div className="space-y-3">
+                        {effectiveFixedOpen.map(({ q, avail }) => {
+                          const qDisabled = !avail.isOpen || (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride);
+                          const isBonusChecked = Boolean(tarBonusChecked[q.id]);
+                          return (
+                            <div
+                              key={q.id}
+                              className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                                qDisabled
+                                  ? "bg-slate-50 border-slate-200 opacity-75"
+                                  : "bg-emerald-50/30 border-emerald-200"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-xs sm:text-sm font-extrabold text-slate-900">
+                                  {q.titleMl || q.title}
+                                </p>
+                                <span className="text-[11px] font-mono font-bold text-emerald-700 shrink-0 tabular-nums">
+                                  {computeTarbiyahQuestionMaxPoints(q)} pt
+                                </span>
+                              </div>
+                              <div className={qDisabled ? "pointer-events-none opacity-60" : ""}>
+                                {renderQuestionInputWidget(
+                                  q,
+                                  tarScores[q.id],
+                                  (val) => {
+                                    if (qDisabled) return;
+                                    setTarScores((prev) => ({ ...prev, [q.id]: val }));
+                                  },
+                                  false,
+                                  {
+                                    widgetKey: `${activeChild.student.id}_${q.id}`,
+                                    ...(isGamifiedTerm
+                                      ? { uiStyle: "gamified", onFeedback: fireGamifiedWidgetFeedback }
+                                      : {}),
+                                  }
+                                )}
+                              </div>
+                              {q.answerType !== "namaz_options" && (
+                                <TarbiyahBonusToggle
+                                  question={q}
+                                  checked={isBonusChecked}
+                                  disabled={qDisabled}
+                                  uiStyle={isGamifiedTerm ? "gamified" : "classic"}
+                                  onFeedback={isGamifiedTerm ? fireGamifiedWidgetFeedback : undefined}
+                                  onToggle={(next) => {
+                                    if (qDisabled) return;
+                                    setTarBonusChecked((prev) => ({ ...prev, [q.id]: next }));
+                                  }}
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {!(catEval.isCategoryLocked && !activeTargetPeriodKeyOverride) && (
+                        <div className="pt-3 border-t border-slate-200 space-y-3">
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700 mb-1">
+                              രക്ഷിതാവിന്റെ പേര്
+                            </label>
+                            <input
+                              type="text"
+                              value={tarParentName}
+                              onChange={(e) => setTarParentName(e.target.value)}
+                              className="w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold"
+                            />
+                          </div>
+                          <label className="flex items-start gap-2.5 text-xs text-slate-700 font-semibold cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={tarDeclaration}
+                              onChange={(e) => setTarDeclaration(e.target.checked)}
+                              className="mt-0.5 w-4 h-4 accent-emerald-600"
+                            />
+                            <span>
+                              ഞാൻ രേഖപ്പെടുത്തിയ ഈ വിവരങ്ങൾ സത്യസന്ധവും കൃത്യവുമാണെന്ന് ഉറപ്പുനൽകുന്നു.
+                            </span>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={tarSubmitting}
+                            onClick={() => handleSubmitTarbiyahCategory(curCad)}
+                            className="w-full min-h-[46px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                          >
+                            <SavingButtonContent
+                              isSaving={tarSubmitting}
+                              savingLabel="സമർപ്പിക്കുന്നു..."
+                              idleLabel="തർബിയ്യത്ത് സമർപ്പിക്കുക"
+                              icon={<Send className="w-4 h-4 shrink-0" />}
+                            />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {calendarData.days.length > 1 && (
+                  <div className="lg:col-span-5">
+                    <ParentProgramCalendarPanel
+                      cycle={tc as Partial<TarbiyahCycle>}
+                      parentQuestions={parentTarbiyahQuestions}
+                      allQuestions={tc.questions}
+                      record={rec}
+                      days={calendarData.days}
+                      upcomingDays={calendarData.upcomingDays}
+                      summary={calendarData.summary}
+                      todayYmd={getLocalTodayYmd()}
+                      isPublishedBySadar={isPublishedBySadar}
+                      showTeacherMarks={showTeacherMarks}
+                      showQuestionBreakdown={showQuestionBreakdown}
+                      isTodayStillOpen={!lockEval.isLocked}
+                      unlockedTargetPeriodKey={
+                        tc.unlockedParentStudentIds?.[activeChild.student.id]?.targetPeriodKey
+                      }
+                      onJumpToTodayEntry={() => {
+                        setActiveTargetPeriodKeyOverride("");
+                        setIsTarbiyahFocusMode(true);
+                      }}
+                      onEditUnlockedDay={(ymd) => {
+                        setActiveTargetPeriodKeyOverride(ymd);
+                        setActiveParentCadenceTab("daily");
+                        setIsTarbiyahFocusMode(true);
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Focus Swipe Deck Overlay */}
+              {isTarbiyahFocusMode && (
+                <ParentTarbiyahSwipeDeck
+                  variant="focus"
+                  resetKey={`${activeChild.student.id}::${tc.id || "c"}::${curCad}::${
+                    activeTargetPeriodKeyOverride || "cur"
+                  }`}
+                  studentId={activeChild.student.id}
+                  studentName={activeChild.student.name}
+                  cycle={tc as Partial<TarbiyahCycle>}
+                  record={rec}
+                  curCad={curCad}
+                  catLabelMl={getCadenceShortMl(curCad)}
+                  fixedOpen={effectiveFixedOpen}
+                  tarScores={tarScores}
+                  tarBonusChecked={tarBonusChecked}
+                  tarParentName={tarParentName}
+                  setTarParentName={setTarParentName}
+                  defaultParentNameFallback={activeChild.student.fatherName || "രക്ഷിതാവ്"}
+                  tarDeclaration={tarDeclaration}
+                  setTarDeclaration={setTarDeclaration}
+                  isGamifiedTerm={isGamifiedTerm}
+                  catEarnedPts={Number(catEarnedPts.toFixed(2))}
+                  catMaxPts={Number(catMaxPts.toFixed(2))}
+                  tarSubmitting={tarSubmitting}
+                  sfxMuted={gamifiedSfxMuted}
+                  onToggleMute={toggleGamifiedMute}
+                  hudBumpKey={gamifiedHudBumpKey}
+                  onCloseFocus={() => setIsTarbiyahFocusMode(false)}
+                  fireGamifiedWidgetFeedback={isGamifiedTerm ? fireGamifiedWidgetFeedback : undefined}
+                  onChangeScore={(q, val) => {
+                    setTarScores((prev) => ({ ...prev, [q.id]: val }));
+                  }}
+                  onToggleBonus={(q, next) => {
+                    setTarBonusChecked((prev) => ({ ...prev, [q.id]: next }));
+                  }}
+                  onSubmitCategory={() => handleSubmitTarbiyahCategory(curCad)}
+                />
+              )}
+            </div>
+          );
+        })()}
+
+        {/* ==================== TAB: PROFILE ==================== */}
+        {activeTab === "profile" && (
+          <div className="space-y-4 max-w-2xl mx-auto">
+            <div className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-2xs space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3.5">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-emerald-600" />
+                    <span>പ്രൊഫൈലും സുരക്ഷയും</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {activeChild.student.classLevel} · ഡിവിഷൻ {activeChild.student.division} · Roll:{" "}
+                    {activeChild.student.rollNo || "—"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">വിദ്യാർത്ഥി:</span>
+                  <span className="font-extrabold text-slate-900">{activeChild.student.name}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">ക്ലാസ്സ് & ഡിവിഷൻ:</span>
+                  <span className="font-bold text-slate-800">
+                    {activeChild.student.classLevel} · ഡിവിഷൻ {activeChild.student.division}
+                  </span>
+                </div>
+                {activeChild.student.fatherName && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">രക്ഷിതാവിന്റെ പേര്:</span>
+                    <span className="font-bold text-slate-800">{activeChild.student.fatherName}</span>
+                  </div>
+                )}
+                {activeChild.student.phoneMasked && (
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-500">രജിസ്റ്റർ ചെയ്ത ഫോൺ:</span>
+                    <span className="font-mono font-bold text-slate-800">
+                      {activeChild.student.phoneMasked}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {Object.keys(linkedChildren).length > 1 && (
+                <div className="space-y-2">
+                  <p className="font-extrabold text-slate-700 text-xs">
+                    ബന്ധിപ്പിച്ച സഹോദരങ്ങൾ ({Object.keys(linkedChildren).length}):
+                  </p>
+                  <div className="space-y-1.5">
+                    {(Object.values(linkedChildren) as ScopedStudentPayload[]).map((child) => {
+                      const isCur = child.student.id === activeChild.student.id;
+                      return (
+                        <button
+                          key={child.student.id}
+                          type="button"
+                          onClick={() => setActiveChildId(child.student.id)}
+                          className={`w-full min-h-[42px] px-3.5 rounded-xl border text-left flex items-center justify-between gap-2 cursor-pointer ${
+                            isCur
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-950 font-extrabold"
+                              : "bg-white border-slate-200 text-slate-700 font-bold"
+                          }`}
+                        >
+                          <span>
+                            {child.student.name} ({child.student.classLevel} · {child.student.division})
+                          </span>
+                          {isCur && <Check className="w-4 h-4 text-emerald-700 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {classUsthad && (
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-extrabold text-emerald-950">ക്ലാസ്സ് ഉസ്താദ്: {classUsthad.name}</p>
+                    {classUsthad.phone && (
+                      <p className="text-emerald-800 font-mono">{classUsthad.phone}</p>
+                    )}
+                  </div>
+                  {classUsthad.phone && (
+                    <a
+                      href={`https://wa.me/${
+                        classUsthad.phone.replace(/\D/g, "").length === 10
+                          ? `91${classUsthad.phone.replace(/\D/g, "")}`
+                          : classUsthad.phone.replace(/\D/g, "")
+                      }`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white font-bold flex items-center gap-1.5"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => openResetPinModal(activeChild.student.id)}
+                  className="min-h-[42px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>PIN മാറ്റാൻ അപേക്ഷിക്കുക</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleParentLogout}
+                  className="min-h-[42px] px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>ലോഗൗട്ട്</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* MOBILE BOTTOM NAV */}
+      <div className="md:hidden fixed bottom-3 left-2.5 right-2.5 z-40">
+        <nav className="bg-white/95 backdrop-blur-md border border-slate-200 shadow-2xl rounded-2xl px-1.5 py-1.5 flex items-center gap-1">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const isActive = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`min-h-[44px] rounded-xl flex items-center justify-center transition-all cursor-pointer ${
+                  isActive
+                    ? "flex-[1.8] px-3 bg-emerald-600 text-white font-extrabold gap-1.5"
+                    : "flex-1 px-2 text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                {isActive && <span className="text-[11px] whitespace-nowrap">{t.label}</span>}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* PAST TARBIYAH PICKER MODAL */}
+      {isTarbiyahHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setIsTarbiyahHistoryOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-extrabold text-slate-900">മുൻകാല തർബിയ്യത്ത് ടേമുകൾ</h3>
+              <button
+                type="button"
+                onClick={() => setIsTarbiyahHistoryOpen(false)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+              {visibleTarbiyahCyclesList.map((cy) => (
+                <button
+                  key={cy.id}
+                  type="button"
+                  onClick={() => {
+                    if (cy.id) setSelectedTarbiyahCycleId(cy.id);
+                    setIsTarbiyahHistoryOpen(false);
+                  }}
+                  className={`w-full p-3 rounded-2xl border text-left text-xs flex items-center justify-between cursor-pointer ${
+                    cy.id === activeTarbiyahCycle?.id
+                      ? "bg-emerald-50 border-emerald-400 text-emerald-950 font-extrabold"
+                      : "bg-white border-slate-200 text-slate-700 font-bold"
+                  }`}
+                >
+                  <span>{cy.title}</span>
+                  <span className="tabular-nums text-[11px] text-slate-500">
+                    {cy.record?.totalScore ?? 0}/{cy.record?.maxTotalScore ?? 0}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* COMPARE TERMS MODAL */}
+      {isTarbiyahCompareOpen && publishedRecurringCycles.length >= 2 && (() => {
+        const primary = activeTarbiyahCycle || publishedRecurringCycles[0];
+        const base =
+          publishedRecurringCycles.find((c) => c.id === compareBaseCycleId) ||
+          publishedRecurringCycles[1];
+        const diffPts = (primary.record?.totalScore ?? 0) - (base.record?.totalScore ?? 0);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setIsTarbiyahCompareOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h3 className="text-sm font-extrabold text-slate-900">തർബിയ്യത്ത് പുരോഗതി താരതമ്യം</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsTarbiyahCompareOpen(false)}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                  <p className="text-slate-500 font-bold truncate">{base.title}</p>
+                  <p className="text-lg font-black text-slate-900 tabular-nums mt-1">
+                    {base.record?.totalScore ?? 0}/{base.record?.maxTotalScore ?? 0}
+                  </p>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+                  <p className="text-emerald-700 font-bold truncate">{primary.title}</p>
+                  <p className="text-lg font-black text-emerald-950 tabular-nums mt-1">
+                    {primary.record?.totalScore ?? 0}/{primary.record?.maxTotalScore ?? 0}
+                  </p>
+                </div>
+              </div>
+              <p className="text-xs font-bold text-center text-slate-700">
+                വ്യത്യാസം:{" "}
+                <span className={diffPts >= 0 ? "text-emerald-700" : "text-rose-600"}>
+                  {diffPts >= 0 ? `+${diffPts}` : diffPts} പോയിന്റുകൾ
+                </span>
+              </p>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* PIN RESET MODAL */}
+      {isResetPinOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-extrabold text-slate-900">പുതിയ PIN-ന് അപേക്ഷിക്കുക</h3>
+              <button
+                type="button"
+                onClick={() => setIsResetPinOpen(false)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {resetConfirmStep ? (
+              <div className="space-y-3 text-center py-2">
+                <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                <p className="text-sm font-extrabold text-slate-900">അപേക്ഷ സമർപ്പിച്ചു!</p>
+                <button
+                  type="button"
+                  onClick={() => setIsResetPinOpen(false)}
+                  className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                >
+                  അടയ്ക്കുക
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">പുതിയ PIN</label>
+                  <input
+                    type="text"
+                    value={resetNewPin}
+                    onChange={(e) => setResetNewPin(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">വീണ്ടും നൽകുക</label>
+                  <input
+                    type="text"
+                    value={resetConfirmPin}
+                    onChange={(e) => setResetConfirmPin(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                  />
+                </div>
+                {resetError && <p className="text-rose-600 font-bold">{resetError}</p>}
+                <button
+                  type="button"
+                  disabled={isResettingPin}
+                  onClick={() => void handleConfirmPinReset()}
+                  className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white font-extrabold cursor-pointer"
+                >
+                  {isResettingPin ? "സമർപ്പിക്കുന്നു..." : "അപേക്ഷ അയക്കുക"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        isOpen={Boolean(confirmOptions)}
+        options={confirmOptions}
+        onClose={() => setConfirmOptions(null)}
+        lang="ml"
+      />
+    </div>
+  );
+}

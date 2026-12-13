@@ -1,0 +1,368 @@
+import {
+  Student,
+  StudentTarbiyahRecord,
+  TarbiyahCycle,
+  TarbiyahPeriodLogEntry,
+  TarbiyahQuestion,
+  normalizeTarbiyahMadrasaId,
+  recalculateStudentTarbiyahRecord,
+} from "../types";
+import { getSheetsAccessToken } from "../services/googleAuth";
+import { loadSheetsConfig, pushTarbiyahAllToSheet } from "../services/googleSheetsDb";
+
+export const TARBIYAH_V2_CLEAN_SLATE_KEY = "tarbiyah_v2_clean_slate_done";
+
+export interface TarbiyahV2Store {
+  schemaVersion: 2;
+  activeCycleId: string | null;
+  cycles: TarbiyahCycle[];
+  deletedIds: string[];
+  updatedAt: string;
+}
+
+export function getTarbiyahV2StorageKey(madrasaId?: string | null): string {
+  const canonicalId = normalizeTarbiyahMadrasaId(madrasaId, null, "default");
+  return `madrasa_tarbiyah_v2_${canonicalId}`;
+}
+
+export function dispatchTarbiyahSyncEvents(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new CustomEvent("tarbiyah-hub-updated"));
+    window.dispatchEvent(new CustomEvent("central-hub-updated"));
+  } catch {}
+}
+
+export function loadTarbiyahV2Store(madrasaId?: string | null): TarbiyahV2Store {
+  const empty: TarbiyahV2Store = {
+    schemaVersion: 2,
+    activeCycleId: null,
+    cycles: [],
+    deletedIds: [],
+    updatedAt: new Date(0).toISOString(),
+  };
+  if (typeof window === "undefined") return empty;
+  try {
+    const key = getTarbiyahV2StorageKey(madrasaId);
+    const raw = localStorage.getItem(key);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || parsed.schemaVersion !== 2) {
+      return empty;
+    }
+    const deletedSet = new Set<string>(
+      Array.isArray(parsed.deletedIds)
+        ? parsed.deletedIds.map((id: unknown) => String(id || "").trim()).filter(Boolean)
+        : []
+    );
+    const seen = new Set<string>();
+    const cycles: TarbiyahCycle[] = (Array.isArray(parsed.cycles) ? parsed.cycles : [])
+      .filter((c: TarbiyahCycle) => {
+        if (!c || !c.id || deletedSet.has(c.id) || seen.has(c.id)) return false;
+        seen.add(c.id);
+        return true;
+      })
+      .sort((a: TarbiyahCycle, b: TarbiyahCycle) => {
+        const orderA = a.sortOrder ?? a.cycleNumber ?? 999;
+        const orderB = b.sortOrder ?? b.cycleNumber ?? 999;
+        if (orderA !== orderB) return orderA - orderB;
+        return (a.createdAt || a.updatedAt || "").localeCompare(b.createdAt || b.updatedAt || "");
+      });
+
+    const activeCycleId =
+      parsed.activeCycleId && cycles.some((c) => c.id === parsed.activeCycleId)
+        ? parsed.activeCycleId
+        : cycles[0]?.id || null;
+
+    return {
+      schemaVersion: 2,
+      activeCycleId,
+      cycles,
+      deletedIds: Array.from(deletedSet),
+      updatedAt: String(parsed.updatedAt || new Date().toISOString()),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export function saveTarbiyahV2StoreLocally(
+  madrasaId: string | null | undefined,
+  store: TarbiyahV2Store
+): TarbiyahV2Store {
+  const deletedSet = new Set<string>(
+    (store.deletedIds || []).map((id) => String(id).trim()).filter(Boolean)
+  );
+  const cleanCycles = (store.cycles || [])
+    .filter((c) => c && c.id && !deletedSet.has(c.id))
+    .map((c, idx) => ({
+      ...c,
+      schemaVersion: 2,
+      sortOrder: c.sortOrder ?? idx + 1,
+      cycleNumber: c.cycleNumber ?? c.sortOrder ?? idx + 1,
+    }));
+
+  const activeCycleId =
+    store.activeCycleId && cleanCycles.some((c) => c.id === store.activeCycleId)
+      ? store.activeCycleId
+      : cleanCycles[0]?.id || null;
+
+  const normalized: TarbiyahV2Store = {
+    schemaVersion: 2,
+    activeCycleId,
+    cycles: cleanCycles,
+    deletedIds: Array.from(deletedSet),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (typeof window !== "undefined") {
+    try {
+      const key = getTarbiyahV2StorageKey(madrasaId);
+      localStorage.setItem(key, JSON.stringify(normalized));
+      localStorage.setItem(TARBIYAH_V2_CLEAN_SLATE_KEY, "1");
+    } catch {}
+    dispatchTarbiyahSyncEvents();
+  }
+  return normalized;
+}
+
+export function collectStoredTarbiyahCycles(madrasaId?: string | null): TarbiyahCycle[] {
+  return loadTarbiyahV2Store(madrasaId).cycles;
+}
+
+function mergePeriodLogsSideMap(
+  exSide?: Record<string, Record<string, TarbiyahPeriodLogEntry>>,
+  inSide?: Record<string, Record<string, TarbiyahPeriodLogEntry>>
+): Record<string, Record<string, TarbiyahPeriodLogEntry>> | undefined {
+  if (!exSide && !inSide) return undefined;
+  const ex = exSide && typeof exSide === "object" ? exSide : {};
+  const inc = inSide && typeof inSide === "object" ? inSide : {};
+  const allPks = new Set([...Object.keys(ex), ...Object.keys(inc)]);
+  if (allPks.size === 0) return undefined;
+  const out: Record<string, Record<string, TarbiyahPeriodLogEntry>> = {};
+  allPks.forEach((pk) => {
+    const exPk = ex[pk] && typeof ex[pk] === "object" ? ex[pk] : {};
+    const inPk = inc[pk] && typeof inc[pk] === "object" ? inc[pk] : {};
+    const allQids = new Set([...Object.keys(exPk), ...Object.keys(inPk)]);
+    const nextPk: Record<string, TarbiyahPeriodLogEntry> = {};
+    allQids.forEach((qid) => {
+      const exE = exPk[qid];
+      const inE = inPk[qid];
+      if (!inE) {
+        if (exE) nextPk[qid] = exE;
+        return;
+      }
+      if (!exE) {
+        nextPk[qid] = inE;
+        return;
+      }
+      const exTs = exE.updatedAt ? Date.parse(exE.updatedAt) || 0 : 0;
+      const inTs = inE.updatedAt ? Date.parse(inE.updatedAt) || 0 : 0;
+      nextPk[qid] = exTs > inTs ? exE : inE;
+    });
+    if (Object.keys(nextPk).length > 0) out[pk] = nextPk;
+  });
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function mergeTarbiyahStudentRecords(
+  exRec: StudentTarbiyahRecord | undefined | null,
+  inRec: StudentTarbiyahRecord | undefined | null,
+  questions?: TarbiyahQuestion[],
+  cycle?: Partial<TarbiyahCycle> | null
+): StudentTarbiyahRecord {
+  if (!inRec) return exRec as StudentTarbiyahRecord;
+  if (!exRec) return inRec;
+
+  const exPTime = exRec.parentEvaluatedAt ? Date.parse(exRec.parentEvaluatedAt) || 0 : 0;
+  const inPTime = inRec.parentEvaluatedAt ? Date.parse(inRec.parentEvaluatedAt) || 0 : 0;
+  const takeExParent = Boolean(
+    exRec.parentVerified && (!inRec.parentVerified || exPTime > inPTime)
+  );
+
+  const exTTime = exRec.teacherEvaluatedAt ? Date.parse(exRec.teacherEvaluatedAt) || 0 : 0;
+  const inTTime = inRec.teacherEvaluatedAt ? Date.parse(inRec.teacherEvaluatedAt) || 0 : 0;
+  const exHasTeacher = Boolean(
+    exRec.teacherEvaluatedAt || Object.keys(exRec.teacherScores || {}).length > 0
+  );
+  const inHasTeacher = Boolean(
+    inRec.teacherEvaluatedAt || Object.keys(inRec.teacherScores || {}).length > 0
+  );
+  const takeExTeacher = Boolean(exHasTeacher && (!inHasTeacher || exTTime > inTTime));
+
+  const pSrc = takeExParent ? exRec : inRec;
+  const tSrc = takeExTeacher ? exRec : inRec;
+
+  const mergedParentLogs = mergePeriodLogsSideMap(exRec.periodLogs?.parent, inRec.periodLogs?.parent);
+  const mergedTeacherLogs = mergePeriodLogsSideMap(exRec.periodLogs?.teacher, inRec.periodLogs?.teacher);
+  const mergedPeriodLogs =
+    mergedParentLogs || mergedTeacherLogs
+      ? {
+          ...(mergedParentLogs ? { parent: mergedParentLogs } : {}),
+          ...(mergedTeacherLogs ? { teacher: mergedTeacherLogs } : {}),
+        }
+      : undefined;
+
+  const nextParentBonus = { ...(pSrc.parentBonusScores || {}) };
+  const nextTeacherBonus = { ...(tSrc.teacherBonusScores || {}) };
+  const sumVals = (m: Record<string, number>) =>
+    Object.values(m).reduce((s, v) => s + (Number(v) || 0), 0);
+  const fallbackBonusTotal = sumVals(nextParentBonus) + sumVals(nextTeacherBonus);
+
+  const base: StudentTarbiyahRecord = {
+    ...inRec,
+    parentScores: { ...(pSrc.parentScores || {}) },
+    ...(Object.keys(nextParentBonus).length > 0 ? { parentBonusScores: nextParentBonus } : {}),
+    parentVerified: Boolean(pSrc.parentVerified),
+    parentEvaluatedAt: pSrc.parentEvaluatedAt,
+    termEvaluatedAt: pSrc.termEvaluatedAt,
+    parentEvaluatorName: pSrc.parentEvaluatorName,
+    totalParentPoints: Number(pSrc.totalParentPoints) || 0,
+    maxParentPoints: Number(pSrc.maxParentPoints) || 0,
+    teacherScores: { ...(tSrc.teacherScores || {}) },
+    ...(Object.keys(nextTeacherBonus).length > 0 ? { teacherBonusScores: nextTeacherBonus } : {}),
+    teacherEvaluatedAt: tSrc.teacherEvaluatedAt,
+    teacherEvaluatorName: tSrc.teacherEvaluatorName,
+    totalTeacherPoints: Number(tSrc.totalTeacherPoints) || 0,
+    maxTeacherPoints: Number(tSrc.maxTeacherPoints) || 0,
+    ...(mergedPeriodLogs ? { periodLogs: mergedPeriodLogs } : {}),
+    bonusPointsTotal: fallbackBonusTotal,
+    totalScore: (Number(pSrc.totalParentPoints) || 0) + (Number(tSrc.totalTeacherPoints) || 0),
+    maxTotalScore: (Number(pSrc.maxParentPoints) || 0) + (Number(tSrc.maxTeacherPoints) || 0),
+    remarks: pSrc.remarks ?? tSrc.remarks ?? inRec.remarks ?? exRec.remarks,
+    customPin: exRec.customPin ?? inRec.customPin,
+    accessPin: exRec.accessPin ?? inRec.accessPin,
+  };
+
+  if (Array.isArray(questions) && questions.length > 0) {
+    return recalculateStudentTarbiyahRecord(base, questions, cycle);
+  }
+  return {
+    ...base,
+    percentage: base.maxTotalScore > 0 ? Math.round((base.totalScore / base.maxTotalScore) * 100) : 0,
+  };
+}
+
+export function mergeTarbiyahCyclesClient(
+  existingCycle: TarbiyahCycle,
+  incomingCycle: TarbiyahCycle
+): TarbiyahCycle {
+  if (!existingCycle || existingCycle.id !== incomingCycle.id) return incomingCycle;
+  const exNewerMeta = (existingCycle.updatedAt || "") > (incomingCycle.updatedAt || "");
+  const metaSrc = exNewerMeta ? existingCycle : incomingCycle;
+  const qs =
+    Array.isArray(metaSrc.questions) && metaSrc.questions.length > 0
+      ? metaSrc.questions
+      : Array.isArray(existingCycle.questions)
+      ? existingCycle.questions
+      : incomingCycle.questions || [];
+
+  const exRecs = existingCycle.records || {};
+  const inRecs = incomingCycle.records || {};
+  const allClasses = new Set([...Object.keys(exRecs), ...Object.keys(inRecs)]);
+  const mergedRecords: Record<string, Record<string, StudentTarbiyahRecord>> = {};
+
+  allClasses.forEach((cls) => {
+    const exCls = exRecs[cls] || {};
+    const inCls = inRecs[cls] || {};
+    const allSids = new Set([...Object.keys(exCls), ...Object.keys(inCls)]);
+    const nextCls: Record<string, StudentTarbiyahRecord> = {};
+    allSids.forEach((sid) => {
+      const exR = exCls[sid];
+      const inR = inCls[sid];
+      if (!inR) {
+        if (exR) nextCls[sid] = exR;
+        return;
+      }
+      if (!exR) {
+        nextCls[sid] = inR;
+        return;
+      }
+      nextCls[sid] = mergeTarbiyahStudentRecords(exR, inR, qs, metaSrc);
+    });
+    if (Object.keys(nextCls).length > 0) {
+      mergedRecords[cls] = nextCls;
+    }
+  });
+
+  const mergedHistory =
+    (incomingCycle.publishHistory?.length || 0) >= (existingCycle.publishHistory?.length || 0)
+      ? incomingCycle.publishHistory
+      : existingCycle.publishHistory;
+
+  return {
+    ...metaSrc,
+    ...(Array.isArray(mergedHistory) ? { publishHistory: mergedHistory } : {}),
+    records: mergedRecords,
+  };
+}
+
+export function formatTarbiyahPersistenceErrorMl(rawErr: unknown): string {
+  const rawStr =
+    rawErr instanceof Error
+      ? rawErr.message
+      : typeof rawErr === "string"
+        ? rawErr
+        : String(rawErr || "");
+  const lower = rawStr.toLowerCase();
+
+  if (lower.includes("401") || lower.includes("unauthorized") || lower.includes("token")) {
+    return "Google Sheets ലോഗിൻ സെഷൻ കാലഹരണപ്പെട്ടിരിക്കുന്നു. ദയവായി വീണ്ടും Sign in with Google ചെയ്യുക.";
+  }
+  if (lower.includes("403") || lower.includes("forbidden") || lower.includes("permission")) {
+    return "ഈ Google Sheet തിരുത്താൻ നിലവിലെ അക്കൗണ്ടിന് അനുമതിയില്ല (403). ഷീറ്റിന്റെ ഉടമസ്ഥതയുള്ള അക്കൗണ്ടിൽ ലോഗിൻ ചെയ്യുക.";
+  }
+  if (lower.includes("offline") || lower.includes("failed to fetch") || lower.includes("network")) {
+    return "ഇന്റർനെറ്റ് കണക്ഷൻ തടസ്സപ്പെട്ടിരിക്കുന്നു. ഡാറ്റ ഈ ഉപകരണത്തിൽ സേവ് ചെയ്തിട്ടുണ്ട്.";
+  }
+  return rawStr || "Google Sheets-ലേക്ക് ഡാറ്റ സേവ് ചെയ്യുന്നതിൽ തടസ്സം നേരിട്ടു. വീണ്ടും ശ്രമിക്കുക.";
+}
+
+export interface PersistTarbiyahResult {
+  saved: TarbiyahV2Store;
+  success: boolean;
+  error?: string | null;
+}
+
+export async function persistTarbiyahV2Store(params: {
+  madrasaId: string;
+  store: TarbiyahV2Store;
+  cycleToCloud?: TarbiyahCycle | null;
+  deletedCycleId?: string | null;
+  ownerUid?: string | null;
+  students?: Student[];
+}): Promise<PersistTarbiyahResult> {
+  const saved = saveTarbiyahV2StoreLocally(params.madrasaId, params.store);
+  const cfg = loadSheetsConfig();
+  const token = getSheetsAccessToken();
+
+  if (!cfg?.spreadsheetId || !token) {
+    // Saved cleanly locally; will sync when user pushes to Google Sheet
+    return { saved, success: true, error: null };
+  }
+
+  try {
+    let studentsList = params.students || [];
+    if (studentsList.length === 0 && typeof window !== "undefined") {
+      try {
+        const rawSt = localStorage.getItem("madrasa_students");
+        if (rawSt) studentsList = JSON.parse(rawSt);
+      } catch {}
+    }
+    await pushTarbiyahAllToSheet(cfg.spreadsheetId, saved.cycles, studentsList, token);
+    return { saved, success: true, error: null };
+  } catch (err: any) {
+    return {
+      saved,
+      success: false,
+      error: formatTarbiyahPersistenceErrorMl(err),
+    };
+  }
+}
+
+export async function purgeLegacyTarbiyahStorageAndCloud(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(TARBIYAH_V2_CLEAN_SLATE_KEY, "1");
+  } catch {}
+}

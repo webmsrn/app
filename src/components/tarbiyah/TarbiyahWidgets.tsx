@@ -1,0 +1,1107 @@
+import React from "react";
+import { Check, Sparkles, Star } from "lucide-react";
+import { TarbiyahMcqOption, TarbiyahQuestion, TarbiyahUiStyle } from "../../types";
+
+export interface TarbiyahWidgetFeedbackMeta {
+  x?: number;
+  y?: number;
+  delta?: number;
+  isMilestone?: boolean;
+}
+
+export interface TarbiyahWidgetOptions {
+  uiStyle?: TarbiyahUiStyle;
+  onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
+  widgetKey?: string;
+}
+
+function extractEventCoords(
+  e?:
+    | React.SyntheticEvent
+    | { clientX?: number; clientY?: number; currentTarget?: EventTarget | null }
+): { x: number; y: number } {
+  if (
+    e &&
+    "clientX" in e &&
+    typeof e.clientX === "number" &&
+    e.clientX > 0 &&
+    "clientY" in e &&
+    typeof e.clientY === "number" &&
+    e.clientY > 0
+  ) {
+    return { x: e.clientX, y: e.clientY };
+  }
+  const target = (e && "currentTarget" in e ? e.currentTarget : null) as HTMLElement | null;
+  if (target && typeof target.getBoundingClientRect === "function") {
+    const r = target.getBoundingClientRect();
+    if (r.width > 0 || r.height > 0) {
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+  }
+  return {
+    x: typeof window !== "undefined" ? window.innerWidth / 2 : 180,
+    y: typeof window !== "undefined" ? window.innerHeight * 0.45 : 240,
+  };
+}
+
+export const PointRewardChip: React.FC<{
+  points: number;
+  selected?: boolean;
+  tone?: "emerald" | "amber" | "rose";
+  compact?: boolean;
+  themeDark?: boolean;
+}> = ({ points, selected = false, tone = "emerald", compact = false, themeDark = false }) => {
+  const num = Number(points);
+  const display = Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
+  const isPositive = display > 0;
+
+  if (!isPositive) {
+    return (
+      <span
+        className={`inline-flex items-center justify-center rounded-lg font-mono font-extrabold tabular-nums shrink-0 border ${
+          compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]"
+        } ${
+          selected && tone === "rose"
+            ? "bg-white/20 text-white border-white/30"
+            : selected
+              ? "bg-white/20 text-white border-white/25"
+              : themeDark
+                ? "bg-slate-800 text-slate-400 border-slate-700"
+                : "bg-slate-100 text-slate-500 border-slate-200"
+        }`}
+      >
+        0
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 rounded-lg font-mono font-black tabular-nums shrink-0 border transition-transform ${
+        compact ? "px-1.5 py-0.5 text-[10px]" : "px-2 py-0.5 text-[11px]"
+      } ${
+        selected
+          ? "bg-amber-400 text-slate-950 border-amber-200 shadow-2xs animate-tarbiyah-token-pop"
+          : themeDark
+            ? "bg-amber-950/70 text-amber-300 border-amber-700/60"
+            : "bg-amber-50 text-amber-800 border-amber-300"
+      }`}
+    >
+      <Star
+        className={`${compact ? "w-2.5 h-2.5" : "w-3 h-3"} shrink-0 ${
+          selected ? "fill-slate-950 text-slate-950" : "fill-amber-400 text-amber-500"
+        }`}
+      />
+      <span>+{display}</span>
+    </span>
+  );
+};
+
+export const renderQuestionInputWidget = (
+  q: TarbiyahQuestion,
+  currentVal: number | undefined,
+  onChange: (val: number) => void,
+  themeDark: boolean,
+  options?: TarbiyahWidgetOptions
+) => {
+  const isGamified = options?.uiStyle === "gamified";
+  const emitFeedback = options?.onFeedback;
+  const hasVal = typeof currentVal === "number" && !Number.isNaN(currentVal);
+  const numVal = hasVal ? currentVal : 0;
+
+  const firePointTap = (
+    e: React.SyntheticEvent | undefined,
+    nextVal: number,
+    explicitDelta?: number,
+    isMilestone?: boolean
+  ) => {
+    if (!emitFeedback) return;
+    const coords = extractEventCoords(e);
+    const delta =
+      explicitDelta !== undefined
+        ? explicitDelta
+        : nextVal > numVal
+          ? Number((nextVal - numVal).toFixed(2))
+          : 0;
+    emitFeedback({ ...coords, delta, isMilestone });
+  };
+
+  // 1. STARS (1..10 stars mapped proportionally to maxPoints, 44px touch target)
+  if (q.answerType === "stars") {
+    const legacyPps = q.pointsPerStar != null ? Math.max(1, Number(q.pointsPerStar) || 1) : null;
+    const starCount = Math.min(
+      10,
+      Math.max(
+        1,
+        Number(q.starCount) ||
+          (legacyPps ? Math.min(Math.max(1, Math.round((Number(q.maxPoints) || 5) / legacyPps)), 10) : 5)
+      )
+    );
+    const effMax =
+      legacyPps !== null && !(Number(q.maxPoints) > 0)
+        ? starCount * legacyPps
+        : Math.max(1, Number(q.maxPoints) || (legacyPps ? starCount * legacyPps : starCount));
+
+    const pointsForStar = (starNum: number): number => {
+      if (starNum === starCount) return effMax;
+      if (legacyPps !== null && effMax === starCount * legacyPps) {
+        return starNum * legacyPps;
+      }
+      if (effMax < starCount) {
+        return Number(((starNum / starCount) * effMax).toFixed(1));
+      }
+      return Math.round((starNum / starCount) * effMax);
+    };
+
+    return (
+      <div className="space-y-1.5 pt-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {Array.from({ length: starCount }, (_, i) => i + 1).map((starNum) => {
+            const starPts = pointsForStar(starNum);
+            const active = hasVal && numVal >= starPts;
+            return (
+              <button
+                key={starNum}
+                type="button"
+                onClick={(e) => {
+                  onChange(starPts);
+                  firePointTap(e, starPts, undefined, starNum === starCount && starPts > numVal);
+                }}
+                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition cursor-pointer ${
+                  isGamified ? "active:scale-[0.93]" : ""
+                } ${
+                  active
+                    ? isGamified
+                      ? "bg-amber-400 border-amber-300 text-slate-950 shadow-xs"
+                      : themeDark
+                        ? "bg-amber-950/50 border-amber-600/60 text-amber-400"
+                        : "bg-amber-50 border-amber-300 text-amber-500"
+                    : themeDark
+                      ? "bg-slate-900 border-slate-800 text-slate-600 hover:text-slate-400"
+                      : "bg-white border-slate-200 text-slate-300 hover:text-amber-400"
+                }`}
+                title={`${starNum} ⭐ (${starPts} pt)`}
+              >
+                <Star className={`w-5 h-5 ${active ? "fill-current animate-tarbiyah-token-pop" : ""}`} />
+              </button>
+            );
+          })}
+          {isGamified && (
+            <div className="ml-auto">
+              <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
+            </div>
+          )}
+        </div>
+        {!isGamified && effMax !== starCount && (
+          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+            ആകെ {starCount} ⭐ · പരമാവധി {effMax} pt
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // 2. NAMAZ OPTIONS (Mode 1 Simple, Mode 2 5-Waqt, Mode 3 5-Waqt + Rawatib)
+  if (q.answerType === "namaz_options") {
+    const config = q.namazConfig || { mode: "five_waqt" };
+    const mode = config.mode || "five_waqt";
+
+    if (mode === "simple") {
+      const yesFallback = q.options?.find((o) => o.label === "yes" || o.labelMl?.includes("നിസ്കരിച്ചു"));
+      const noFallback = q.options?.find((o) => o.label === "no" || o.labelMl?.trim() === "ഇല്ല");
+      const yesPt =
+        config.simplePoints?.yes !== undefined
+          ? Number(config.simplePoints.yes)
+          : Number(yesFallback?.points ?? 10);
+      const noPt =
+        config.simplePoints?.no !== undefined
+          ? Number(config.simplePoints.no)
+          : Number(noFallback?.points ?? 0);
+      const opts = [
+        { label: "yes", labelMl: "നിസ്കരിച്ചു", points: Number.isFinite(yesPt) ? yesPt : 10 },
+        { label: "no", labelMl: "ഇല്ല", points: Number.isFinite(noPt) ? noPt : 0 },
+      ];
+      return (
+        <div className="grid grid-cols-2 gap-2 pt-1">
+          {opts.map((opt, idx) => {
+            const isSelected = hasVal && currentVal === opt.points;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={(e) => {
+                  onChange(opt.points);
+                  firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
+                }}
+                className={`min-h-[48px] px-3 py-2 rounded-xl text-xs font-bold transition border cursor-pointer flex items-center justify-between gap-2 ${
+                  isGamified ? "active:scale-[0.97]" : ""
+                } ${
+                  isSelected
+                    ? opt.points === 0 && isGamified
+                      ? "bg-rose-600 text-white border-rose-500"
+                      : "bg-emerald-600 text-white border-emerald-500 shadow-xs"
+                    : themeDark
+                      ? "bg-slate-900 text-slate-200 border-slate-800"
+                      : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  {isGamified && isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  <span>{opt.labelMl}</span>
+                </span>
+                {isGamified ? (
+                  <PointRewardChip
+                    points={opt.points}
+                    selected={isSelected}
+                    tone={opt.points === 0 ? "rose" : "emerald"}
+                    themeDark={themeDark}
+                  />
+                ) : (
+                  <span className="font-mono text-[11px] tabular-nums">{opt.points} pt</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <NamazMultiWaqtWidget
+        key={options?.widgetKey || q.id}
+        question={q}
+        currentVal={currentVal}
+        onChange={onChange}
+        themeDark={themeDark}
+        uiStyle={options?.uiStyle}
+        onFeedback={emitFeedback}
+      />
+    );
+  }
+
+  // 3. MCQ POINTS
+  if (q.answerType === "mcq_points" && q.options && q.options.length > 0) {
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+        {q.options.map((opt, oIdx) => {
+          const isSelected = hasVal && currentVal === opt.points;
+          return (
+            <button
+              key={`${opt.label || opt.labelMl}_${oIdx}`}
+              type="button"
+              onClick={(e) => {
+                onChange(opt.points);
+                firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
+              }}
+              className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left transition border cursor-pointer flex items-center justify-between gap-2 ${
+                isGamified ? "active:scale-[0.97]" : ""
+              } ${
+                isSelected
+                  ? "bg-emerald-600 text-white border-emerald-500 shadow-xs"
+                  : themeDark
+                    ? "bg-slate-900 text-slate-200 border-slate-800 hover:border-slate-700"
+                    : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+              }`}
+            >
+              <span className="truncate">{opt.labelMl || opt.label}</span>
+              {isGamified ? (
+                <PointRewardChip points={opt.points} selected={isSelected} themeDark={themeDark} />
+              ) : (
+                <span className={`text-[11px] font-mono font-bold shrink-0 tabular-nums ${isSelected ? "text-emerald-50" : "text-emerald-700 dark:text-emerald-400"}`}>
+                  {opt.points} pt
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // 4. EMOJI SLIDER
+  if (q.answerType === "slider") {
+    const max = q.maxPoints || 10;
+    const step = Math.max(1, Number(q.stepSize) || 1);
+    const ratio = max > 0 ? numVal / max : 0;
+    const defaultTiers = ["ശ്രദ്ധിക്കണം", "ശരാശരി", "നല്ലത്", "വളരെ നല്ലത്", "അത്യുത്തമം"];
+    const tiers = Array.isArray(q.tierLabels) && q.tierLabels.length >= 5 ? q.tierLabels : defaultTiers;
+    const emoji = ratio >= 0.9 ? "🌟" : ratio >= 0.75 ? "😃" : ratio >= 0.5 ? "🙂" : ratio >= 0.25 ? "😐" : "😟";
+    const labelText =
+      ratio >= 0.9 ? tiers[4] :
+      ratio >= 0.75 ? tiers[3] :
+      ratio >= 0.5 ? tiers[2] :
+      ratio >= 0.25 ? tiers[1] :
+      tiers[0];
+    const midSnap = Math.min(max, Math.round((max * 0.5) / step) * step);
+
+    return (
+      <div className="space-y-2 pt-1">
+        <div className="flex items-center justify-between text-xs">
+          <span className="flex items-center gap-1.5 font-bold">
+            <span className="text-base">{emoji}</span>
+            <span className={themeDark ? "text-slate-200" : "text-slate-700"}>{labelText}</span>
+          </span>
+          {isGamified ? (
+            <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
+          ) : (
+            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {numVal} / {max} pt
+            </span>
+          )}
+        </div>
+        <input
+          type="range"
+          min="0"
+          max={max}
+          step={step}
+          value={numVal}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            onChange(v);
+            firePointTap(e, v);
+          }}
+          className="w-full accent-emerald-600 cursor-pointer h-3 bg-slate-200 dark:bg-slate-800 rounded-lg"
+        />
+        <div className="flex items-center justify-between text-xs text-slate-500 font-mono tabular-nums">
+          <button
+            type="button"
+            onClick={(e) => {
+              onChange(0);
+              firePointTap(e, 0, 0);
+            }}
+            className="min-h-[40px] px-2 hover:text-emerald-600 cursor-pointer"
+          >
+            {isGamified ? "0" : "0 pt"}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              onChange(midSnap);
+              firePointTap(e, midSnap);
+            }}
+            className="min-h-[40px] px-2 hover:text-emerald-600 cursor-pointer"
+          >
+            50% ({midSnap})
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              onChange(max);
+              firePointTap(e, max, max > numVal ? max - numVal : 0, max > numVal);
+            }}
+            className="min-h-[40px] px-2 hover:text-emerald-600 cursor-pointer font-bold text-emerald-700 dark:text-emerald-400"
+          >
+            100% ({max})
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 5. YES / NO / PARTIAL
+  if (q.answerType === "yes_no") {
+    const fullPts = q.maxPoints || 5;
+    const halfPts = Math.round(fullPts / 2);
+    const defaultYesNo: TarbiyahMcqOption[] = [
+      { label: "yes", labelMl: "✓ ഉണ്ട്", points: fullPts },
+      { label: "partial", labelMl: "ഭാഗികം", points: halfPts },
+      { label: "no", labelMl: "✕ ഇല്ല", points: 0 },
+    ];
+    const opts = q.options && q.options.length > 0 ? q.options : defaultYesNo;
+    return (
+      <div className={`grid gap-2 pt-1 ${opts.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}>
+        {opts.map((opt, idx) => {
+          const isSelected = hasVal && currentVal === opt.points;
+          const activeColor =
+            opt.points === 0
+              ? "bg-rose-600 text-white border-rose-500"
+              : idx === 0
+                ? "bg-emerald-600 text-white border-emerald-500"
+                : "bg-amber-600 text-white border-amber-500";
+          return (
+            <button
+              key={`${opt.label || opt.labelMl}_${idx}`}
+              type="button"
+              onClick={(e) => {
+                onChange(opt.points);
+                firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
+              }}
+              className={`min-h-[44px] px-2.5 rounded-xl text-xs font-bold transition border cursor-pointer tabular-nums flex items-center justify-between gap-1.5 ${
+                isGamified ? "active:scale-[0.97]" : "justify-center text-center"
+              } ${
+                isSelected
+                  ? activeColor
+                  : themeDark
+                    ? "bg-slate-900 text-slate-200 border-slate-800"
+                    : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+              }`}
+            >
+              {isGamified ? (
+                <>
+                  <span className="truncate">{opt.labelMl || opt.label}</span>
+                  <PointRewardChip
+                    points={opt.points}
+                    selected={isSelected}
+                    tone={opt.points === 0 ? "rose" : "emerald"}
+                    compact
+                    themeDark={themeDark}
+                  />
+                </>
+              ) : (
+                <span>
+                  {opt.labelMl || opt.label} ({opt.points})
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // 6. GRADE PILLS
+  if (q.answerType === "grade_pills") {
+    const max = q.maxPoints || 10;
+    const defaultGrades: TarbiyahMcqOption[] = [
+      { label: "A+", labelMl: "A+", points: max },
+      { label: "A", labelMl: "A", points: Math.round(max * 0.8) },
+      { label: "B", labelMl: "B", points: Math.round(max * 0.65) },
+      { label: "C", labelMl: "C", points: Math.round(max * 0.5) },
+      { label: "D", labelMl: "D", points: Math.round(max * 0.35) },
+    ];
+    const grades = q.options && q.options.length > 0 ? q.options : defaultGrades;
+    return (
+      <div className="flex items-center gap-1.5 pt-1 flex-wrap">
+        {grades.map((g, gIdx) => {
+          const isSelected = hasVal && currentVal === g.points;
+          return (
+            <button
+              key={`${g.label || g.labelMl}_${gIdx}`}
+              type="button"
+              onClick={(e) => {
+                onChange(g.points);
+                firePointTap(e, g.points, !isSelected && g.points > 0 ? g.points : 0, gIdx === 0 && !isSelected);
+              }}
+              className={`flex-1 min-w-[54px] min-h-[44px] px-2 py-1 rounded-xl text-xs font-bold transition border cursor-pointer text-center flex flex-col items-center justify-center gap-0.5 ${
+                isGamified ? "active:scale-[0.96]" : ""
+              } ${
+                isSelected
+                  ? "bg-emerald-600 text-white border-emerald-500 shadow-xs"
+                  : themeDark
+                    ? "bg-slate-900 text-slate-200 border-slate-800"
+                    : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+              }`}
+            >
+              <div className="truncate max-w-full font-black">{g.labelMl || g.label}</div>
+              {isGamified ? (
+                <PointRewardChip points={g.points} selected={isSelected} compact themeDark={themeDark} />
+              ) : (
+                <div className="text-[10px] opacity-80 font-mono tabular-nums">{g.points}p</div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  // 7. NUMERIC STEPPER + QUICK PRESETS
+  const max = q.maxPoints || 10;
+  const step = Math.max(1, Number(q.stepSize) || 1);
+  const presets = Array.isArray(q.quickPresets) && q.quickPresets.length > 0 ? q.quickPresets : [];
+  return (
+    <div className="space-y-2 pt-1">
+      <div className="flex items-center gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={(e) => {
+            const v = Math.max(0, numVal - step);
+            onChange(v);
+            firePointTap(e, v, 0);
+          }}
+          className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-black transition cursor-pointer flex items-center justify-center"
+        >
+          -{step > 1 ? step : ""}
+        </button>
+        <input
+          type="number"
+          inputMode="numeric"
+          min="0"
+          max={max}
+          step={step}
+          value={hasVal ? currentVal : ""}
+          placeholder="0"
+          onChange={(e) => {
+            const v = Math.min(max, Math.max(0, parseInt(e.target.value, 10) || 0));
+            onChange(v);
+            firePointTap(e, v);
+          }}
+          className={`w-20 min-h-[44px] text-center font-mono font-bold text-sm rounded-xl border tabular-nums ${
+            themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-white border-slate-200 text-slate-900"
+          }`}
+        />
+        <button
+          type="button"
+          onClick={(e) => {
+            const v = Math.min(max, numVal + step);
+            onChange(v);
+            firePointTap(e, v, v > numVal ? v - numVal : 0);
+          }}
+          className={`min-w-[44px] min-h-[44px] rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center ${
+            isGamified
+              ? "bg-emerald-600 hover:bg-emerald-700 text-white active:scale-[0.95]"
+              : "bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700"
+          }`}
+        >
+          +{step > 1 ? step : ""}
+        </button>
+        {isGamified ? (
+          <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
+        ) : (
+          <span className="text-xs text-slate-500 font-mono tabular-nums">/ {max} pt</span>
+        )}
+      </div>
+      {presets.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {presets.map((pVal, pIdx) => {
+            const clamped = Math.min(max, Math.max(0, pVal));
+            const active = hasVal && currentVal === clamped;
+            return (
+              <button
+                key={`${clamped}_${pIdx}`}
+                type="button"
+                onClick={(e) => {
+                  onChange(clamped);
+                  firePointTap(e, clamped, !active && clamped > 0 ? clamped : 0);
+                }}
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-mono font-bold border transition cursor-pointer tabular-nums flex items-center gap-1.5 ${
+                  isGamified ? "active:scale-[0.96]" : ""
+                } ${
+                  active
+                    ? "bg-emerald-600 text-white border-emerald-500"
+                    : themeDark
+                      ? "bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700"
+                      : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                {isGamified ? (
+                  <PointRewardChip points={clamped} selected={active} compact themeDark={themeDark} />
+                ) : (
+                  <span>{clamped} pt</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface NamazMultiWaqtWidgetProps {
+  question: TarbiyahQuestion;
+  currentVal: number | undefined;
+  onChange: (val: number) => void;
+  themeDark: boolean;
+  uiStyle?: TarbiyahUiStyle;
+  onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
+}
+
+const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
+  question,
+  currentVal,
+  onChange,
+  themeDark,
+  uiStyle = "classic",
+  onFeedback,
+}) => {
+  const isGamified = uiStyle === "gamified";
+  const config = question.namazConfig || { mode: "five_waqt" };
+  const isRawatib = config.mode === "five_waqt_rawatib";
+  const isSimpleSunnath = isRawatib && config.rawatibStyle === "simple_binary";
+  const fardPts = config.fardPoints || { jamaath: 2, adaa: 1.5, qaza: 1, missed: 0 };
+  const rawPtNum = Number(config.rawatibPoints);
+  const rawPt = Number.isFinite(rawPtNum) && rawPtNum >= 0 ? rawPtNum : 1;
+  const simpleRwWaqts = config.simpleRawatibWaqts || {
+    subh: true,
+    dhuhr: true,
+    asr: true,
+    maghrib: true,
+    isha: true,
+  };
+  const rwCfg = config.rawatibWaqtConfig || {
+    subh: true,
+    dhuhrBefore: true,
+    dhuhrAfter: true,
+    asr: false,
+    maghrib: true,
+    isha: true,
+  };
+  const extraItems = React.useMemo(
+    () =>
+      isRawatib && Array.isArray(config.extraWaqtItems)
+        ? config.extraWaqtItems.filter(
+            (it) =>
+              it &&
+              String(it.labelMl || "").trim().length > 0 &&
+              Number(it.points) > 0 &&
+              Array.isArray(it.waqts) &&
+              it.waqts.length > 0
+          )
+        : [],
+    [isRawatib, config.extraWaqtItems]
+  );
+
+  const prayers: Array<{
+    id: "subh" | "dhuhr" | "asr" | "maghrib" | "isha";
+    name: string;
+    simpleSunnathEnabled: boolean;
+    rawatib: Array<{ id: string; label: string }>;
+  }> = [
+    {
+      id: "subh",
+      name: "സുബ്ഹ്",
+      simpleSunnathEnabled: isSimpleSunnath && simpleRwWaqts.subh !== false,
+      rawatib: isRawatib && !isSimpleSunnath && rwCfg.subh !== false ? [{ id: "subh_before", label: "മുമ്പ് 2 സുന്നത്ത്" }] : [],
+    },
+    {
+      id: "dhuhr",
+      name: "ളുഹർ",
+      simpleSunnathEnabled: isSimpleSunnath && simpleRwWaqts.dhuhr !== false,
+      rawatib: isRawatib && !isSimpleSunnath
+        ? [
+            ...(rwCfg.dhuhrBefore !== false
+              ? config.dhuhrBeforeDouble
+                ? [
+                    { id: "dhuhr_before1", label: "മുമ്പ് 2" },
+                    { id: "dhuhr_before2", label: "മുമ്പ് 2 കൂടി" },
+                  ]
+                : [{ id: "dhuhr_before", label: "മുമ്പ് 2" }]
+              : []),
+            ...(rwCfg.dhuhrAfter !== false ? [{ id: "dhuhr_after", label: "ശേഷം 2" }] : []),
+          ]
+        : [],
+    },
+    {
+      id: "asr",
+      name: "അസർ",
+      simpleSunnathEnabled: isSimpleSunnath && simpleRwWaqts.asr !== false,
+      rawatib: isRawatib && !isSimpleSunnath && rwCfg.asr === true ? [{ id: "asr_before", label: "മുമ്പ് 2" }] : [],
+    },
+    {
+      id: "maghrib",
+      name: "മഗ്രിബ്",
+      simpleSunnathEnabled: isSimpleSunnath && simpleRwWaqts.maghrib !== false,
+      rawatib: isRawatib && !isSimpleSunnath && rwCfg.maghrib !== false ? [{ id: "maghrib_after", label: "ശേഷം 2" }] : [],
+    },
+    {
+      id: "isha",
+      name: "ഇശാ",
+      simpleSunnathEnabled: isSimpleSunnath && simpleRwWaqts.isha !== false,
+      rawatib: isRawatib && !isSimpleSunnath && rwCfg.isha !== false ? [{ id: "isha_after", label: "ശേഷം 2" }] : [],
+    },
+  ];
+
+  const [statuses, setStatuses] = React.useState<Record<string, string>>({});
+  const [simpleSunnathChoice, setSimpleSunnathChoice] = React.useState<Record<string, "yes" | "no" | undefined>>({});
+  const [rawatibMap, setRawatibMap] = React.useState<Record<string, boolean>>({});
+  const [extraMap, setExtraMap] = React.useState<Record<string, boolean>>({});
+
+  React.useEffect(() => {
+    if (currentVal === undefined) {
+      setStatuses({});
+      setSimpleSunnathChoice({});
+      setRawatibMap({});
+      setExtraMap({});
+    }
+  }, [currentVal]);
+
+  const computeAndEmit = (
+    stMap: Record<string, string>,
+    simpleChoiceMap: Record<string, "yes" | "no" | undefined>,
+    rwMap: Record<string, boolean>,
+    exMap: Record<string, boolean>
+  ) => {
+    let sum = 0;
+    Object.values(stMap).forEach((st) => {
+      if (st === "jamaath") sum += Number(fardPts.jamaath) || 0;
+      else if (st === "adaa") sum += Number(fardPts.adaa) || 0;
+      else if (st === "qaza") sum += Number(fardPts.qaza) || 0;
+      else sum += Number(fardPts.missed) || 0;
+    });
+    if (isRawatib) {
+      if (isSimpleSunnath) {
+        (["subh", "dhuhr", "asr", "maghrib", "isha"] as const).forEach((wId) => {
+          if (simpleRwWaqts[wId] !== false && simpleChoiceMap[wId] === "yes") {
+            sum += rawPt;
+          }
+        });
+      } else {
+        Object.values(rwMap).forEach((checked) => {
+          if (checked) sum += rawPt;
+        });
+      }
+      extraItems.forEach((item) => {
+        const pt = Number(item.points) || 0;
+        if (pt <= 0) return;
+        item.waqts.forEach((waqtId) => {
+          const key = `${waqtId}__${item.id}`;
+          if (exMap[key]) sum += pt;
+        });
+      });
+    }
+    onChange(Number(sum.toFixed(2)));
+  };
+
+  const handleStatusChange = (
+    prayerId: string,
+    status: string,
+    btnPt: number,
+    e?: React.SyntheticEvent
+  ) => {
+    const prevSt = statuses[prayerId];
+    const nextSt = { ...statuses, [prayerId]: status };
+    setStatuses(nextSt);
+    computeAndEmit(nextSt, simpleSunnathChoice, rawatibMap, extraMap);
+    if (onFeedback) {
+      const coords = extractEventCoords(e);
+      const earned = prevSt !== status && btnPt > 0 ? btnPt : 0;
+      onFeedback({ ...coords, delta: earned });
+    }
+  };
+
+  const handleSimpleSunnathSelect = (
+    prayerId: string,
+    choice: "yes" | "no",
+    e?: React.SyntheticEvent
+  ) => {
+    const prevChoice = simpleSunnathChoice[prayerId];
+    const nextChoice = { ...simpleSunnathChoice, [prayerId]: choice };
+    setSimpleSunnathChoice(nextChoice);
+    computeAndEmit(statuses, nextChoice, rawatibMap, extraMap);
+    if (onFeedback) {
+      const coords = extractEventCoords(e);
+      const earned = choice === "yes" && prevChoice !== "yes" && rawPt > 0 ? rawPt : 0;
+      onFeedback({ ...coords, delta: earned });
+    }
+  };
+
+  const handleRawatibToggle = (slotId: string, e?: React.SyntheticEvent) => {
+    const turningOn = !rawatibMap[slotId];
+    const nextRw = { ...rawatibMap, [slotId]: turningOn };
+    setRawatibMap(nextRw);
+    computeAndEmit(statuses, simpleSunnathChoice, nextRw, extraMap);
+    if (onFeedback) {
+      const coords = extractEventCoords(e);
+      onFeedback({ ...coords, delta: turningOn && rawPt > 0 ? rawPt : 0 });
+    }
+  };
+
+  const handleExtraToggle = (
+    waqtId: string,
+    itemId: string,
+    itemPts: number,
+    e?: React.SyntheticEvent
+  ) => {
+    const key = `${waqtId}__${itemId}`;
+    const turningOn = !extraMap[key];
+    const nextEx = { ...extraMap, [key]: turningOn };
+    setExtraMap(nextEx);
+    computeAndEmit(statuses, simpleSunnathChoice, rawatibMap, nextEx);
+    if (onFeedback) {
+      const coords = extractEventCoords(e);
+      onFeedback({ ...coords, delta: turningOn && itemPts > 0 ? itemPts : 0 });
+    }
+  };
+
+  return (
+    <div className="space-y-3 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-500 dark:text-slate-400">
+        <span>ഓരോ വക്ത് നിസ്കാരവും രേഖപ്പെടുത്തുക:</span>
+      </div>
+
+      <div className="space-y-2">
+        {prayers.map((p) => {
+          const curSt = statuses[p.id];
+          const waqtExtras = extraItems.filter((it) => it.waqts.includes(p.id));
+          return (
+            <div
+              key={p.id}
+              className={`p-3 rounded-xl border space-y-2 ${
+                themeDark ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-200"
+              }`}
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-extrabold text-slate-900">{p.name}</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                  {[
+                    { id: "jamaath", label: "ജമാഅത്ത്", pt: fardPts.jamaath },
+                    { id: "adaa", label: "അദാഅ്", pt: fardPts.adaa },
+                    { id: "qaza", label: "ഖളാഅ്", pt: fardPts.qaza },
+                    { id: "missed", label: "ഇല്ല", pt: fardPts.missed },
+                  ].map((btn) => {
+                    const active = curSt === btn.id;
+                    return (
+                      <button
+                        key={btn.id}
+                        type="button"
+                        onClick={(e) => handleStatusChange(p.id, btn.id, Number(btn.pt) || 0, e)}
+                        className={`min-h-[40px] px-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-between gap-1 ${
+                          isGamified ? "active:scale-[0.96]" : ""
+                        } ${
+                          active
+                            ? btn.id === "missed" && isGamified
+                              ? "bg-rose-600 text-white shadow-2xs"
+                              : "bg-emerald-600 text-white shadow-2xs"
+                            : themeDark
+                              ? "bg-slate-950 text-slate-300 border border-slate-800"
+                              : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        <span className="truncate">{btn.label}</span>
+                        {isGamified ? (
+                          <PointRewardChip
+                            points={btn.pt}
+                            selected={active}
+                            tone={btn.id === "missed" ? "rose" : "emerald"}
+                            compact
+                            themeDark={themeDark}
+                          />
+                        ) : (
+                          <span className="font-mono tabular-nums">({btn.pt}pt)</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {p.simpleSunnathEnabled && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block">സുന്നത്ത് നിസ്കാരം:</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => handleSimpleSunnathSelect(p.id, "yes", e)}
+                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-between gap-1 ${
+                        isGamified ? "active:scale-[0.96]" : ""
+                      } ${
+                        simpleSunnathChoice[p.id] === "yes"
+                          ? "bg-emerald-600 text-white shadow-2xs"
+                          : themeDark
+                            ? "bg-slate-950 text-slate-300 border border-slate-800"
+                            : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <span>നിസ്കരിച്ചു</span>
+                      {isGamified ? (
+                        <PointRewardChip
+                          points={rawPt}
+                          selected={simpleSunnathChoice[p.id] === "yes"}
+                          compact
+                          themeDark={themeDark}
+                        />
+                      ) : (
+                        <span className="font-mono tabular-nums">(+{rawPt}pt)</span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleSimpleSunnathSelect(p.id, "no", e)}
+                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-between gap-1 ${
+                        isGamified ? "active:scale-[0.96]" : ""
+                      } ${
+                        simpleSunnathChoice[p.id] === "no"
+                          ? "bg-rose-600 text-white shadow-2xs"
+                          : themeDark
+                            ? "bg-slate-950 text-slate-300 border border-slate-800"
+                            : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
+                      }`}
+                    >
+                      <span>ഇല്ല</span>
+                      {isGamified ? (
+                        <PointRewardChip
+                          points={0}
+                          selected={simpleSunnathChoice[p.id] === "no"}
+                          tone="rose"
+                          compact
+                          themeDark={themeDark}
+                        />
+                      ) : (
+                        <span className="font-mono tabular-nums">(0pt)</span>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {isRawatib && !isSimpleSunnath && p.rawatib.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-800 text-[11px]">
+                  <span className="font-bold text-slate-500">സുന്നത്ത്:</span>
+                  {p.rawatib.map((rw) => {
+                    const checked = Boolean(rawatibMap[rw.id]);
+                    if (isGamified) {
+                      return (
+                        <button
+                          key={rw.id}
+                          type="button"
+                          onClick={(e) => handleRawatibToggle(rw.id, e)}
+                          className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition active:scale-[0.96] ${
+                            checked
+                              ? "bg-emerald-600 text-white border-emerald-500 shadow-2xs"
+                              : themeDark
+                                ? "bg-slate-950 text-slate-200 border-slate-800"
+                                : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                              checked
+                                ? "bg-white/20 border-white/40 text-white"
+                                : themeDark
+                                  ? "border-slate-700"
+                                  : "border-slate-300"
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          <span>{rw.label}</span>
+                          <PointRewardChip points={rawPt} selected={checked} compact themeDark={themeDark} />
+                        </button>
+                      );
+                    }
+                    return (
+                      <label key={rw.id} className="flex items-center gap-1.5 cursor-pointer font-bold">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => handleRawatibToggle(rw.id, e)}
+                          className="w-3.5 h-3.5 accent-emerald-600"
+                        />
+                        <span>{rw.label} (+{rawPt}pt)</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+
+              {waqtExtras.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-800 text-[11px]">
+                  {waqtExtras.map((it) => {
+                    const key = `${p.id}__${it.id}`;
+                    const checked = Boolean(extraMap[key]);
+                    if (isGamified) {
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
+                          className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition active:scale-[0.96] ${
+                            checked
+                              ? "bg-emerald-600 text-white border-emerald-500 shadow-2xs"
+                              : themeDark
+                                ? "bg-slate-950 text-slate-200 border-slate-800"
+                                : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <span
+                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                              checked
+                                ? "bg-white/20 border-white/40 text-white"
+                                : themeDark
+                                  ? "border-slate-700"
+                                  : "border-slate-300"
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                          <span>{it.labelMl}</span>
+                          <PointRewardChip
+                            points={Number(it.points) || 0}
+                            selected={checked}
+                            compact
+                            themeDark={themeDark}
+                          />
+                        </button>
+                      );
+                    }
+                    return (
+                      <label key={key} className="flex items-center gap-1.5 cursor-pointer font-bold">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
+                          className="w-3.5 h-3.5 accent-emerald-600"
+                        />
+                        <span>{it.labelMl} (+{it.points}pt)</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+interface TarbiyahBonusToggleProps {
+  question: TarbiyahQuestion;
+  checked: boolean;
+  onToggle: (next: boolean) => void;
+  disabled?: boolean;
+  themeDark?: boolean;
+  uiStyle?: TarbiyahUiStyle;
+  onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
+}
+
+export const TarbiyahBonusToggle: React.FC<TarbiyahBonusToggleProps> = ({
+  question,
+  checked,
+  onToggle,
+  disabled,
+  themeDark = false,
+  uiStyle = "classic",
+  onFeedback,
+}) => {
+  if (!question.bonusConfig?.enabled || !(Number(question.bonusConfig.points) > 0)) return null;
+  const isGamified = uiStyle === "gamified";
+  const bonusPts = Number(question.bonusConfig.points) || 0;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={(e) => {
+        const next = !checked;
+        onToggle(next);
+        if (onFeedback) {
+          const coords = extractEventCoords(e);
+          onFeedback({ ...coords, delta: next ? bonusPts : 0 });
+        }
+      }}
+      className={`mt-2 w-full min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-50 ${
+        isGamified ? "active:scale-[0.98]" : ""
+      } ${
+        checked
+          ? "bg-amber-600 text-white border-amber-500 shadow-xs"
+          : themeDark
+            ? "bg-slate-900/70 text-amber-300 border-slate-800 hover:border-amber-700"
+            : "bg-amber-50/70 text-amber-800 border-amber-200 hover:border-amber-300"
+      }`}
+    >
+      <span className="flex items-center gap-1.5 text-left">
+        <Sparkles className="w-4 h-4 shrink-0" />
+        <span>{question.bonusConfig.labelMl || "ബോണസ് പ്രവർത്തനം"}</span>
+      </span>
+      {isGamified ? (
+        <PointRewardChip points={bonusPts} selected={checked} themeDark={themeDark} />
+      ) : (
+        <span className="font-mono tabular-nums shrink-0">+{bonusPts} pt</span>
+      )}
+    </button>
+  );
+};

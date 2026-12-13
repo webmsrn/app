@@ -1,0 +1,461 @@
+import React, { useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Copy,
+  MessageCircle,
+  Unlock,
+  Users,
+  X,
+} from "lucide-react";
+import {
+  CentralUsthad,
+  Student,
+  StudentPinSourceType,
+  TarbiyahCycle,
+  getEffectiveStudentPinInfo,
+  isClassApplicableToTarbiyahCycle,
+  normalizeTarbiyahClassName,
+} from "../../types";
+import {
+  ClassDivisionProgressRow,
+  computeClassProgressMatrix,
+  computeStaffEffortLeaderboard,
+} from "../../utils/tarbiyahEngine";
+import {
+  ALL_TARBIYAH_CADENCE_BUCKETS,
+  hasPendingQuestionsInActivePeriod,
+  isCustomIntervalBucket,
+} from "../../utils/tarbiyahCadence";
+import { buildParentPortalUrl } from "../../utils/centralHubSync";
+
+interface SadarRemindersStaffTabProps {
+  cycle: TarbiyahCycle;
+  students: Student[];
+  usthads: CentralUsthad[];
+  madrasaName: string;
+  madrasaRegNo?: string;
+  onUnlockStudent: (studentId: string) => void;
+  onJumpToEntry: () => void;
+  themeDark?: boolean;
+}
+
+export default function SadarRemindersStaffTab({
+  cycle,
+  students,
+  usthads,
+  madrasaName,
+  madrasaRegNo,
+  onUnlockStudent,
+  onJumpToEntry,
+  themeDark = false,
+}: SadarRemindersStaffTabProps) {
+  const matrix = useMemo(() => computeClassProgressMatrix(cycle, students), [cycle, students]);
+  const staffRows = useMemo(
+    () => computeStaffEffortLeaderboard(cycle, students, usthads),
+    [cycle, students, usthads]
+  );
+
+  const [modalRow, setModalRow] = useState<ClassDivisionProgressRow | null>(null);
+  const [modalSide, setModalSide] = useState<"parent" | "usthad">("parent");
+  const [roleView, setRoleView] = useState<"all" | "usthad" | "parent">("all");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const periodPendingSummary = useMemo(() => {
+    const active = students.filter(
+      (s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel)
+    );
+    const parent = { daily: 0, weekly: 0, custom: 0, term: 0 };
+    const teacher = { daily: 0, weekly: 0, custom: 0, term: 0 };
+    const customBuckets = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => isCustomIntervalBucket(b));
+    active.forEach((st) => {
+      const cls = normalizeTarbiyahClassName(st.classLevel);
+      const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
+      const pInfo = hasPendingQuestionsInActivePeriod(cycle.questions, rec, "parent", cycle);
+      const tInfo = hasPendingQuestionsInActivePeriod(cycle.questions, rec, "teacher", cycle);
+      if ((pInfo.pendingByCadence.daily || 0) > 0) parent.daily++;
+      if ((pInfo.pendingByCadence.weekly || 0) > 0) parent.weekly++;
+      if (customBuckets.some((b) => (pInfo.pendingByCadence[b] || 0) > 0)) parent.custom++;
+      if ((pInfo.pendingByCadence.term || 0) > 0) parent.term++;
+      if ((tInfo.pendingByCadence.daily || 0) > 0) teacher.daily++;
+      if ((tInfo.pendingByCadence.weekly || 0) > 0) teacher.weekly++;
+      if (customBuckets.some((b) => (tInfo.pendingByCadence[b] || 0) > 0)) teacher.custom++;
+      if ((tInfo.pendingByCadence.term || 0) > 0) teacher.term++;
+    });
+    return { parent, teacher };
+  }, [cycle, students]);
+
+  const totals = useMemo(() => {
+    return matrix.reduce(
+      (acc, r) => {
+        acc.students += r.totalStudents;
+        acc.parentDone += r.completedParentsCount;
+        acc.usthadDone += r.completedUsthadsCount;
+        acc.bothDone += r.bothCompletedCount;
+        return acc;
+      },
+      { students: 0, parentDone: 0, usthadDone: 0, bothDone: 0 }
+    );
+  }, [matrix]);
+
+  const buildWaUrl = (phone: string | undefined, message: string) => {
+    const cleanPhone = String(phone || "").replace(/\D/g, "");
+    const target = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+    return target
+      ? `https://wa.me/${target}?text=${encodeURIComponent(message)}`
+      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+  };
+
+  const buildStudentParentMessage = (st: Student) => {
+    const portalUrl = buildParentPortalUrl(madrasaRegNo || madrasaName, {
+      studentId: st.id,
+      tab: "tarbiyah",
+    });
+    const pinInfo = getEffectiveStudentPinInfo(
+      st,
+      (cycle.parentPinSource || "dob") as StudentPinSourceType
+    );
+    return `${madrasaName}\nപ്രിയ രക്ഷിതാവേ,\n${st.name} (${st.classLevel}) എന്ന വിദ്യാർത്ഥിയുടെ "${cycle.title}" തർബിയ്യത്ത് വിലയിരുത്തൽ പൂർത്തിയാക്കാനുണ്ട്.\nലിങ്ക്: ${portalUrl}${pinInfo.pin ? `\nPIN: ${pinInfo.pin}` : ""}`;
+  };
+
+  const buildBroadcastMessage = (row: ClassDivisionProgressRow) => {
+    const portalUrl = buildParentPortalUrl(madrasaRegNo || madrasaName, { tab: "tarbiyah" });
+    const names = row.pendingParents
+      .slice(0, 25)
+      .map((s, idx) => `${idx + 1}. ${s.name}`)
+      .join("\n");
+    return `${madrasaName}\n${row.label} — തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ (${cycle.title})\nതാഴെ പറയുന്ന കുട്ടികളുടെ രക്ഷിതാക്കൾ ദയവായി തർബിയ്യത്ത് എൻട്രി പൂർത്തിയാക്കുക:\n${names}\nലിങ്ക്: ${portalUrl}`;
+  };
+
+  const copyText = (key: string, text: string) => {
+    try {
+      navigator.clipboard?.writeText(text);
+      setCopiedId(key);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {}
+  };
+
+  const surfaceCls = themeDark
+    ? "bg-slate-900 border-slate-800 text-white"
+    : "bg-white border-slate-200 text-slate-900";
+
+  return (
+    <div className="space-y-4">
+      {/* Top Overview Metrics */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: "ആകെ കുട്ടികൾ", val: totals.students, sub: "സജീവം" },
+          { label: "രക്ഷിതാക്കൾ പൂർത്തിയാക്കി", val: totals.parentDone, sub: `${totals.students > 0 ? Math.round((totals.parentDone / totals.students) * 100) : 0}%` },
+          { label: "ഉസ്താദുമാർ പൂർത്തിയാക്കി", val: totals.usthadDone, sub: `${totals.students > 0 ? Math.round((totals.usthadDone / totals.students) * 100) : 0}%` },
+          { label: "രണ്ടും പൂർത്തിയായത്", val: totals.bothDone, sub: `${totals.students > 0 ? Math.round((totals.bothDone / totals.students) * 100) : 0}%` },
+        ].map((m) => (
+          <div key={m.label} className={`p-4 rounded-2xl border ${surfaceCls}`}>
+            <div className="text-xs font-bold text-slate-500 dark:text-slate-400">{m.label}</div>
+            <div className="mt-1 flex items-baseline justify-between gap-2 tabular-nums">
+              <span className="text-2xl font-black font-mono">{m.val}</span>
+              <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400">{m.sub}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Role Switch & Period Pending Breakdown */}
+      <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${surfaceCls}`}>
+        <div className={`inline-flex p-1 rounded-xl border ${themeDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
+          {[
+            { id: "all", label: "എല്ലാവരും" },
+            { id: "usthad", label: "ഉസ്താദ് വിഭാഗം" },
+            { id: "parent", label: "രക്ഷിതാവ് വിഭാഗം" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setRoleView(tab.id as "all" | "usthad" | "parent")}
+              className={`min-h-[38px] px-3 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap ${
+                roleView === tab.id ? "bg-emerald-600 text-white" : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+          {roleView !== "parent" && (
+            <span>
+              ഉസ്താദ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.teacher.daily} · ആഴ്ചതോറും {periodPendingSummary.teacher.weekly}
+              {periodPendingSummary.teacher.custom > 0 ? ` · പ്രത്യേക ഇടവേള ${periodPendingSummary.teacher.custom}` : ""}
+              {` · ടേം ${periodPendingSummary.teacher.term}`}
+            </span>
+          )}
+          {roleView === "all" && <span className="mx-2 text-slate-400">|</span>}
+          {roleView !== "usthad" && (
+            <span>
+              രക്ഷിതാവ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.parent.daily} · ആഴ്ചതോറും {periodPendingSummary.parent.weekly}
+              {periodPendingSummary.parent.custom > 0 ? ` · പ്രത്യേക ഇടവേള ${periodPendingSummary.parent.custom}` : ""}
+              {` · ടേം ${periodPendingSummary.parent.term}`}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Class-Division Matrix */}
+      <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCls}`}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-black">ക്ലാസ്സ് & ഡിവിഷൻ പുരോഗതി</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              നിലവിലെ പിരീഡിൽ ബാക്കിയുള്ള രക്ഷിതാക്കൾക്കും ഉസ്താദുമാർക്കും 1-ടാപ്പിൽ ഓർമ്മപ്പെടുത്തൽ അയയ്ക്കാം (അവധി/സ്കിപ്പ് ഒഴികെ).
+            </p>
+          </div>
+        </div>
+
+        {matrix.length === 0 ? (
+          <div className="text-xs text-slate-500 py-4 text-center">ക്ലാസ് വിവരങ്ങളൊന്നും ലഭ്യമല്ല.</div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {matrix.map((row) => (
+              <div key={row.key} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold">{row.label}</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    ആകെ {row.totalStudents}
+                    {roleView !== "usthad" && ` · രക്ഷിതാവ് ${row.completedParentsCount}/${row.totalStudents} (${row.parentPct}%)`}
+                    {roleView !== "parent" && ` · ഉസ്താദ് ${row.completedUsthadsCount}/${row.totalStudents} (${row.usthadPct}%)`}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {roleView !== "usthad" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalRow(row);
+                        setModalSide("parent");
+                      }}
+                      className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                        row.pendingParents.length > 0
+                          ? "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/30 dark:border-amber-800 dark:text-amber-300"
+                          : "border-emerald-200 text-emerald-700 dark:border-emerald-800 dark:text-emerald-400"
+                      }`}
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>രക്ഷിതാവ് ബാക്കി ({row.pendingParents.length})</span>
+                    </button>
+                  )}
+                  {roleView !== "parent" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalRow(row);
+                        setModalSide("usthad");
+                      }}
+                      className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                        row.pendingUsthads.length > 0
+                          ? "bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-950/30 dark:border-rose-800 dark:text-rose-300"
+                          : "border-emerald-200 text-emerald-700 dark:border-emerald-800 dark:text-emerald-400"
+                      }`}
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>ഉസ്താദ് ബാക്കി ({row.pendingUsthads.length})</span>
+                    </button>
+                  )}
+                  {roleView !== "usthad" && row.pendingParents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => copyText(row.key, buildBroadcastMessage(row))}
+                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                        themeDark ? "border-slate-700 text-slate-200" : "border-slate-200 text-slate-700"
+                      }`}
+                    >
+                      {copiedId === row.key ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                      <span>{copiedId === row.key ? "കോപ്പി ചെയ്തു" : "ഗ്രൂപ്പ് മെസ്സേജ്"}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Staff Effort Leaderboard */}
+      {roleView !== "parent" && (
+        <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCls}`}>
+          <div>
+            <h3 className="text-base font-black">ഉസ്താദുമാരുടെ പുരോഗതി</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              ഓരോ ക്ലാസ് ഉസ്താദും പൂർത്തിയാക്കിയ മൂല്യനിർണ്ണയങ്ങളുടെ ശതമാനം.
+            </p>
+          </div>
+          {staffRows.length === 0 ? (
+            <p className="text-xs text-slate-500 py-3">ഉസ്താദുമാരുടെ ലിസ്റ്റ് ലഭ്യമല്ല.</p>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {staffRows.map((u, idx) => {
+                const msg = `${madrasaName}\nപ്രിയ ${u.usthadName},\n"${cycle.title}" തർബിയ്യത്ത് എൻട്രിയിൽ ${u.totalAssigned - u.evaluatedCount} കുട്ടികൾ ബാക്കിയുണ്ട്. ദയവായി ഉടൻ പൂർത്തിയാക്കുക.`;
+                return (
+                  <div key={u.usthadId} className="py-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          #{idx + 1}
+                        </span>
+                        <span className="text-sm font-bold truncate">{u.usthadName}</span>
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                        {u.classLabel} · ഉസ്താദ് {u.evaluatedCount}/{u.totalAssigned} ({u.completionPct}%) · രക്ഷിതാവ് {u.parentVerifiedCount}/{u.totalAssigned}
+                      </div>
+                    </div>
+                    {u.evaluatedCount < u.totalAssigned && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <a
+                          href={buildWaUrl(u.phone, msg)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          <span>ഓർമ്മിപ്പിക്കുക</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => copyText(`staff_${u.usthadId}`, msg)}
+                          title="മെസ്സേജ് കോപ്പി ചെയ്യുക"
+                          className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center cursor-pointer ${
+                            themeDark ? "border-slate-700 text-slate-300" : "border-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {copiedId === `staff_${u.usthadId}` ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                          ) : (
+                            <Copy className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Remaining Students Modal */}
+      {modalRow && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className={`w-full sm:max-w-xl max-h-[88vh] rounded-t-2xl sm:rounded-2xl border flex flex-col overflow-hidden ${surfaceCls}`}>
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div>
+                <h4 className="text-base font-black">{modalRow.label} · ബാക്കിയുള്ളവർ</h4>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  രക്ഷിതാവ് ബാക്കി: {modalRow.pendingParents.length} · ഉസ്താദ് ബാക്കി: {modalRow.pendingUsthads.length}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalRow(null)}
+                className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-5 pt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setModalSide("parent")}
+                className={`flex-1 min-h-[44px] rounded-xl text-xs font-bold cursor-pointer ${
+                  modalSide === "parent" ? "bg-emerald-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                രക്ഷിതാവ് ബാക്കി ({modalRow.pendingParents.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalSide("usthad")}
+                className={`flex-1 min-h-[44px] rounded-xl text-xs font-bold cursor-pointer ${
+                  modalSide === "usthad" ? "bg-emerald-600 text-white" : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                }`}
+              >
+                ഉസ്താദ് ബാക്കി ({modalRow.pendingUsthads.length})
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
+              {(modalSide === "parent" ? modalRow.pendingParents : modalRow.pendingUsthads).length === 0 ? (
+                <p className="text-center text-sm text-emerald-600 font-bold py-6">
+                  എല്ലാവരും പൂർത്തിയാക്കി!
+                </p>
+              ) : (
+                (modalSide === "parent" ? modalRow.pendingParents : modalRow.pendingUsthads).map((st) => {
+                  const pMsg = buildStudentParentMessage(st);
+                  return (
+                    <div
+                      key={st.id}
+                      className={`p-3 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                        themeDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold truncate">
+                          #{st.rollNo ?? st.rollNumber ?? "-"} {st.name}
+                        </div>
+                        <div className="text-xs text-slate-500">{st.fatherName || "—"}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {modalSide === "parent" ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onUnlockStudent(st.id)}
+                              className="min-h-[40px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <Unlock className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>അൺലോക്ക്</span>
+                            </button>
+                            <a
+                              href={buildWaUrl(st.phone, pMsg)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>WhatsApp</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => copyText(`st_${st.id}`, pMsg)}
+                              title="മെസ്സേജ് കോപ്പി ചെയ്യുക"
+                              className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-300 dark:border-slate-700 flex items-center justify-center cursor-pointer"
+                            >
+                              {copiedId === `st_${st.id}` ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalRow(null);
+                              onJumpToEntry();
+                            }}
+                            className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            എൻട്രിയിലേക്ക് പോകുക
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
