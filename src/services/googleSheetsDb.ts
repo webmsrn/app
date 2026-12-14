@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import type { ClassDivisionEntry } from "../utils/centralHubSync";
 import { getSheetsAccessToken } from "./googleAuth";
+import { SAAS_MASTER_CONFIG, isSaasMasterConfigured } from "./saasMasterConfig";
 
 export const SHEETS_CONFIG_STORAGE_KEY = "seamanager_sheets_config_v1";
 
@@ -184,9 +185,27 @@ export function loadSheetsConfig(): GoogleSheetsConnectionConfig | null {
       }
     }
     const raw = localStorage.getItem(SHEETS_CONFIG_STORAGE_KEY);
-    if (!raw) return null;
+    if (!raw) {
+      if (isSaasMasterConfigured()) {
+        return {
+          spreadsheetId: SAAS_MASTER_CONFIG.spreadsheetId,
+          bridgeUrl: SAAS_MASTER_CONFIG.bridgeUrl,
+          spreadsheetTitle: "SaaS Master Madrasa Database",
+        };
+      }
+      return null;
+    }
     const parsed = JSON.parse(raw);
-    if (!parsed?.spreadsheetId) return null;
+    if (!parsed?.spreadsheetId) {
+      if (isSaasMasterConfigured()) {
+        return {
+          spreadsheetId: SAAS_MASTER_CONFIG.spreadsheetId,
+          bridgeUrl: SAAS_MASTER_CONFIG.bridgeUrl,
+          spreadsheetTitle: "SaaS Master Madrasa Database",
+        };
+      }
+      return null;
+    }
     return parsed as GoogleSheetsConnectionConfig;
   } catch {
     return null;
