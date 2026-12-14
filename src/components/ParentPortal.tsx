@@ -265,9 +265,8 @@ function buildStudentPayloadFromRaw(
       const lockEval = evaluateParentEntryLockStatus(tc, cls, studentObj.id, today);
       const pubEval = evaluateTarbiyahResultPublished(tc);
       const isPublished = pubEval.isPublished;
-      const isInvited = visEval.status === "visible" && !lockEval.isLocked;
       const hasSubmitted = Boolean(rawRec?.parentVerified);
-      if (!isPublished && !isInvited && !hasSubmitted && visEval.status !== "upcoming") return null;
+      if (!isPublished && visEval.status !== "visible" && visEval.status !== "upcoming" && !hasSubmitted) return null;
 
       const scrubbedRec = rawRec
         ? scrubRecordForParentView(tc, rawRec)

@@ -25,7 +25,9 @@ import {
 import {
   applySheetPatchesToWorkspace,
   loadSheetsConfig,
+  migrateLegacyTarbiyahCyclesFromSheet,
   pullFullWorkspaceFromSheet,
+  pushTarbiyahAllToSheet,
 } from "../services/googleSheetsDb";
 import {
   ClassDivisionEntry,
@@ -46,6 +48,7 @@ import {
   TarbiyahV2Store,
   loadTarbiyahV2Store,
   mergeTarbiyahCyclesClient,
+  migrateLegacyTarbiyahLocalStores,
   persistTarbiyahV2Store,
   purgeLegacyTarbiyahStorageAndCloud,
   saveTarbiyahV2StoreLocally,
@@ -245,7 +248,8 @@ export default function TarbiyahManager({
     const init = async () => {
       await purgeLegacyTarbiyahStorageAndCloud();
       if (!mounted) return;
-      const localAfterPurge = loadTarbiyahV2Store(canonicalId);
+      const localMig = migrateLegacyTarbiyahLocalStores(canonicalId, madrasaRegNo, madrasaName);
+      const localAfterPurge = localMig.store;
 
       // Reconcile local records against master students + tombstones
       const tombstoneMap = new Map<string, TombstoneEntry>();
@@ -272,23 +276,32 @@ export default function TarbiyahManager({
       };
       setStore(saveTarbiyahV2StoreLocally(canonicalId, nextStore));
 
-      // Pull from connected Google Sheet if configured
+      // Pull from connected Google Sheet if configured (and rescue any orphaned cycles under regNo/name)
       const sheetsCfg = loadSheetsConfig();
       if (sheetsCfg?.spreadsheetId && sheetsCfg?.bridgeUrl && !hydratedRef.current) {
         hydratedRef.current = true;
         try {
-          const snap = await pullFullWorkspaceFromSheet(sheetsCfg.spreadsheetId, {
-            bridgeUrl: sheetsCfg.bridgeUrl,
-            madrasaId: canonicalId,
-          });
+          const [snap, rescuedCloud] = await Promise.all([
+            pullFullWorkspaceFromSheet(sheetsCfg.spreadsheetId, {
+              bridgeUrl: sheetsCfg.bridgeUrl,
+              madrasaId: canonicalId,
+            }),
+            migrateLegacyTarbiyahCyclesFromSheet(sheetsCfg.spreadsheetId, {
+              canonicalMadrasaId: canonicalId,
+              regNo: madrasaRegNo,
+              madrasaName,
+              bridgeUrl: sheetsCfg.bridgeUrl,
+            }),
+          ]);
           const patched = applySheetPatchesToWorkspace({
             students: snap.students || workspaceStudents,
             usthads: snap.usthads || [],
-            cycles: snap.cycles || [],
+            cycles: [...(snap.cycles || []), ...rescuedCloud],
             patches: snap.patches || [],
             deletedStudentIds,
           });
-          if (mounted && Array.isArray(patched.cycles) && patched.cycles.length > 0) {
+          if (mounted) {
+            let finalStoreCycles: TarbiyahCycle[] = [];
             setStore((prev) => {
               const deletedIdsSet = new Set([...prev.deletedIds, ...(snap.meta.deletedCycleIds || [])]);
               const byId = new Map<string, TarbiyahCycle>();
@@ -300,14 +313,28 @@ export default function TarbiyahManager({
                 const locC = byId.get(srvC.id);
                 byId.set(srvC.id, locC ? mergeTarbiyahCyclesClient(locC, srvC) : srvC);
               });
+              finalStoreCycles = Array.from(byId.values());
               return saveTarbiyahV2StoreLocally(canonicalId, {
                 schemaVersion: 2,
-                activeCycleId: prev.activeCycleId || snap.meta.activeCycleId || null,
-                cycles: Array.from(byId.values()),
+                activeCycleId: prev.activeCycleId || snap.meta.activeCycleId || finalStoreCycles[0]?.id || null,
+                cycles: finalStoreCycles,
                 deletedIds: Array.from(deletedIdsSet),
                 updatedAt: new Date().toISOString(),
               });
             });
+
+            if (
+              (localMig.migratedCount > 0 || rescuedCloud.length > 0) &&
+              finalStoreCycles.length > 0
+            ) {
+              await pushTarbiyahAllToSheet(
+                sheetsCfg.spreadsheetId,
+                finalStoreCycles,
+                snap.students?.length ? snap.students : workspaceStudents,
+                null,
+                { bridgeUrl: sheetsCfg.bridgeUrl, madrasaId: canonicalId }
+              ).catch(() => {});
+            }
           }
         } catch {}
       }
@@ -850,6 +877,7 @@ export default function TarbiyahManager({
                 cycle={activeCycle}
                 students={workspaceStudents}
                 usthads={effectiveUsthads}
+                madrasaId={canonicalId}
                 madrasaName={madrasaName}
                 madrasaRegNo={madrasaRegNo}
                 onUnlockStudent={(studentId) => {
@@ -1081,6 +1109,7 @@ export default function TarbiyahManager({
           madrasaPlace={madrasaPlace}
           autoCalculateMeeladCategory={autoCalculateMeeladCategory}
           studentPinSource={studentPinSource}
+          instId={canonicalId}
           onUpsertStudents={(upserted) => {
             if (onUpsertStudents) onUpsertStudents(upserted);
             else {

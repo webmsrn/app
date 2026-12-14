@@ -1545,11 +1545,15 @@ export function isClassApplicableToTarbiyahCycle(
 ): boolean {
   if (!cycle || !classLevel) return true;
   const app = cycle.applicableClasses;
-  if (!app || app === "ALL") return true;
+  const isAllToken = (val: unknown): boolean => {
+    const u = String(val || "").trim().toUpperCase();
+    return u === "ALL" || u === "CLASS ALL" || u === "ALL CLASSES";
+  };
+  if (!app || isAllToken(app)) return true;
   if (!Array.isArray(app) || app.length === 0) return true;
-  if (app.some((c) => String(c).trim().toUpperCase() === "ALL")) return true;
-  const target = normalizeTarbiyahClassName(classLevel);
-  return app.some((c) => normalizeTarbiyahClassName(c) === target);
+  if (app.some((c) => isAllToken(c))) return true;
+  const target = normalizeTarbiyahClassName(classLevel).toLowerCase();
+  return app.some((c) => normalizeTarbiyahClassName(c).toLowerCase() === target);
 }
 
 export interface TarbiyahPortalVisibilityEval {

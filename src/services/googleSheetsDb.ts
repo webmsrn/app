@@ -803,6 +803,13 @@ function parseTabValuesToSnapshot(
       const qItems = (questionsByCycle[r.id] || [])
         .sort((a, b) => a.order - b.order)
         .map((item) => item.q);
+      const rawApp = String(r.applicableClassesJson || "").trim();
+      const parsedApplicable =
+        rawApp.toUpperCase() === "ALL"
+          ? "ALL"
+          : safeJsonParse<string[] | "ALL">(rawApp, metaObj.applicableClasses ?? []);
+      const resolvedStartDate = metaObj.startDate || r.startDate || "";
+      const resolvedEndDate = metaObj.endDate || r.endDate || "";
       return {
         ...metaObj,
         id: r.id,
@@ -812,14 +819,14 @@ function parseTabValuesToSnapshot(
         academicYear: r.academicYear || "",
         status: (r.status || "active") as TarbiyahCycle["status"],
         frequency: (r.cadence || metaObj.frequency || "daily") as TarbiyahCycle["frequency"],
-        startDate: r.startDate || "",
-        endDate: r.endDate || "",
-        teacherDeadline: metaObj.teacherDeadline || r.endDate || "",
-        parentDeadline: metaObj.parentDeadline || r.endDate || "",
+        startDate: resolvedStartDate,
+        endDate: resolvedEndDate,
+        teacherDeadline: metaObj.teacherDeadline || resolvedEndDate,
+        parentDeadline: metaObj.parentDeadline || resolvedEndDate,
         isParentWindowOpen: metaObj.isParentWindowOpen !== false,
         isTeacherWindowOpen: metaObj.isTeacherWindowOpen !== false,
         isPublishedBySadar: Boolean(metaObj.isPublishedBySadar),
-        applicableClasses: safeJsonParse(r.applicableClassesJson, []),
+        applicableClasses: parsedApplicable,
         questions: qItems.length > 0 ? qItems : metaObj.questions || [],
         records: recordsByCycle[r.id] || {},
         updatedAt: r.updatedAt || metaObj.updatedAt || new Date().toISOString(),
@@ -978,7 +985,13 @@ function buildTarbiyahRows(
       startDate || "",
       endDate || "",
       JSON.stringify(applicableClasses || []),
-      JSON.stringify({ ...restMeta, madrasaId }),
+      JSON.stringify({
+        ...restMeta,
+        madrasaId,
+        startDate: startDate || "",
+        endDate: endDate || "",
+        applicableClasses: applicableClasses ?? "ALL",
+      }),
       cycle.updatedAt || now,
     ]);
 
@@ -1173,6 +1186,88 @@ export async function pushTarbiyahAllToSheet(
     },
     { ...options, accessToken }
   );
+}
+
+/**
+ * Recovers orphaned Tarbiyah cycles saved under legacy regNo/name/default madrasaId
+ * (before Sadar session madrasaId unification) into the canonical Sadar madrasaId.
+ */
+export async function migrateLegacyTarbiyahCyclesFromSheet(
+  spreadsheetId: string,
+  params: {
+    canonicalMadrasaId: string;
+    regNo?: string;
+    madrasaName?: string;
+    bridgeUrl?: string | null;
+  }
+): Promise<TarbiyahCycle[]> {
+  const canonicalId = String(params.canonicalMadrasaId || "").trim();
+  const bridgeUrl = params.bridgeUrl || loadSheetsConfig()?.bridgeUrl || "";
+  if (!spreadsheetId || !bridgeUrl || !canonicalId || canonicalId === "demo-4092" || canonicalId === "demo_madrasa") {
+    return [];
+  }
+
+  const candidates = new Set<string>();
+  const regClean = String(params.regNo || "").trim();
+  if (regClean) {
+    candidates.add(regClean);
+    candidates.add(regClean.replace(/\s+/g, "_").toLowerCase());
+  }
+  const nameNorm = String(params.madrasaName || "")
+    .trim()
+    .replace(/\s+/g, "_")
+    .toLowerCase();
+  if (nameNorm && nameNorm !== "സമസ്ത_മദ്റസ") candidates.add(nameNorm);
+  candidates.delete(canonicalId);
+  candidates.delete("");
+
+  if (candidates.size === 0) return [];
+
+  const normName = (v?: string) => String(v || "").trim().toLowerCase();
+  const targetNameNorm = normName(params.madrasaName);
+  const adopted: TarbiyahCycle[] = [];
+
+  for (const legacyId of Array.from(candidates)) {
+    try {
+      const legacySnap = await pullFullWorkspaceFromSheet(spreadsheetId, {
+        bridgeUrl,
+        madrasaId: legacyId,
+      });
+      if (!legacySnap || !Array.isArray(legacySnap.cycles) || legacySnap.cycles.length === 0) {
+        continue;
+      }
+      // Safety guard: never touch if legacyId actually belongs to another real tenant with students/usthads
+      if ((legacySnap.students?.length || 0) > 0 || (legacySnap.usthads?.length || 0) > 0) {
+        continue;
+      }
+      const matchingCycles = legacySnap.cycles.filter((c) => {
+        if (!c?.id) return false;
+        const cName = normName(c.madrasaName);
+        return !cName || !targetNameNorm || cName === targetNameNorm;
+      });
+      if (matchingCycles.length === 0) continue;
+
+      matchingCycles.forEach((c) => {
+        adopted.push({
+          ...c,
+          madrasaId: canonicalId,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+
+      // Only clear legacy rows if ALL cycles under that orphaned ID belonged to us
+      if (matchingCycles.length === legacySnap.cycles.length) {
+        await pushTarbiyahAllToSheet(spreadsheetId, [], [], null, {
+          bridgeUrl,
+          madrasaId: legacyId,
+        }).catch(() => {});
+      }
+    } catch {
+      // Best-effort migration
+    }
+  }
+
+  return adopted;
 }
 
 export async function pushFullWorkspaceToSheet(

@@ -20,10 +20,14 @@ export function parseDeadlineTimestampMs(val?: string | null): number | null {
     return new Date(Number(y), Number(m) - 1, Number(d), 23, 59, 59, 999).getTime();
   }
 
-  // Datetime YYYY-MM-DDTHH:mm(:ss)?(Z|[+-]...) parsed as local wall-clock time
+  // Datetime YYYY-MM-DDTHH:mm(:ss)? — if explicit timezone (Z or +/-HH:MM) is present, honor it; otherwise parse as local wall-clock time
   const dtMatch = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/.exec(s);
   if (dtMatch) {
-    const [, y, m, d, hh, mm, ss] = dtMatch;
+    const [, y, m, d, hh, mm, ss, tz] = dtMatch;
+    if (tz) {
+      const tzTs = Date.parse(s);
+      if (!Number.isNaN(tzTs)) return tzTs;
+    }
     return new Date(
       Number(y),
       Number(m) - 1,
