@@ -759,7 +759,12 @@ function parseTabValuesToSnapshot(
           ? assignMeta.assignedCohorts
           : [],
         permissions: safeJsonParse(r.permissionsJson, undefined),
-        createdAt: r.updatedAt || new Date().toISOString(),
+        isPinLocked: Boolean(assignMeta?.isPinLocked),
+        pinLockedAt: assignMeta?.pinLockedAt || null,
+        failedPinAttempts: Number(assignMeta?.failedPinAttempts) || 0,
+        pinLockUntil: assignMeta?.pinLockUntil || null,
+        lastPinResetAt: assignMeta?.lastPinResetAt || null,
+        updatedAt: assignMeta?.updatedAt || r.updatedAt || new Date().toISOString(),
       } as CentralUsthad;
     });
 
@@ -920,6 +925,12 @@ function buildUsthadRows(usthads: CentralUsthad[], madrasaId: string): (string |
       assignedClasses: u.assignedClasses || [],
       division: u.division || "All",
       assignedCohorts: u.assignedCohorts || [],
+      isPinLocked: Boolean(u.isPinLocked),
+      pinLockedAt: u.pinLockedAt || null,
+      failedPinAttempts: Number(u.failedPinAttempts) || 0,
+      pinLockUntil: u.pinLockUntil || null,
+      lastPinResetAt: u.lastPinResetAt || null,
+      updatedAt: u.updatedAt || now,
     }),
     JSON.stringify(u.permissions || {}),
     now,
@@ -1381,6 +1392,239 @@ export async function ackPatchesViaBridge(
     madrasaId: resolveEffectiveMadrasaId(madrasaId),
     patchIds,
   });
+}
+
+function mergePatchStudentList(
+  existing: Student[],
+  incoming: Student[],
+  deletedIdsSet: Set<string>
+): Student[] {
+  const map = new Map<string, Student>();
+  existing.forEach((s) => {
+    if (s?.id && !deletedIdsSet.has(s.id)) map.set(s.id, s);
+  });
+  incoming.forEach((inc) => {
+    if (!inc?.id || deletedIdsSet.has(inc.id)) return;
+    const prev = map.get(inc.id);
+    if (!prev) {
+      map.set(inc.id, inc);
+      return;
+    }
+    const incNewer = (inc.updatedAt || "") >= (prev.updatedAt || "");
+    const primary = incNewer ? inc : prev;
+    const secondary = incNewer ? prev : inc;
+    const merged: any = { ...secondary };
+    Object.entries(primary).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== "") {
+        merged[k] = v;
+      }
+    });
+    map.set(inc.id, merged as Student);
+  });
+  return Array.from(map.values());
+}
+
+export function applySheetPatchesToWorkspace(params: {
+  students: Student[];
+  usthads: CentralUsthad[];
+  cycles: TarbiyahCycle[];
+  patches?: SheetPatchEntry[];
+  deletedStudentIds?: TombstoneEntry[];
+}): {
+  students: Student[];
+  usthads: CentralUsthad[];
+  cycles: TarbiyahCycle[];
+  appliedPatchIds: string[];
+  changedStudents: boolean;
+  changedUsthads: boolean;
+  changedCycles: boolean;
+} {
+  let nextStudents = [...(params.students || [])];
+  let nextUsthads = [...(params.usthads || [])];
+  let nextCycles = [...(params.cycles || [])];
+  const deletedIdsSet = new Set(
+    (params.deletedStudentIds || []).map((t) => String(t?.studentId || "").trim()).filter(Boolean)
+  );
+
+  const pending = (params.patches || [])
+    .filter((p) => p && p.id && p.status === "pending")
+    .slice()
+    .sort((a, b) => (Date.parse(a.createdAt || "") || 0) - (Date.parse(b.createdAt || "") || 0));
+
+  const appliedPatchIds: string[] = [];
+  let changedStudents = false;
+  let changedUsthads = false;
+  let changedCycles = false;
+
+  pending.forEach((p) => {
+    const patchTs = p.createdAt || new Date().toISOString();
+
+    if (p.type === "pin_reset_request" && p.targetId) {
+      const idx = nextStudents.findIndex((s) => s.id === p.targetId);
+      if (idx !== -1) {
+        const cur = nextStudents[idx];
+        const reqTs = p.payload?.requestedAt || patchTs;
+        const curReviewTs =
+          cur.pinResetRequest?.reviewedAt || (cur.pinResetRequest as any)?.resolvedAt || "";
+        const alreadyReviewedLater =
+          cur.pinResetRequest &&
+          (cur.pinResetRequest.status === "approved" || cur.pinResetRequest.status === "rejected") &&
+          curReviewTs > reqTs;
+
+        if (!alreadyReviewedLater) {
+          nextStudents[idx] = {
+            ...cur,
+            pinResetRequest: {
+              newPin: String(p.payload?.newPin || ""),
+              requestedAt: reqTs,
+              status: "pending",
+            },
+          };
+          changedStudents = true;
+          appliedPatchIds.push(p.id);
+        } else {
+          appliedPatchIds.push(p.id);
+        }
+      } else {
+        appliedPatchIds.push(p.id);
+      }
+      return;
+    }
+
+    if (p.type === "usthad_patch") {
+      const kind = p.payload?.kind;
+
+      if (kind === "parent_pin_reset" && p.payload?.studentId) {
+        const sid = String(p.payload.studentId);
+        const approve = Boolean(p.payload.approve);
+        const newPin = String(p.payload.newPin || "").trim();
+        const usthadName = String(p.payload.usthadName || "ഉസ്താദ്");
+        const idx = nextStudents.findIndex((s) => s.id === sid);
+        if (idx !== -1) {
+          const cur = nextStudents[idx];
+          const curReviewTs =
+            cur.pinResetRequest?.reviewedAt || (cur.pinResetRequest as any)?.resolvedAt || "";
+          if (!curReviewTs || patchTs >= curReviewTs) {
+            nextStudents[idx] = {
+              ...cur,
+              ...(approve && newPin ? { customPin: newPin, accessPin: newPin } : {}),
+              pinResetRequest: {
+                newPin: newPin || cur.pinResetRequest?.newPin || "",
+                requestedAt: cur.pinResetRequest?.requestedAt || patchTs,
+                status: approve ? "approved" : "rejected",
+                reviewedAt: patchTs,
+                reviewedBy: usthadName,
+              },
+              updatedAt: patchTs,
+            };
+            changedStudents = true;
+          }
+        }
+        appliedPatchIds.push(p.id);
+        return;
+      }
+
+      if (kind === "students_upsert" && Array.isArray(p.payload?.students)) {
+        nextStudents = mergePatchStudentList(nextStudents, p.payload.students, deletedIdsSet);
+        changedStudents = true;
+        appliedPatchIds.push(p.id);
+        return;
+      }
+
+      if (kind === "parent_window_override" && p.payload?.cycleId) {
+        const cid = String(p.payload.cycleId);
+        const scope = p.payload.scope;
+        const classKey = String(p.payload.classKey || "");
+        const stuId = p.payload.studentId ? String(p.payload.studentId) : "";
+        const isOpen = Boolean(p.payload.isOpen);
+        const extendedUntil = p.payload.extendedUntil || undefined;
+        const targetPeriodKey = p.payload.targetPeriodKey || undefined;
+        const usthadName = String(p.payload.usthadName || "ഉസ്താദ്");
+        const usthadId = String(p.targetId || p.payload.usthadId || "");
+
+        const cIdx = nextCycles.findIndex((c) => c.id === cid);
+        if (cIdx !== -1) {
+          const curC = nextCycles[cIdx];
+          if (scope === "class" && classKey) {
+            const existingOv = curC.classParentOverrides?.[classKey];
+            const exTs = existingOv?.unlockedAt || "";
+            if (!exTs || patchTs >= exTs) {
+              nextCycles[cIdx] = {
+                ...curC,
+                classParentOverrides: {
+                  ...(curC.classParentOverrides || {}),
+                  [classKey]: {
+                    isOpen,
+                    extendedUntil,
+                    unlockedAt: patchTs,
+                    unlockedById: usthadId || undefined,
+                    unlockedByName: usthadName,
+                  },
+                },
+                updatedAt: patchTs > (curC.updatedAt || "") ? patchTs : curC.updatedAt,
+              };
+              changedCycles = true;
+            }
+          } else if (scope === "student" && stuId) {
+            const nextMap = { ...(curC.unlockedParentStudentIds || {}) };
+            const curOv = nextMap[stuId];
+            if (!curOv?.unlockedAt || patchTs >= curOv.unlockedAt) {
+              if (isOpen) {
+                nextMap[stuId] = {
+                  unlockedAt: patchTs,
+                  unlockedUntil: extendedUntil,
+                  targetPeriodKey,
+                  unlockedById: usthadId || undefined,
+                  unlockedByName: usthadName,
+                };
+              } else {
+                delete nextMap[stuId];
+              }
+              nextCycles[cIdx] = {
+                ...curC,
+                unlockedParentStudentIds: nextMap,
+                updatedAt: patchTs > (curC.updatedAt || "") ? patchTs : curC.updatedAt,
+              };
+              changedCycles = true;
+            }
+          }
+        }
+        appliedPatchIds.push(p.id);
+        return;
+      }
+
+      if (kind === "pin_lock_alert") {
+        const uid = String(p.payload?.usthadId || p.targetId || "");
+        const lockedAt = String(p.payload?.lockedAt || patchTs);
+        const uIdx = nextUsthads.findIndex((u) => u.id === uid);
+        if (uIdx !== -1) {
+          const curU = nextUsthads[uIdx];
+          const lastResetAt = curU.lastPinResetAt || "";
+          if (lockedAt > lastResetAt) {
+            nextUsthads[uIdx] = {
+              ...curU,
+              isPinLocked: true,
+              pinLockedAt: lockedAt,
+              failedPinAttempts: Number(p.payload?.failedAttempts) || 5,
+              updatedAt: lockedAt,
+            };
+            changedUsthads = true;
+          }
+        }
+        appliedPatchIds.push(p.id);
+      }
+    }
+  });
+
+  return {
+    students: nextStudents,
+    usthads: nextUsthads,
+    cycles: nextCycles,
+    appliedPatchIds,
+    changedStudents,
+    changedUsthads,
+    changedCycles,
+  };
 }
 
 export function generateAppsScriptBridgeCode(spreadsheetId?: string): string {

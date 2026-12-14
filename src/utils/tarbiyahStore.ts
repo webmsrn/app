@@ -7,7 +7,11 @@ import {
   normalizeTarbiyahMadrasaId,
   recalculateStudentTarbiyahRecord,
 } from "../types";
-import { loadSheetsConfig, pushTarbiyahAllToSheet } from "../services/googleSheetsDb";
+import {
+  loadSheetsConfig,
+  pullFullWorkspaceFromSheet,
+  pushTarbiyahAllToSheet,
+} from "../services/googleSheetsDb";
 
 export const TARBIYAH_V2_CLEAN_SLATE_KEY = "tarbiyah_v2_clean_slate_done";
 
@@ -317,6 +321,65 @@ export interface PersistTarbiyahResult {
   error?: string | null;
 }
 
+function mergeRemoteRecordsIntoLocalCycles(
+  localCycles: TarbiyahCycle[],
+  remoteCycles: TarbiyahCycle[]
+): TarbiyahCycle[] {
+  if (!Array.isArray(remoteCycles) || remoteCycles.length === 0) return localCycles;
+  const remoteMap = new Map(remoteCycles.map((rc) => [rc.id, rc]));
+  return localCycles.map((lc) => {
+    const rc = remoteMap.get(lc.id);
+    if (!rc) return lc;
+
+    const mergedRecords: Record<string, Record<string, StudentTarbiyahRecord>> = {};
+    const allClasses = new Set([
+      ...Object.keys(rc.records || {}),
+      ...Object.keys(lc.records || {}),
+    ]);
+    allClasses.forEach((cls) => {
+      const rCls = rc.records?.[cls] || {};
+      const lCls = lc.records?.[cls] || {};
+      const allSids = new Set([...Object.keys(rCls), ...Object.keys(lCls)]);
+      const nextCls: Record<string, StudentTarbiyahRecord> = {};
+      allSids.forEach((sid) => {
+        const rRec = rCls[sid];
+        const lRec = lCls[sid];
+        if (!lRec) {
+          if (rRec) nextCls[sid] = rRec;
+        } else if (!rRec) {
+          nextCls[sid] = lRec;
+        } else {
+          nextCls[sid] = mergeTarbiyahStudentRecords(rRec, lRec, lc.questions, lc);
+        }
+      });
+      if (Object.keys(nextCls).length > 0) mergedRecords[cls] = nextCls;
+    });
+
+    const nextClassOv = { ...(lc.classParentOverrides || {}) };
+    Object.entries(rc.classParentOverrides || {}).forEach(([clsKey, rOv]) => {
+      const lOv = nextClassOv[clsKey];
+      if (!lOv || (rOv?.unlockedAt || "") > (lOv.unlockedAt || "")) {
+        nextClassOv[clsKey] = rOv;
+      }
+    });
+
+    const nextStudentOv = { ...(lc.unlockedParentStudentIds || {}) };
+    Object.entries(rc.unlockedParentStudentIds || {}).forEach(([stuId, rOv]) => {
+      const lOv = nextStudentOv[stuId];
+      if (!lOv || (rOv?.unlockedAt || "") > (lOv.unlockedAt || "")) {
+        nextStudentOv[stuId] = rOv;
+      }
+    });
+
+    return {
+      ...lc,
+      classParentOverrides: nextClassOv,
+      unlockedParentStudentIds: nextStudentOv,
+      records: mergedRecords,
+    };
+  });
+}
+
 export async function persistTarbiyahV2Store(params: {
   madrasaId: string;
   store: TarbiyahV2Store;
@@ -325,7 +388,7 @@ export async function persistTarbiyahV2Store(params: {
   ownerUid?: string | null;
   students?: Student[];
 }): Promise<PersistTarbiyahResult> {
-  const saved = saveTarbiyahV2StoreLocally(params.madrasaId, params.store);
+  let saved = saveTarbiyahV2StoreLocally(params.madrasaId, params.store);
   const cfg = loadSheetsConfig();
 
   if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
@@ -333,6 +396,21 @@ export async function persistTarbiyahV2Store(params: {
   }
 
   try {
+    // Best-effort remote pre-pull so live Parent/Usthad Tarbiyah marks aren't clobbered by full-tab Sadar push
+    try {
+      const remoteSnap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+        bridgeUrl: cfg.bridgeUrl,
+        madrasaId: params.madrasaId,
+      });
+      if (Array.isArray(remoteSnap?.cycles) && remoteSnap.cycles.length > 0) {
+        const mergedCycles = mergeRemoteRecordsIntoLocalCycles(saved.cycles, remoteSnap.cycles);
+        saved = saveTarbiyahV2StoreLocally(params.madrasaId, {
+          ...saved,
+          cycles: mergedCycles,
+        });
+      }
+    } catch {}
+
     let studentsList = params.students || [];
     if (studentsList.length === 0 && typeof window !== "undefined") {
       try {

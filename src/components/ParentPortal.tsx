@@ -75,7 +75,8 @@ import {
 } from "../utils/tarbiyahGamifiedFeedback";
 import {
   loadTarbiyahV2Store,
-  persistTarbiyahV2Store,
+  saveTarbiyahV2StoreLocally,
+  mergeTarbiyahStudentRecords,
 } from "../utils/tarbiyahStore";
 import {
   scrubRecordForParentView,
@@ -108,6 +109,7 @@ import ConfirmModal, { ConfirmDialogOptions } from "./ConfirmModal";
 import PortalLoadingSkeleton, { InlineLoginSpinner } from "./PortalLoadingSkeleton";
 import { formatDeadlineDisplayMl } from "../utils/deadlineTime";
 import {
+  applySheetPatchesToWorkspace,
   loadSheetsConfig,
   pullFullWorkspaceFromSheet,
   upsertSingleTarbiyahRecordToSheet,
@@ -560,7 +562,12 @@ export default function ParentPortal({
       setStudentPinSource("dob");
       hydrateDirectoryClasses(demo.students);
       setLoadingDirectory(false);
-      return;
+      return {
+        students: demo.students,
+        cycles: [] as TarbiyahCycle[],
+        siblingSecurityMode: "strict_family_phone" as SiblingSecurityMode,
+        mode: "demo" as const,
+      };
     }
 
     const cfg = loadSheetsConfig();
@@ -570,6 +577,14 @@ export default function ParentPortal({
           bridgeUrl: cfg.bridgeUrl,
           madrasaId: effectiveInstKey,
         });
+        const patched = applySheetPatchesToWorkspace({
+          students: snap.students || [],
+          usthads: snap.usthads || [],
+          cycles: snap.cycles || [],
+          patches: snap.patches || [],
+          deletedStudentIds: snap.meta.deletedStudentIds || [],
+        });
+        const secMode = snap.meta.siblingSecurityMode || "strict_family_phone";
         setDataSourceMode("sheets");
         setSheetsSnapshot(snap);
         setMadrasaMeta({
@@ -580,20 +595,25 @@ export default function ParentPortal({
           academicYear: snap.meta.academicYear || "2025-2026",
         });
         setStudentPinSource(snap.meta.studentPinSource || "dob");
-        setSiblingSecurityMode(snap.meta.siblingSecurityMode || "strict_family_phone");
-        setAllRawStudents(snap.students || []);
-        setAllRawCycles(snap.cycles || []);
-        setMadrasaUsthads(snap.usthads || []);
-        hydrateDirectoryClasses(snap.students || []);
+        setSiblingSecurityMode(secMode);
+        setAllRawStudents(patched.students);
+        setAllRawCycles(patched.cycles);
+        setMadrasaUsthads(patched.usthads);
+        hydrateDirectoryClasses(patched.students);
         setLoadingDirectory(false);
-        return;
+        return {
+          students: patched.students,
+          cycles: patched.cycles,
+          siblingSecurityMode: secMode,
+          mode: "sheets" as const,
+        };
       } catch (err: any) {
         setDirectoryError(
           err?.message ||
             "വിവരങ്ങൾ ലോഡ് ചെയ്യാൻ സാധിച്ചില്ല. സദർ ഉസ്താദിൽ നിന്ന് ശരിയായ ലിങ്ക് വാങ്ങുകയോ ഇന്റർനെറ്റ് പരിശോധിക്കുകയോ ചെയ്യുക."
         );
         setLoadingDirectory(false);
-        return;
+        return null;
       }
     }
 
@@ -625,12 +645,19 @@ export default function ParentPortal({
           "മദ്റസ ഡാറ്റ ഇതുവരെ ലഭ്യമല്ല. സദർ ഉസ്താദിൽ നിന്ന് ശരിയായ പോർട്ടൽ ലിങ്ക് വാങ്ങുക."
         );
       }
+      return {
+        students: localStudents,
+        cycles: store.cycles || [],
+        siblingSecurityMode,
+        mode: "local" as const,
+      };
     } catch {
       setDirectoryError("ഡാറ്റ ലോഡ് ചെയ്യുന്നതിൽ തടസ്സമുണ്ടായി.");
+      return null;
     } finally {
       setLoadingDirectory(false);
     }
-  }, [urlParams.isDemo, effectiveInstKey, hydrateDirectoryClasses]);
+  }, [urlParams.isDemo, effectiveInstKey, hydrateDirectoryClasses, siblingSecurityMode]);
 
   useEffect(() => {
     void loadPortalDirectory();
@@ -832,14 +859,17 @@ export default function ParentPortal({
 
   const refreshParentPortalData = useCallback(async () => {
     setTimerRefreshTick((t) => t + 1);
-    await loadPortalDirectory();
+    const loaded = await loadPortalDirectory();
     if (activeChildId) {
-      const stu = allRawStudents.find((s) => s.id === activeChildId);
+      const freshStudents = loaded?.students || allRawStudents;
+      const freshCycles = loaded?.cycles || allRawCycles;
+      const freshSec = loaded?.siblingSecurityMode || siblingSecurityMode;
+      const stu = freshStudents.find((s) => s.id === activeChildId);
       if (stu) {
         const nextPayload =
           dataSourceMode === "demo"
             ? (buildDemoParentStudentPayload(stu) as unknown as ScopedStudentPayload)
-            : buildStudentPayloadFromRaw(stu, allRawStudents, allRawCycles, siblingSecurityMode);
+            : buildStudentPayloadFromRaw(stu, freshStudents, freshCycles, freshSec);
         setLinkedChildren((prev) => ({ ...prev, [stu.id]: nextPayload }));
       }
     }
@@ -884,6 +914,29 @@ export default function ParentPortal({
         return;
       }
 
+      const cfg = loadSheetsConfig();
+      let finalMergedRecord = mergedRecord;
+
+      // Best-effort remote pre-pull so concurrent Teacher marks in Tarbiyah_Records aren't overwritten
+      if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+        try {
+          const remoteSnap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+            bridgeUrl: cfg.bridgeUrl,
+            madrasaId: effectiveInstKey,
+          });
+          const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === targetCycle.id);
+          const remoteRec = remoteCycle?.records?.[cls]?.[stuId];
+          if (remoteRec) {
+            finalMergedRecord = mergeTarbiyahStudentRecords(
+              remoteRec,
+              mergedRecord,
+              targetCycle.questions,
+              targetCycle as Partial<TarbiyahCycle>
+            );
+          }
+        } catch {}
+      }
+
       // Persist locally in tarbiyahStore + linkedChildren immediately
       const store = loadTarbiyahV2Store(effectiveInstKey);
       const nextCycles = store.cycles.map((c) =>
@@ -894,27 +947,24 @@ export default function ParentPortal({
                 ...(c.records || {}),
                 [cls]: {
                   ...(c.records?.[cls] || {}),
-                  [stuId]: mergedRecord,
+                  [stuId]: finalMergedRecord,
                 },
               },
               updatedAt: new Date().toISOString(),
             }
           : c
       );
-      void persistTarbiyahV2Store({
-        madrasaId: effectiveInstKey,
-        store: {
-          ...store,
-          cycles: nextCycles,
-          updatedAt: new Date().toISOString(),
-        },
+      saveTarbiyahV2StoreLocally(effectiveInstKey, {
+        ...store,
+        cycles: nextCycles,
+        updatedAt: new Date().toISOString(),
       });
 
       setLinkedChildren((prev) => {
         const cur = prev[stuId];
         if (!cur) return prev;
         const patchCy = (cy: TarbiyahCyclePayload) =>
-          cy.id === targetCycle.id ? { ...cy, record: mergedRecord } : cy;
+          cy.id === targetCycle.id ? { ...cy, record: finalMergedRecord } : cy;
         return {
           ...prev,
           [stuId]: {
@@ -925,7 +975,6 @@ export default function ParentPortal({
         };
       });
 
-      const cfg = loadSheetsConfig();
       if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
         const res = await upsertSingleTarbiyahRecordToSheet(
           cfg.spreadsheetId,
@@ -935,7 +984,7 @@ export default function ParentPortal({
             studentId: stuId,
             studentName: activeChild.student.name,
             admissionNo: activeChild.student.admissionNumber,
-            record: mergedRecord,
+            record: finalMergedRecord,
           },
           { bridgeUrl: cfg.bridgeUrl, madrasaId: effectiveInstKey }
         );

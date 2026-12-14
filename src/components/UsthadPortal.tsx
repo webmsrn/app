@@ -136,8 +136,13 @@ import {
   downloadElementAsPng,
   shareElementPngToWhatsApp,
 } from "../utils/pngExportShare";
-import { loadTarbiyahV2Store, persistTarbiyahV2Store } from "../utils/tarbiyahStore";
 import {
+  loadTarbiyahV2Store,
+  saveTarbiyahV2StoreLocally,
+  mergeTarbiyahStudentRecords,
+} from "../utils/tarbiyahStore";
+import {
+  applySheetPatchesToWorkspace,
   loadSheetsConfig,
   pullFullWorkspaceFromSheet,
   upsertSingleTarbiyahRecordToSheet,
@@ -510,35 +515,20 @@ export default function UsthadPortal({
   // --- BUILD STATE FROM GOOGLE SHEETS OR LOCAL STORAGE ---
   const buildScopedStateFromSnapshot = useCallback(
     (snap: FullSheetWorkspaceSnapshot, ust: CentralUsthad): UsthadPortalScopedState => {
-      const storedCycles = Array.isArray(snap.cycles) ? snap.cycles : [];
+      const patched = applySheetPatchesToWorkspace({
+        students: snap.students || [],
+        usthads: snap.usthads || [],
+        cycles: Array.isArray(snap.cycles) ? snap.cycles : [],
+        patches: snap.patches || [],
+        deletedStudentIds: snap.meta.deletedStudentIds || [],
+      });
+
+      const storedCycles = patched.cycles;
       const activeCycle =
         storedCycles.find((c) => c.id === snap.meta.activeCycleId) ||
         storedCycles.find((c) => c.status === "active") ||
         storedCycles[0] ||
         null;
-
-      // Apply pending PIN reset requests from Patches_And_Requests
-      const pendingPinResets = new Map<string, any>();
-      (snap.patches || []).forEach((p) => {
-        if (p.type === "pin_reset_request" && p.status === "pending" && p.targetId) {
-          pendingPinResets.set(p.targetId, p.payload);
-        }
-      });
-
-      const hydratedStudents = (snap.students || []).map((st) => {
-        const pr = pendingPinResets.get(st.id);
-        if (pr && (!st.pinResetRequest || st.pinResetRequest.status !== "approved")) {
-          return {
-            ...st,
-            pinResetRequest: {
-              newPin: String(pr.newPin || ""),
-              requestedAt: pr.requestedAt || new Date().toISOString(),
-              status: "pending" as const,
-            },
-          };
-        }
-        return st;
-      });
 
       return {
         updatedAt: snap.meta.updatedAt || new Date().toISOString(),
@@ -557,7 +547,7 @@ export default function UsthadPortal({
         examTitle: "",
         examTerm: "quarterly",
         examSettings: null,
-        students: hydratedStudents.filter((st) => doesStudentBelongToUsthad(st, ust)),
+        students: patched.students.filter((st) => doesStudentBelongToUsthad(st, ust)),
         resultsClasses: {},
         tarbiyahCycle: activeCycle,
         tarbiyahCyclesList: storedCycles,
@@ -701,9 +691,16 @@ export default function UsthadPortal({
             madrasaId: instId,
           });
           if (cancelled) return;
+          const patchedMeta = applySheetPatchesToWorkspace({
+            students: snap.students || [],
+            usthads: snap.usthads || [],
+            cycles: snap.cycles || [],
+            patches: snap.patches || [],
+            deletedStudentIds: snap.meta.deletedStudentIds || [],
+          });
           setLatestSnapshot(snap);
-          setSheetUsthads(snap.usthads);
-          const mappedList = (snap.usthads || [])
+          setSheetUsthads(patchedMeta.usthads);
+          const mappedList = (patchedMeta.usthads || [])
             .filter((u) => u && u.isActive !== false)
             .map((u) => {
               const cohorts = getUsthadAssignedCohorts(u);
@@ -845,8 +842,16 @@ export default function UsthadPortal({
             bridgeUrl: cfg.bridgeUrl,
             madrasaId: instId,
           });
+          const patchedFresh = applySheetPatchesToWorkspace({
+            students: snap.students || [],
+            usthads: snap.usthads || [],
+            cycles: snap.cycles || [],
+            patches: snap.patches || [],
+            deletedStudentIds: snap.meta.deletedStudentIds || [],
+          });
           setLatestSnapshot(snap);
-          const freshUst = snap.usthads.find((u) => u.id === ust.id && u.isActive !== false);
+          setSheetUsthads(patchedFresh.usthads);
+          const freshUst = patchedFresh.usthads.find((u) => u.id === ust.id && u.isActive !== false);
           if (!freshUst || String(freshUst.pin || "").trim() !== String(pin).trim()) {
             clearStickySession("സദർ ഉസ്താദ് PIN മാറ്റിയതിനാലോ അക്കൗണ്ട് അപ്ഡേറ്റ് ചെയ്തതിനാലോ വീണ്ടും ലോഗിൻ ചെയ്യുക.");
             setIsSyncingState(false);
@@ -1077,14 +1082,56 @@ export default function UsthadPortal({
     setLoginLoading(false);
 
     if (nextFails >= 5) {
+      const lockedAtIso = new Date().toISOString();
       setLockedUsthadInfo({
         usthadId: matched.id,
         usthadName: matched.name,
         classLevel: normalizeHubClass(matched.classLevel),
         division: matched.division || "All",
+        lockedAt: lockedAtIso,
         sadarWhatsapp: publicMeta?.sadarWhatsapp || "",
         errorMsg: "തുടർച്ചയായി 5 തവണ തെറ്റായ PIN നൽകിയതിനാൽ അക്കൗണ്ട് ലോക്കായി.",
       });
+      setSheetUsthads((prev) =>
+        prev.map((u) =>
+          u.id === matched.id
+            ? { ...u, isPinLocked: true, pinLockedAt: lockedAtIso, failedPinAttempts: nextFails }
+            : u
+        )
+      );
+      setPublicMeta((prev) =>
+        prev
+          ? {
+              ...prev,
+              usthadList: prev.usthadList.map((u) =>
+                u.id === matched.id ? { ...u, isPinLocked: true, pinLockedAt: lockedAtIso } : u
+              ),
+            }
+          : prev
+      );
+      const cfg = loadSheetsConfig();
+      if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+        void appendPatchEntryToSheet(
+          cfg.spreadsheetId,
+          {
+            id: `${Date.now()}_lock`,
+            type: "usthad_patch",
+            targetId: matched.id,
+            payload: {
+              kind: "pin_lock_alert",
+              usthadId: matched.id,
+              usthadName: matched.name,
+              classLevel: normalizeHubClass(matched.classLevel),
+              division: matched.division || "All",
+              failedAttempts: nextFails,
+              lockedAt: lockedAtIso,
+            },
+            status: "pending",
+            createdAt: lockedAtIso,
+          },
+          { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+        ).catch(() => {});
+      }
     } else {
       setCooldownRemainingSec(nextFails >= 3 ? 10 : 0);
       setLoginError(`PIN ശരിയല്ല. (${5 - nextFails} അവസരം ബാക്കി)`);
@@ -1425,13 +1472,10 @@ export default function UsthadPortal({
               }
             : c
         );
-        void persistTarbiyahV2Store({
-          madrasaId: instId,
-          store: {
-            ...store,
-            cycles: nextCycles,
-            updatedAt: new Date().toISOString(),
-          },
+        saveTarbiyahV2StoreLocally(instId, {
+          ...store,
+          cycles: nextCycles,
+          updatedAt: new Date().toISOString(),
         });
       } catch {}
     },
@@ -1458,16 +1502,40 @@ export default function UsthadPortal({
         return;
       }
 
-      saveLocallyToTarbiyahStore(targetCycleId, recordsPatch);
-
       const cfg = loadSheetsConfig();
       if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
+        saveLocallyToTarbiyahStore(targetCycleId, recordsPatch);
         setHasUnsavedTarbiyah(false);
         showToast("✅ ഈ ഡിവൈസിൽ തർബിയ്യത്ത് സ്കോറുകൾ സേവ് ചെയ്തു.");
         return;
       }
 
-      const entries = Object.entries(recordsPatch);
+      // Best-effort remote pre-pull so concurrent Parent marks in Tarbiyah_Records are preserved
+      let mergedPatch: Record<string, StudentTarbiyahRecord> = { ...recordsPatch };
+      try {
+        const remoteSnap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+          bridgeUrl: cfg.bridgeUrl,
+          madrasaId: instId,
+        });
+        const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === targetCycleId);
+        const remoteClsRecs = remoteCycle?.records?.[assignedClass] || {};
+        const qs = remoteCycle?.questions || activeTarbiyahCycle?.questions;
+        Object.keys(mergedPatch).forEach((sid) => {
+          const remoteRec = remoteClsRecs[sid];
+          if (remoteRec) {
+            mergedPatch[sid] = mergeTarbiyahStudentRecords(
+              remoteRec,
+              mergedPatch[sid],
+              qs,
+              remoteCycle || activeTarbiyahCycle
+            );
+          }
+        });
+      } catch {}
+
+      saveLocallyToTarbiyahStore(targetCycleId, mergedPatch);
+
+      const entries = Object.entries(mergedPatch);
       let wroteAnyRemote = false;
       for (const [sid, rec] of entries) {
         const res = await upsertSingleTarbiyahRecordToSheet(
@@ -1695,8 +1763,9 @@ export default function UsthadPortal({
                 [assignedClass]: {
                   isOpen: opts.isOpen,
                   extendedUntil: opts.extendedUntil || undefined,
-                  updatedAt: nowIso,
-                  updatedBy: loggedInUsthad.name,
+                  unlockedAt: nowIso,
+                  unlockedById: loggedInUsthad.id,
+                  unlockedByName: loggedInUsthad.name,
                 },
               },
             };
@@ -1707,8 +1776,8 @@ export default function UsthadPortal({
               unlockedAt: nowIso,
               unlockedUntil: opts.extendedUntil || undefined,
               targetPeriodKey: opts.targetPeriodKey || undefined,
-              isOpen: true,
-              unlockedBy: loggedInUsthad.name,
+              unlockedById: loggedInUsthad.id,
+              unlockedByName: loggedInUsthad.name,
             };
           } else if (opts.studentId) {
             delete nextStOv[opts.studentId];
@@ -2354,9 +2423,9 @@ export default function UsthadPortal({
   // RENDER 2: AUTHENTICATED USTHAD PORTAL
   // =========================================================================
   const resolvedInstForLinks =
+    (instId && instId !== "default" ? instId : "") ||
     portalState?.madrasaProfile?.madrasaRegNo ||
     portalState?.madrasaProfile?.madrasaName ||
-    instId ||
     "default";
 
   const tarLockEval = activeTarbiyahCycle
@@ -3973,6 +4042,7 @@ export default function UsthadPortal({
         lockedClassLevel={assignedClass}
         lockedDivision={assignedDiv}
         initialStudentToEdit={quickEditStudent}
+        instId={resolvedInstForLinks}
         onUpsertStudents={(saved) => void handleUpsertScopedStudents(saved)}
       />
 

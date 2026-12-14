@@ -30,8 +30,9 @@ import {
 } from "./utils/centralHubSync";
 import {
   loadTarbiyahV2Store,
-  persistTarbiyahV2Store,
+  saveTarbiyahV2StoreLocally,
   mergeTarbiyahCyclesClient,
+  mergeTarbiyahStudentRecords,
 } from "./utils/tarbiyahStore";
 import {
   seedDemoRelatedStores,
@@ -53,6 +54,11 @@ import {
   saveSheetsConfig,
   pushFullWorkspaceToSheet,
   pullFullWorkspaceFromSheet,
+  pushStudentsToSheet,
+  pushUsthadsToSheet,
+  pushTarbiyahAllToSheet,
+  ackPatchesViaBridge,
+  applySheetPatchesToWorkspace,
 } from "./services/googleSheetsDb";
 import { ErrorBoundary } from "./ErrorBoundary";
 import LandingPage from "./components/LandingPage";
@@ -342,9 +348,55 @@ export default function App() {
     async (spreadsheetId: string, madrasaIdOverride?: string) => {
       const cfg = loadSheetsConfig();
       const targetId = madrasaIdOverride || canonicalInstId;
+      const bridgeUrl = cfg?.bridgeUrl || sheetsConfig?.bridgeUrl || "";
       setIsCloudSyncing(true);
       try {
-        const tarStore = loadTarbiyahV2Store(targetId);
+        let tarStore = loadTarbiyahV2Store(targetId);
+        // Best-effort remote pre-pull so live Parent/Usthad Tarbiyah marks aren't overwritten by Hub full push
+        if (bridgeUrl && tarStore.cycles.length > 0) {
+          try {
+            const remoteSnap = await pullFullWorkspaceFromSheet(spreadsheetId, {
+              bridgeUrl,
+              madrasaId: targetId,
+            });
+            if (Array.isArray(remoteSnap?.cycles) && remoteSnap.cycles.length > 0) {
+              const rMap = new Map(remoteSnap.cycles.map((rc) => [rc.id, rc]));
+              const mergedCycles = tarStore.cycles.map((lc) => {
+                const rc = rMap.get(lc.id);
+                if (!rc) return lc;
+                const mergedRecs: Record<string, Record<string, any>> = {};
+                const allCls = new Set([
+                  ...Object.keys(rc.records || {}),
+                  ...Object.keys(lc.records || {}),
+                ]);
+                allCls.forEach((cls) => {
+                  const rCls = rc.records?.[cls] || {};
+                  const lCls = lc.records?.[cls] || {};
+                  const allSids = new Set([...Object.keys(rCls), ...Object.keys(lCls)]);
+                  const nextCls: Record<string, any> = {};
+                  allSids.forEach((sid) => {
+                    const rR = rCls[sid];
+                    const lR = lCls[sid];
+                    if (!lR) {
+                      if (rR) nextCls[sid] = rR;
+                    } else if (!rR) {
+                      nextCls[sid] = lR;
+                    } else {
+                      nextCls[sid] = mergeTarbiyahStudentRecords(rR, lR, lc.questions, lc);
+                    }
+                  });
+                  if (Object.keys(nextCls).length > 0) mergedRecs[cls] = nextCls;
+                });
+                return { ...lc, records: mergedRecs };
+              });
+              tarStore = saveTarbiyahV2StoreLocally(targetId, {
+                ...tarStore,
+                cycles: mergedCycles,
+              });
+            }
+          } catch {}
+        }
+
         await pushFullWorkspaceToSheet(
           spreadsheetId,
           {
@@ -361,14 +413,14 @@ export default function App() {
               deletedStudentIds,
               deletedCycleIds: tarStore.deletedIds || [],
               activeCycleId: tarStore.activeCycleId || null,
-              appsScriptBridgeUrl: cfg?.bridgeUrl || "",
+              appsScriptBridgeUrl: bridgeUrl,
             },
             students,
             usthads,
             cycles: tarStore.cycles || [],
           },
           null,
-          { madrasaId: targetId, bridgeUrl: cfg?.bridgeUrl }
+          { madrasaId: targetId, bridgeUrl }
         );
         setIsCloudSyncPending(false);
         setLastSyncedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
@@ -380,6 +432,7 @@ export default function App() {
     },
     [
       canonicalInstId,
+      sheetsConfig?.bridgeUrl,
       madrasaName,
       madrasaRegNo,
       madrasaPlace,
@@ -399,10 +452,11 @@ export default function App() {
     async (spreadsheetId: string, madrasaIdOverride?: string) => {
       const cfg = loadSheetsConfig();
       const targetId = madrasaIdOverride || canonicalInstId;
+      const bridgeUrl = cfg?.bridgeUrl || sheetsConfig?.bridgeUrl || "";
       setIsCloudSyncing(true);
       try {
         const snap = await pullFullWorkspaceFromSheet(spreadsheetId, {
-          bridgeUrl: cfg?.bridgeUrl || sheetsConfig?.bridgeUrl,
+          bridgeUrl,
           madrasaId: targetId,
         });
 
@@ -442,48 +496,6 @@ export default function App() {
           );
         }
 
-        // Merge any pending Patches_And_Requests (PIN reset approvals or usthad student edits)
-        let mergedStudents = snap.students || [];
-        if (snap.patches && snap.patches.length > 0) {
-          const pinResetByStudent = new Map<string, any>();
-          const usthadAddedStudents: Student[] = [];
-          snap.patches.forEach((p) => {
-            if (p.type === "pin_reset_request" && p.status === "pending" && p.targetId) {
-              pinResetByStudent.set(p.targetId, p.payload);
-            } else if (
-              p.type === "usthad_patch" &&
-              p.status === "pending" &&
-              p.payload?.kind === "students_upsert" &&
-              Array.isArray(p.payload.students)
-            ) {
-              usthadAddedStudents.push(...p.payload.students);
-            }
-          });
-          if (usthadAddedStudents.length > 0) {
-            mergedStudents = mergeMasterStudents(mergedStudents, usthadAddedStudents, []);
-          }
-          if (pinResetByStudent.size > 0) {
-            mergedStudents = mergedStudents.map((st) => {
-              const pr = pinResetByStudent.get(st.id);
-              if (!pr) return st;
-              return {
-                ...st,
-                pinResetRequest: {
-                  newPin: String(pr.newPin || ""),
-                  requestedAt: pr.requestedAt || new Date().toISOString(),
-                  status: "pending" as const,
-                },
-              };
-            });
-          }
-        }
-
-        setStudents(mergedStudents);
-        localStorage.setItem(HUB_KEYS.STUDENTS, JSON.stringify(mergedStudents));
-
-        const nextUsthads = saveCentralUsthads(snap.usthads || [], targetId);
-        setUsthads(nextUsthads);
-
         const localStore = loadTarbiyahV2Store(targetId);
         const deletedIds = Array.from(
           new Set([...(localStore.deletedIds || []), ...(snap.meta.deletedCycleIds || [])])
@@ -498,19 +510,64 @@ export default function App() {
           const prev = cycleMap.get(c.id);
           cycleMap.set(c.id, prev ? mergeTarbiyahCyclesClient(prev, c) : c);
         });
-        const mergedCycles = Array.from(cycleMap.values());
-        void persistTarbiyahV2Store({
-          madrasaId: targetId,
-          store: {
-            schemaVersion: 2,
-            activeCycleId:
-              snap.meta.activeCycleId || localStore.activeCycleId || mergedCycles[0]?.id || null,
-            deletedIds,
-            cycles: mergedCycles,
-            updatedAt: new Date().toISOString(),
-          },
-          students: mergedStudents,
+        const initialMergedCycles = Array.from(cycleMap.values());
+
+        // Apply all pending two-way patches (Parent PIN reset, Usthad PIN approve/reject, student upsert, window overrides, 5-attempt lock alerts)
+        const patched = applySheetPatchesToWorkspace({
+          students: snap.students || [],
+          usthads: snap.usthads || [],
+          cycles: initialMergedCycles,
+          patches: snap.patches || [],
+          deletedStudentIds: snap.meta.deletedStudentIds || deletedStudentIds,
         });
+
+        const finalStudents = patched.changedStudents
+          ? mergeMasterStudents(snap.students || [], patched.students, snap.meta.deletedStudentIds || deletedStudentIds)
+          : patched.students;
+
+        setStudents(finalStudents);
+        try {
+          localStorage.setItem(HUB_KEYS.STUDENTS, JSON.stringify(finalStudents));
+        } catch {}
+
+        const nextUsthads = saveCentralUsthads(patched.usthads, targetId);
+        setUsthads(nextUsthads);
+
+        saveTarbiyahV2StoreLocally(targetId, {
+          schemaVersion: 2,
+          activeCycleId:
+            snap.meta.activeCycleId || localStore.activeCycleId || patched.cycles[0]?.id || null,
+          deletedIds,
+          cycles: patched.cycles,
+          updatedAt: new Date().toISOString(),
+        });
+
+        // Commit resolved patch mutations back to main Sheet tabs and acknowledge processed patches
+        if (patched.appliedPatchIds.length > 0 && bridgeUrl) {
+          try {
+            if (patched.changedStudents) {
+              await pushStudentsToSheet(spreadsheetId, finalStudents, null, {
+                bridgeUrl,
+                madrasaId: targetId,
+              });
+            }
+            if (patched.changedUsthads) {
+              await pushUsthadsToSheet(spreadsheetId, nextUsthads, null, {
+                bridgeUrl,
+                madrasaId: targetId,
+              });
+            }
+            if (patched.changedCycles) {
+              await pushTarbiyahAllToSheet(spreadsheetId, patched.cycles, finalStudents, null, {
+                bridgeUrl,
+                madrasaId: targetId,
+              });
+            }
+            await ackPatchesViaBridge(spreadsheetId, patched.appliedPatchIds, targetId, {
+              bridgeUrl,
+            });
+          } catch {}
+        }
 
         setIsCloudSyncPending(false);
         setLastSyncedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
@@ -519,7 +576,7 @@ export default function App() {
         setIsCloudSyncing(false);
       }
     },
-    [sheetsConfig?.bridgeUrl, canonicalInstId]
+    [sheetsConfig?.bridgeUrl, canonicalInstId, deletedStudentIds]
   );
 
   // Auto-pull once when authenticated Sadar enters workspace or tarbiyah
@@ -763,6 +820,7 @@ export default function App() {
 
       {!needsSadarAuth && activeView === "tarbiyah" && (
         <TarbiyahManager
+          madrasaId={canonicalInstId}
           madrasaName={madrasaName}
           madrasaRegNo={madrasaRegNo}
           madrasaPlace={madrasaPlace}

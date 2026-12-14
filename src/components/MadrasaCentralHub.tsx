@@ -124,7 +124,6 @@ export interface MadrasaCentralHubProps {
 
   onBackToLanding: () => void;
   onLaunchSuite: (suite: "tarbiyah") => void;
-  onOpenSheetsConfig?: () => void;
   onOpenUsthadPortal?: () => void;
   onOpenParentPortal?: () => void;
   sheetsConnected?: boolean;
@@ -156,7 +155,6 @@ export interface MadrasaCentralHubProps {
   onPullFromCloud?: () => void;
   institutionUid?: string;
   isSadarAuthenticated?: boolean;
-  onRequireGoogleLogin?: () => void;
   initialTab?: HubTab;
   focusSection?: MadrasaSectionKey;
   focusNonce?: number;
@@ -191,7 +189,6 @@ export default function MadrasaCentralHub({
   isDark = false,
   onBackToLanding,
   onLaunchSuite,
-  onOpenSheetsConfig,
   onOpenUsthadPortal,
   onOpenParentPortal,
   sheetsConnected = false,
@@ -213,7 +210,6 @@ export default function MadrasaCentralHub({
   onPullFromCloud,
   institutionUid,
   isSadarAuthenticated = false,
-  onRequireGoogleLogin,
   initialTab = "hub",
   focusSection,
   focusNonce = 0,
@@ -481,8 +477,11 @@ export default function MadrasaCentralHub({
   }, [students, activePinSource, activeUsthadSession]);
 
   const tarbiyahStoreKey = useMemo(
-    () => madrasaRegNo?.trim() || madrasaName?.trim() || "demo_madrasa",
-    [madrasaRegNo, madrasaName]
+    () =>
+      institutionUid && institutionUid.trim() && institutionUid !== "default"
+        ? institutionUid.trim()
+        : madrasaRegNo?.trim() || madrasaName?.trim() || "demo_madrasa",
+    [institutionUid, madrasaRegNo, madrasaName]
   );
   const altTarbiyahKey = useMemo(
     () => madrasaRegNo?.trim() || madrasaName?.toLowerCase().replace(/\s+/g, "_") || "demo_madrasa",
@@ -767,8 +766,7 @@ export default function MadrasaCentralHub({
     onSaveUsthads(next);
     setIsUsthadEditorOpen(false);
     setTimeout(() => {
-      onEnsureSnapshotPublished?.();
-      onSyncToCloud?.();
+      void onEnsureSnapshotPublished?.();
     }, 50);
     showToast(`${record.name} ഉസ്താദിന്റെ വിവരങ്ങൾ (${formatUsthadAssignmentsSummary(record)}) സേവ് ചെയ്തു!`);
   };
@@ -809,7 +807,6 @@ export default function MadrasaCentralHub({
         window.history.replaceState({}, "", nextUrl.pathname + (nextUrl.search || ""));
       }
       await onEnsureSnapshotPublished?.();
-      onSyncToCloud?.();
       showToast(`${updatedRecord.name} അക്കൗണ്ട് അൺലോക്ക് ചെയ്ത് പുതിയ PIN (${cleanPin}) അപ്‌ഡേറ്റ് ചെയ്തു!`);
     } finally {
       setIsUnlockingUsthad(false);
@@ -943,12 +940,12 @@ export default function MadrasaCentralHub({
     (profileForm.academicYear || "").trim() !== (academicYear || "").trim()
   );
 
-  // Auto-save profile changes with debounce
+  // Auto-save profile changes with debounce silently without interrupting user
   useEffect(() => {
     if (!hasUnsavedProfile) return;
     const t = setTimeout(() => {
       executeSaveMadrasaSettings(true);
-      onSyncToCloud?.();
+      void onEnsureSnapshotPublished?.();
     }, 800);
     return () => clearTimeout(t);
   }, [profileForm, hasUnsavedProfile]);

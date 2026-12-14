@@ -22,7 +22,11 @@ import {
   buildDefaultClasses1To12,
   normalizeTarbiyahMadrasaId,
 } from "../types";
-import { loadSheetsConfig, pullFullWorkspaceFromSheet } from "../services/googleSheetsDb";
+import {
+  applySheetPatchesToWorkspace,
+  loadSheetsConfig,
+  pullFullWorkspaceFromSheet,
+} from "../services/googleSheetsDb";
 import {
   ClassDivisionEntry,
   dispatchHubSyncEvent,
@@ -65,6 +69,7 @@ import { computeTarbiyahCycleDiffs } from "../utils/tarbiyahDiff";
 export { DEFAULT_CYCLE_NAMES, DEFAULT_TARBIYAH_QUESTIONS, renderQuestionInputWidget };
 
 interface TarbiyahManagerProps {
+  madrasaId?: string;
   madrasaName: string;
   madrasaRegNo?: string;
   madrasaPlace?: string;
@@ -96,6 +101,7 @@ interface TarbiyahManagerProps {
 type WorkspaceTab = "entry" | "reminders" | "ranks" | "questions" | "settings";
 
 export default function TarbiyahManager({
+  madrasaId,
   madrasaName,
   madrasaRegNo,
   madrasaPlace,
@@ -113,8 +119,11 @@ export default function TarbiyahManager({
   onSyncStudentPinSource,
 }: TarbiyahManagerProps) {
   const canonicalId = useMemo(
-    () => normalizeTarbiyahMadrasaId(madrasaRegNo, madrasaName, "default"),
-    [madrasaRegNo, madrasaName]
+    () =>
+      madrasaId && madrasaId.trim()
+        ? madrasaId.trim()
+        : normalizeTarbiyahMadrasaId(madrasaRegNo, madrasaName, "default"),
+    [madrasaId, madrasaRegNo, madrasaName]
   );
 
   const [store, setStore] = useState<TarbiyahV2Store>(() => loadTarbiyahV2Store(canonicalId));
@@ -189,8 +198,8 @@ export default function TarbiyahManager({
   }, []);
 
   const effectiveUsthads = useMemo(
-    () => (usthads && usthads.length > 0 ? usthads : loadCentralUsthads()),
-    [usthads]
+    () => (usthads && usthads.length > 0 ? usthads : loadCentralUsthads(canonicalId)),
+    [usthads, canonicalId]
   );
 
   const availableClasses = useMemo(() => {
@@ -272,14 +281,21 @@ export default function TarbiyahManager({
             bridgeUrl: sheetsCfg.bridgeUrl,
             madrasaId: canonicalId,
           });
-          if (mounted && Array.isArray(snap.cycles) && snap.cycles.length > 0) {
+          const patched = applySheetPatchesToWorkspace({
+            students: snap.students || workspaceStudents,
+            usthads: snap.usthads || [],
+            cycles: snap.cycles || [],
+            patches: snap.patches || [],
+            deletedStudentIds,
+          });
+          if (mounted && Array.isArray(patched.cycles) && patched.cycles.length > 0) {
             setStore((prev) => {
               const deletedIdsSet = new Set([...prev.deletedIds, ...(snap.meta.deletedCycleIds || [])]);
               const byId = new Map<string, TarbiyahCycle>();
               prev.cycles.forEach((c) => {
                 if (!deletedIdsSet.has(c.id)) byId.set(c.id, c);
               });
-              snap.cycles.forEach((srvC) => {
+              patched.cycles.forEach((srvC) => {
                 if (!srvC?.id || deletedIdsSet.has(srvC.id)) return;
                 const locC = byId.get(srvC.id);
                 byId.set(srvC.id, locC ? mergeTarbiyahCyclesClient(locC, srvC) : srvC);
@@ -389,6 +405,7 @@ export default function TarbiyahManager({
       madrasaId: canonicalId,
       store: nextStore,
       cycleToCloud: newCycle,
+      students: workspaceStudents,
     });
     setStore(res.saved);
     setSaving(false);
@@ -468,6 +485,7 @@ export default function TarbiyahManager({
       madrasaId: canonicalId,
       store: storeToPersist,
       cycleToCloud: stampedActiveCycle,
+      students: workspaceStudents,
     });
     setStore(res.saved);
     setSaving(false);
@@ -556,6 +574,7 @@ export default function TarbiyahManager({
       madrasaId: canonicalId,
       store: nextStore,
       cycleToCloud: updatedCycle,
+      students: workspaceStudents,
     });
     setStore(res.saved);
     setSaving(false);
@@ -584,6 +603,7 @@ export default function TarbiyahManager({
       madrasaId: canonicalId,
       store: nextStore,
       deletedCycleId: targetCycle.id,
+      students: workspaceStudents,
     });
     setStore(res.saved);
     setSaving(false);
@@ -614,6 +634,7 @@ export default function TarbiyahManager({
         madrasaId: canonicalId,
         store: storeToPersist,
         cycleToCloud: stamped,
+        students: workspaceStudents,
       });
       setStore(res.saved);
       if (res.success) {
