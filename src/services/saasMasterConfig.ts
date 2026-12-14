@@ -12,14 +12,14 @@ export interface SaasMasterConfig {
 
 export const SAAS_MASTER_CONFIG: SaasMasterConfig = {
   // Replace with your Master Google Sheet Spreadsheet ID
-  spreadsheetId: "YOUR_MASTER_SPREADSHEET_ID_HERE",
+  spreadsheetId: "1Ai1g-T2aXWyqFsuT4-VqHMynb-8TE-4AsvSSDYRYLJQ",
   // Replace with your Deployed Google Apps Script Web App Exec URL
-  bridgeUrl: "YOUR_APPS_SCRIPT_WEB_APP_URL_HERE",
+  bridgeUrl: "https://script.google.com/macros/s/AKfycbzYz0IpC4oIzenuSLSCXq-tXZS_6BrWyG45v63IHR0ptXCH73FKcW-SbeD3GIw118T5/exec",
 };
 
 export function isSaasMasterConfigured(): boolean {
   return (
     Boolean(SAAS_MASTER_CONFIG.spreadsheetId) &&
-    SAAS_MASTER_CONFIG.spreadsheetId !== "YOUR_MASTER_SPREADSHEET_ID_HERE"
+    SAAS_MASTER_CONFIG.spreadsheetId !== "1Ai1g-T2aXWyqFsuT4-VqHMynb-8TE-4AsvSSDYRYLJQ"
   );
 }
