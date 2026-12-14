@@ -2779,35 +2779,7 @@ export default function MadrasaCentralHub({
                   </div>
                 </div>
 
-                {/* Google Sheets Database Connection Status */}
-                <div
-                  className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                    isDark ? "bg-slate-950 border-slate-800" : "bg-sky-50/60 border-sky-200/80"
-                  }`}
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 text-sky-600 shrink-0" />
-                      <span className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                        Google Sheets ഡാറ്റാബേസ്: {sheetsConnected ? (sheetsTitle || sheetsCfgLocal?.spreadsheetTitle || "ബന്ധിപ്പിച്ചു") : "ബന്ധിപ്പിച്ചിട്ടില്ല"}
-                      </span>
-                    </div>
-                    <p className={`text-[11px] leading-snug ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                      {sheetsConnected
-                        ? `Sheet ID: ${sheetsCfgLocal?.spreadsheetId || "Active"} · എല്ലാ വിദ്യാർത്ഥികളും തർബിയ്യത്ത് ടേമുകളും ഈ Google Sheet-ലാണ് സൂക്ഷിക്കുന്നത്.`
-                        : "നിങ്ങളുടെ Google അക്കൗണ്ടിലെ ഒരു യഥാർത്ഥ Google Sheet ഡാറ്റാബേസ് ആയി ബന്ധിപ്പിക്കുക."}
-                    </p>
-                  </div>
-                  {isSadarView && onOpenSheetsConfig && (
-                    <button
-                      type="button"
-                      onClick={onOpenSheetsConfig}
-                      className="min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shrink-0 cursor-pointer transition"
-                    >
-                      {sheetsConnected ? "Sheet ക്രമീകരിക്കുക" : "Sheet ബന്ധിപ്പിക്കുക"}
-                    </button>
-                  )}
-                </div>
+
               </div>
 
 
