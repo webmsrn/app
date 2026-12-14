@@ -32,7 +32,6 @@ interface SadarRemindersStaffTabProps {
   cycle: TarbiyahCycle;
   students: Student[];
   usthads: CentralUsthad[];
-  madrasaId?: string;
   madrasaName: string;
   madrasaRegNo?: string;
   onUnlockStudent: (studentId: string) => void;
@@ -44,7 +43,6 @@ export default function SadarRemindersStaffTab({
   cycle,
   students,
   usthads,
-  madrasaId,
   madrasaName,
   madrasaRegNo,
   onUnlockStudent,
@@ -107,10 +105,8 @@ export default function SadarRemindersStaffTab({
       : `https://wa.me/?text=${encodeURIComponent(message)}`;
   };
 
-  const resolvedInst = (madrasaId || cycle?.madrasaId || madrasaRegNo || madrasaName || "default").trim();
-
   const buildStudentParentMessage = (st: Student) => {
-    const portalUrl = buildParentPortalUrl(resolvedInst, {
+    const portalUrl = buildParentPortalUrl(madrasaRegNo || madrasaName, {
       studentId: st.id,
       tab: "tarbiyah",
     });
@@ -122,7 +118,7 @@ export default function SadarRemindersStaffTab({
   };
 
   const buildBroadcastMessage = (row: ClassDivisionProgressRow) => {
-    const portalUrl = buildParentPortalUrl(resolvedInst, { tab: "tarbiyah" });
+    const portalUrl = buildParentPortalUrl(madrasaRegNo || madrasaName, { tab: "tarbiyah" });
     const names = row.pendingParents
       .slice(0, 25)
       .map((s, idx) => `${idx + 1}. ${s.name}`)

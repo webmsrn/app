@@ -523,7 +523,7 @@ export default function UsthadPortal({
         deletedStudentIds: snap.meta.deletedStudentIds || [],
       });
 
-      const storedCycles = patched.cycles.filter((c) => c && !c.isArchived && c.status !== "draft");
+      const storedCycles = patched.cycles;
       const activeCycle =
         storedCycles.find((c) => c.id === snap.meta.activeCycleId) ||
         storedCycles.find((c) => c.status === "active") ||
@@ -562,7 +562,7 @@ export default function UsthadPortal({
     const divMapRaw = localStorage.getItem(HUB_KEYS.CLASS_DIVISIONS_MAP);
     const divMap = divMapRaw ? JSON.parse(divMapRaw) : {};
     const store = loadTarbiyahV2Store(instId);
-    const cycles = (store.cycles || []).filter((c) => c && !c.isArchived && c.status !== "draft");
+    const cycles = store.cycles || [];
     const activeCycle =
       cycles.find((c) => c.id === store.activeCycleId) ||
       cycles.find((c) => c.status === "active") ||
@@ -1211,13 +1211,7 @@ export default function UsthadPortal({
         : portalState?.tarbiyahCycle
         ? [portalState.tarbiyahCycle]
         : [];
-    return list.filter(
-      (c: any) =>
-        c &&
-        !c.isArchived &&
-        c.status !== "draft" &&
-        isClassApplicableToTarbiyahCycle(c, assignedClass)
-    );
+    return list.filter((c: any) => isClassApplicableToTarbiyahCycle(c, assignedClass));
   }, [portalState?.tarbiyahCyclesList, portalState?.tarbiyahCycle, assignedClass]);
 
   const activeTarbiyahCycle: TarbiyahCycle | null = useMemo(() => {

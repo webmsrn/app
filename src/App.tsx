@@ -33,7 +33,6 @@ import {
   saveTarbiyahV2StoreLocally,
   mergeTarbiyahCyclesClient,
   mergeTarbiyahStudentRecords,
-  migrateLegacyTarbiyahLocalStores,
 } from "./utils/tarbiyahStore";
 import {
   seedDemoRelatedStores,
@@ -60,7 +59,6 @@ import {
   pushTarbiyahAllToSheet,
   ackPatchesViaBridge,
   applySheetPatchesToWorkspace,
-  migrateLegacyTarbiyahCyclesFromSheet,
 } from "./services/googleSheetsDb";
 import { ErrorBoundary } from "./ErrorBoundary";
 import LandingPage from "./components/LandingPage";
@@ -353,8 +351,7 @@ export default function App() {
       const bridgeUrl = cfg?.bridgeUrl || sheetsConfig?.bridgeUrl || "";
       setIsCloudSyncing(true);
       try {
-        let tarStore = migrateLegacyTarbiyahLocalStores(targetId, madrasaRegNo, madrasaName).store;
-        if (tarStore.cycles.length === 0) tarStore = loadTarbiyahV2Store(targetId);
+        let tarStore = loadTarbiyahV2Store(targetId);
         // Best-effort remote pre-pull so live Parent/Usthad Tarbiyah marks aren't overwritten by Hub full push
         if (bridgeUrl && tarStore.cycles.length > 0) {
           try {
@@ -499,20 +496,7 @@ export default function App() {
           );
         }
 
-        const resolvedReg = snap.meta.madrasaRegNo ?? madrasaRegNo;
-        const resolvedName = snap.meta.madrasaName ?? madrasaName;
-        const localMig = migrateLegacyTarbiyahLocalStores(targetId, resolvedReg, resolvedName);
-        const localStore = localMig.store;
-        let rescuedCloudCycles: TarbiyahCycle[] = [];
-        if (bridgeUrl && (resolvedReg || resolvedName)) {
-          rescuedCloudCycles = await migrateLegacyTarbiyahCyclesFromSheet(spreadsheetId, {
-            canonicalMadrasaId: targetId,
-            regNo: resolvedReg,
-            madrasaName: resolvedName,
-            bridgeUrl,
-          });
-        }
-
+        const localStore = loadTarbiyahV2Store(targetId);
         const deletedIds = Array.from(
           new Set([...(localStore.deletedIds || []), ...(snap.meta.deletedCycleIds || [])])
         );
@@ -521,7 +505,7 @@ export default function App() {
         (localStore.cycles || []).forEach((c) => {
           if (c?.id && !deletedSet.has(c.id)) cycleMap.set(c.id, c);
         });
-        [...(snap.cycles || []), ...rescuedCloudCycles].forEach((c) => {
+        (snap.cycles || []).forEach((c) => {
           if (!c?.id || deletedSet.has(c.id)) return;
           const prev = cycleMap.get(c.id);
           cycleMap.set(c.id, prev ? mergeTarbiyahCyclesClient(prev, c) : c);
@@ -558,17 +542,6 @@ export default function App() {
           updatedAt: new Date().toISOString(),
         });
 
-        const hasMigratedTarbiyah =
-          (localMig.migratedCount > 0 || rescuedCloudCycles.length > 0) && patched.cycles.length > 0;
-        if (hasMigratedTarbiyah && bridgeUrl) {
-          try {
-            await pushTarbiyahAllToSheet(spreadsheetId, patched.cycles, finalStudents, null, {
-              bridgeUrl,
-              madrasaId: targetId,
-            });
-          } catch {}
-        }
-
         // Commit resolved patch mutations back to main Sheet tabs and acknowledge processed patches
         if (patched.appliedPatchIds.length > 0 && bridgeUrl) {
           try {
@@ -584,7 +557,7 @@ export default function App() {
                 madrasaId: targetId,
               });
             }
-            if (patched.changedCycles && !hasMigratedTarbiyah) {
+            if (patched.changedCycles) {
               await pushTarbiyahAllToSheet(spreadsheetId, patched.cycles, finalStudents, null, {
                 bridgeUrl,
                 madrasaId: targetId,
