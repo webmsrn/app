@@ -32,9 +32,11 @@ interface ParentProgramCalendarPanelProps {
   showTeacherMarks: boolean;
   showQuestionBreakdown: boolean;
   isTodayStillOpen: boolean;
+  allowMissedPastEntry?: boolean;
   unlockedTargetPeriodKey?: string;
   onJumpToTodayEntry?: () => void;
   onEditUnlockedDay?: (ymd: string) => void;
+  onEnterMissedDay?: (ymd: string) => void;
 }
 
 const WEEKDAY_HEADER_ML = ["ഞാ", "തി", "ചൊ", "ബു", "വ്യാ", "വെ", "ശ"];
@@ -51,9 +53,11 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
   showQuestionBreakdown,
   summary,
   isTodayStillOpen,
+  allowMissedPastEntry = false,
   unlockedTargetPeriodKey,
   onJumpToTodayEntry,
   onEditUnlockedDay,
+  onEnterMissedDay,
 }) => {
   const [selectedDay, setSelectedDay] = useState<ParentProgramDayCell | null>(null);
   const [showAllUpcoming, setShowAllUpcoming] = useState<boolean>(false);
@@ -132,7 +136,9 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
             </p>
           </div>
           <span className="text-[11px] font-bold text-slate-500">
-            ഏത് ദിവസവും തൊട്ട് ചോദ്യങ്ങൾ കാണാം
+            {allowMissedPastEntry
+              ? "വിട്ടുപോയ ദിവസങ്ങളിൽ തൊട്ട് എൻട്രി ചെയ്യാം"
+              : "ഏത് ദിവസവും തൊട്ട് ചോദ്യങ്ങൾ കാണാം"}
           </span>
         </div>
 
@@ -203,7 +209,13 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                       key={cell.ymd}
                       type="button"
                       onClick={() => setSelectedDay(cell)}
-                      title={`${cell.labelMl} · ${cell.dateLabel} (${cell.weekdayMl})${isUnlockedDay ? " · തിരുത്താൻ അൺലോക്ക് ചെയ്തു" : ""}`}
+                      title={`${cell.labelMl} · ${cell.dateLabel} (${cell.weekdayMl})${
+                        isUnlockedDay
+                          ? " · തിരുത്താൻ അൺലോക്ക് ചെയ്തു"
+                          : allowMissedPastEntry && cell.status === "missed"
+                          ? " · വിട്ടുപോയ ദിനം — തൊട്ട് എൻട്രി ചെയ്യാം"
+                          : ""
+                      }`}
                       className={`min-h-[60px] p-1 sm:p-1.5 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between tabular-nums ${cellTone} ${
                         isSel ? "ring-2 ring-slate-900 border-slate-900" : ""
                       }`}
@@ -231,13 +243,15 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                         </div>
                       ) : (
                         <div className="w-full mt-1 leading-none">
-                          <span className="text-[8.5px] font-semibold opacity-70 truncate block">
+                          <span className="text-[8.5px] font-semibold opacity-75 truncate block">
                             {cell.isToday
                               ? "ഇന്ന്"
                               : cell.status === "holiday"
                               ? "അവധി"
                               : cell.status === "missed"
-                              ? "ചെയ്തില്ല"
+                              ? allowMissedPastEntry
+                                ? "എൻട്രി"
+                                : "ചെയ്തില്ല"
                               : `ദി.${cell.index}`}
                           </span>
                         </div>
@@ -330,11 +344,20 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                 <p className="text-[11px] font-semibold text-slate-500 mt-0.5 flex items-center gap-1">
                   <Lock className="w-3 h-3 shrink-0 text-slate-400" />
                   <span>
-                    {selectedDay.isFuture
-                      ? "വരാനിരിക്കുന്ന ദിനം · വായിക്കാൻ മാത്രം (Inactive)"
+                    {unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey
+                      ? "തിരുത്താൻ അൺലോക്ക് ചെയ്ത ദിനം"
+                      : allowMissedPastEntry &&
+                        selectedDay.isPast &&
+                        !selectedDay.isHoliday &&
+                        !selectedDay.hasParentSubmission
+                      ? "വിട്ടുപോയ ദിനം · ഇപ്പോൾ എൻട്രി ചെയ്യാം"
+                      : selectedDay.isFuture
+                      ? "വരാനിരിക്കുന്ന ദിനം · വായിക്കാൻ മാത്രം"
                       : selectedDay.isToday
-                      ? "ഇന്നത്തെ ദിനം · പ്രിവ്യൂ (Inactive)"
-                      : "കഴിഞ്ഞ ദിനം · വായിക്കാൻ മാത്രം (Inactive)"}
+                      ? "ഇന്നത്തെ ദിനം · പ്രിവ്യൂ"
+                      : selectedDay.hasParentSubmission
+                      ? "സമർപ്പിച്ചത് ✓ · തിരുത്താൻ കഴിയില്ല"
+                      : "കഴിഞ്ഞ ദിനം · വായിക്കാൻ മാത്രം"}
                   </span>
                 </p>
               </div>
@@ -399,6 +422,30 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                   <span>ഈ ദിവസത്തെ തർബിയ്യത്ത് തിരുത്തുക / സമർപ്പിക്കുക</span>
                 </button>
               )}
+
+              {allowMissedPastEntry &&
+                selectedDay.isPast &&
+                !selectedDay.isHoliday &&
+                !selectedDay.hasParentSubmission &&
+                !(unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey) &&
+                (onEnterMissedDay || onEditUnlockedDay) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ymd = selectedDay.ymd;
+                      setSelectedDay(null);
+                      if (onEnterMissedDay) {
+                        onEnterMissedDay(ymd);
+                      } else if (onEditUnlockedDay) {
+                        onEditUnlockedDay(ymd);
+                      }
+                    }}
+                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>ഈ വിട്ടുപോയ ദിവസത്തെ തർബിയ്യത്ത് സമർപ്പിക്കുക</span>
+                  </button>
+                )}
 
               {selectedDay.isToday && isTodayStillOpen && onJumpToTodayEntry && !(unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey) && (
                 <button

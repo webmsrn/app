@@ -29,6 +29,7 @@ import {
   AlertTriangle,
   Volume2,
   VolumeX,
+  CalendarDays,
 } from "lucide-react";
 import {
   Student,
@@ -96,6 +97,10 @@ import {
   buildParentProgramDayCalendar,
   computeQuestionBaseMaxPoints,
   computeQuestionBonusMaxPoints,
+  resolveCycleTermDateBounds,
+  ymdToMiddayIstMs,
+  formatYmdWithWeekdayMl,
+  type TarbiyahAvailabilityEvalOptions,
 } from "../utils/tarbiyahCadence";
 import {
   buildDemoParentDirectory,
@@ -138,6 +143,8 @@ interface MadrasaHeaderMeta {
 interface TarbiyahCyclePayload extends Partial<TarbiyahCycle> {
   record: StudentTarbiyahRecord | null;
   isParentWindowOpen?: boolean;
+  rawIsParentWindowOpen?: boolean;
+  rawLockReason?: "manual_closed" | "deadline_expired" | null;
   isPostSubmitLocked?: boolean;
   hasPostSubmitUnlock?: boolean;
   isPublishedBySadar?: boolean;
@@ -265,9 +272,8 @@ function buildStudentPayloadFromRaw(
       const lockEval = evaluateParentEntryLockStatus(tc, cls, studentObj.id, today);
       const pubEval = evaluateTarbiyahResultPublished(tc);
       const isPublished = pubEval.isPublished;
-      const isInvited = visEval.status === "visible" && !lockEval.isLocked;
       const hasSubmitted = Boolean(rawRec?.parentVerified);
-      if (!isPublished && !isInvited && !hasSubmitted && visEval.status !== "upcoming") return null;
+      if (!isPublished && visEval.status !== "visible" && visEval.status !== "upcoming" && !hasSubmitted) return null;
 
       const scrubbedRec = rawRec
         ? scrubRecordForParentView(tc, rawRec)
@@ -293,6 +299,8 @@ function buildStudentPayloadFromRaw(
         records: undefined,
         record: scrubbedRec,
         isParentWindowOpen: !lockEval.isLocked,
+        rawIsParentWindowOpen: tc.isParentWindowOpen,
+        rawLockReason: lockEval.lockReason,
         hasPostSubmitUnlock: lockEval.unlockSource === "student_override",
         isPublishedBySadar: isPublished,
         portalVisibilityStatus:
@@ -728,10 +736,17 @@ export default function ParentPortal({
       const nextScores: Record<string, number> = {};
       const nextBonus: Record<string, boolean> = {};
 
+      const evalMs =
+        overridePk && /^\d{4}-\d{2}-\d{2}$/.test(overridePk)
+          ? ymdToMiddayIstMs(overridePk)
+          : Date.now();
       qs.forEach((q) => {
         const bucket = getQuestionCadenceBucket(q);
         if (isPeriodicBucket(bucket)) {
-          const pk = overridePk || resolveActivePeriodKeyForQuestion(cycle as Partial<TarbiyahCycle>, q, "parent");
+          const pk =
+            overridePk && (bucket === "daily" || overridePk === "term")
+              ? overridePk
+              : resolveActivePeriodKeyForQuestion(cycle as Partial<TarbiyahCycle>, q, "parent", evalMs);
           const entry = rec?.periodLogs?.parent?.[pk]?.[q.id];
           if (entry && typeof entry.score === "number") {
             nextScores[q.id] = entry.score;
@@ -910,6 +925,7 @@ export default function ParentPortal({
         triggerCelebration();
         playTarbiyahVictoryFanfare();
         setIsTarbiyahFocusMode(false);
+        setActiveTargetPeriodKeyOverride("");
         showToast("🎉 അൽഹംദുലില്ലാഹ്! ഡെമോ തർബിയ്യത്ത് സമർപ്പിച്ചു.");
         return;
       }
@@ -1010,6 +1026,7 @@ export default function ParentPortal({
         });
         setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
         setIsTarbiyahFocusMode(false);
+        setActiveTargetPeriodKeyOverride("");
         showToast("ഫോണിൽ സേവ് ചെയ്തു. ഇന്റർനെറ്റ് വരുമ്പോൾ സിങ്ക് ചെയ്യുക.", "error");
         return;
       }
@@ -1017,6 +1034,7 @@ export default function ParentPortal({
       triggerCelebration();
       playTarbiyahVictoryFanfare();
       setIsTarbiyahFocusMode(false);
+      setActiveTargetPeriodKeyOverride("");
       showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് രേഖപ്പെടുത്തി.");
     } catch (err: any) {
       saveParentOutboxItem(effectiveInstKey, {
@@ -1043,14 +1061,57 @@ export default function ParentPortal({
       return;
     }
 
+    const todayYmd = getLocalTodayYmd();
+    const cleanOverride = activeTargetPeriodKeyOverride.trim();
+    const isBackdatedDaily = Boolean(
+      cleanOverride && /^\d{4}-\d{2}-\d{2}$/.test(cleanOverride) && cleanOverride < todayYmd
+    );
     const parentQs = (activeTarbiyahCycle.questions || []).filter(isTarbiyahParentQuestion);
     const catQs = parentQs.filter((q) => getQuestionCadenceBucket(q) === submitCadence);
+
+    let hasPostUnlockForOverride = false;
+    if (isBackdatedDaily) {
+      const bounds = resolveCycleTermDateBounds(activeTarbiyahCycle as Partial<TarbiyahCycle>, "parent");
+      const skippedDates = activeTarbiyahCycle.cadenceSchedules?.daily?.skippedDates || [];
+      if (cleanOverride < bounds.startYmd || cleanOverride > bounds.maxEditableYmd || skippedDates.includes(cleanOverride)) {
+        showToast("തിരഞ്ഞെടുത്ത തീയതി ഈ ടേമിൽ എൻട്രി ചെയ്യാൻ അനുവദനീയമല്ല.", "error");
+        return;
+      }
+      const lockCheck = evaluateParentCategorySubmitLock(
+        activeTarbiyahCycle as Partial<TarbiyahCycle>,
+        parentQs,
+        activeTarbiyahCycle.record,
+        activeChild.student.id,
+        submitCadence,
+        Date.now(),
+        false,
+        cleanOverride
+      );
+      if (lockCheck.isCategoryLocked) {
+        showToast("ഈ പഴയ തീയതി ഇതിനകം സമർപ്പിച്ചതിനാൽ തിരുത്താൻ കഴിയില്ല.", "error");
+        return;
+      }
+      hasPostUnlockForOverride = lockCheck.hasPostSubmitUnlock;
+    }
+
     const scopedScores: Record<string, number> = {};
     const scopedBonus: Record<string, boolean> = {};
     catQs.forEach((q) => {
+      if (
+        isBackdatedDaily &&
+        !hasPostUnlockForOverride &&
+        activeTarbiyahCycle.record?.periodLogs?.parent?.[cleanOverride]?.[q.id]
+      ) {
+        return;
+      }
       if (typeof tarScores[q.id] === "number") scopedScores[q.id] = tarScores[q.id];
       if (tarBonusChecked[q.id]) scopedBonus[q.id] = true;
     });
+
+    if (isBackdatedDaily && Object.keys(scopedScores).length === 0) {
+      showToast("ഈ വിട്ടുപോയ ദിവസത്തേക്ക് സ്കോറുകളൊന്നും തിരഞ്ഞെടുത്തിട്ടില്ല.", "error");
+      return;
+    }
 
     const merged = mergeSidePeriodSubmission({
       questions: activeTarbiyahCycle.questions || [],
@@ -1068,8 +1129,9 @@ export default function ParentPortal({
       },
       evaluatorName: tarParentName.trim() || activeChild.student.fatherName || "രക്ഷിതാവ്",
       nowIso: new Date().toISOString(),
+      nowMs: isBackdatedDaily ? ymdToMiddayIstMs(cleanOverride) : Date.now(),
       cycle: activeTarbiyahCycle as Partial<TarbiyahCycle>,
-      targetPeriodKeyOverride: activeTargetPeriodKeyOverride || undefined,
+      targetPeriodKeyOverride: cleanOverride || undefined,
       skippedDates: activeTarbiyahCycle.cadenceSchedules?.daily?.skippedDates,
       skippedWeeks: activeTarbiyahCycle.cadenceSchedules?.weekly?.skippedWeeks,
     });
@@ -1084,11 +1146,12 @@ export default function ParentPortal({
 
     const cfg = loadSheetsConfig();
     if (dataSourceMode !== "demo" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+      const dateSuffix = isBackdatedDaily ? ` (${formatYmdWithWeekdayMl(cleanOverride)})` : "";
       setConfirmOptions({
         title: "തർബിയ്യത്ത് സമർപ്പിക്കണോ?",
         message: `${activeChild.student.name}-ന്റെ ${getCadenceShortMl(
           submitCadence
-        )} തർബിയ്യത്ത് സ്കോറുകൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
+        )}${dateSuffix} തർബിയ്യത്ത് സ്കോറുകൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
         confirmText: "സമർപ്പിക്കുക",
         cancelText: "പരിശോധിക്കാം",
         type: "success",
@@ -1679,6 +1742,70 @@ export default function ParentPortal({
               </p>
             </div>
 
+            {(() => {
+              const homeMissedEntries = visibleTarbiyahCyclesList
+                .filter((cy) => {
+                  const pubEval = evaluateTarbiyahResultPublished(cy as Partial<TarbiyahCycle>);
+                  const isManualClosed = cy.rawIsParentWindowOpen === false;
+                  return !pubEval.isPublished && !isManualClosed;
+                })
+                .map((cy) => {
+                  const pQs = (cy.questions || []).filter(isTarbiyahParentQuestion);
+                  const cal = buildParentProgramDayCalendar(
+                    cy as Partial<TarbiyahCycle>,
+                    pQs,
+                    cy.record,
+                    {
+                      isPublishedBySadar: false,
+                      showTeacherMarks: false,
+                      showQuestionBreakdown: false,
+                      allQuestions: cy.questions,
+                    }
+                  );
+                  const missed = cal.days.filter((d) => d.status === "missed");
+                  return { cy, missed };
+                })
+                .filter((x) => x.missed.length > 0);
+
+              if (homeMissedEntries.length === 0) return null;
+              return (
+                <div className="space-y-2.5">
+                  {homeMissedEntries.map(({ cy, missed }) => {
+                    const latestMissed = missed[missed.length - 1];
+                    return (
+                      <div
+                        key={`missed_${cy.id}`}
+                        className="bg-sky-50 border border-sky-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-sky-950">
+                            {cy.title || "തർബിയ്യത്ത്"} · വിട്ടുപോയ {missed.length} ദിവസങ്ങളുണ്ട്
+                          </p>
+                          <p className="text-[11px] text-sky-800 mt-0.5">
+                            കഴിഞ്ഞ വിട്ടുപോയ ദിവസങ്ങളിലെ സ്കോറുകൾ ഇപ്പോൾ സൗജന്യമായി പൂരിപ്പിക്കാം.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (cy.id) setSelectedTarbiyahCycleId(cy.id);
+                            setActiveParentCadenceTab("daily");
+                            setActiveTargetPeriodKeyOverride(latestMissed.ymd);
+                            setActiveTab("tarbiyah");
+                            setIsTarbiyahFocusMode(true);
+                          }}
+                          className="min-h-[42px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          <CalendarDays className="w-4 h-4" />
+                          <span>{formatYmdWithWeekdayMl(latestMissed.ymd)} പൂരിപ്പിക്കുക</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
             {openTarCards.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {openTarCards.map(({ cycle: openTarCycle, evalInfo }) => {
@@ -1841,6 +1968,21 @@ export default function ParentPortal({
             activeChild.student.classLevel,
             activeChild.student.id
           );
+          const todayYmd = getLocalTodayYmd();
+          const cleanOverride = activeTargetPeriodKeyOverride.trim();
+          const isBackdatedTarget = Boolean(
+            cleanOverride && /^\d{4}-\d{2}-\d{2}$/.test(cleanOverride) && cleanOverride < todayYmd
+          );
+          const effectiveEvalMs = isBackdatedTarget
+            ? ymdToMiddayIstMs(cleanOverride)
+            : Date.now();
+          const effectiveEvalOptions: TarbiyahAvailabilityEvalOptions | undefined = cleanOverride
+            ? {
+                backdatedBypassTimeWindow: isBackdatedTarget,
+                targetPeriodKeyOverride: cleanOverride,
+              }
+            : undefined;
+
           const catEval = evaluateParentCategorySubmitLock(
             tc as Partial<TarbiyahCycle>,
             parentTarbiyahQuestions,
@@ -1848,7 +1990,8 @@ export default function ParentPortal({
             activeChild.student.id,
             curCad,
             Date.now(),
-            lockEval.isLocked
+            lockEval.isLocked,
+            cleanOverride || undefined
           );
 
           const catQuestions = parentTarbiyahQuestions.filter(
@@ -1859,13 +2002,21 @@ export default function ParentPortal({
               catQuestions,
               rec,
               "parent",
-              tc as Partial<TarbiyahCycle>
+              tc as Partial<TarbiyahCycle>,
+              effectiveEvalMs,
+              effectiveEvalOptions
             );
           const effectiveFixedOpen = [
             ...pendingPriority,
             ...completedCurrent,
             ...lockedOrClosed,
           ];
+
+          const isPastSubmittedLockedForParent = Boolean(
+            isBackdatedTarget &&
+              !catEval.hasPostSubmitUnlock &&
+              (catEval.isCategoryLocked || (effectiveFixedOpen.length > 0 && pendingPriority.length === 0))
+          );
 
           let catEarnedPts = 0;
           let catMaxPts = 0;
@@ -1897,6 +2048,12 @@ export default function ParentPortal({
               allQuestions: tc.questions,
             }
           );
+          const allowMissedPastEntry = Boolean(
+            !isPublishedBySadar && tc.rawIsParentWindowOpen !== false
+          );
+          const missedEditableDays = allowMissedPastEntry
+            ? calendarData.days.filter((d) => d.status === "missed")
+            : [];
 
           return (
             <div className="space-y-4">
@@ -2053,16 +2210,67 @@ export default function ParentPortal({
                     </div>
                   )}
 
+                  {missedEditableDays.length > 0 && !activeTargetPeriodKeyOverride && (
+                    <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-extrabold text-sky-950 flex items-center gap-1.5">
+                          <CalendarDays className="w-4 h-4 text-sky-700 shrink-0" />
+                          <span>വിട്ടുപോയ {missedEditableDays.length} ദിവസങ്ങളിലെ എൻട്രി ബാക്കിയുണ്ട്</span>
+                        </p>
+                        <p className="text-[11px] text-sky-800 mt-0.5">
+                          കലണ്ടറിൽ തൊട്ടോ താഴെ നിന്ന് തിരഞ്ഞെടുത്തോ വിട്ടുപോയ ദിവസങ്ങൾ പൂരിപ്പിക്കാം.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            setActiveParentCadenceTab("daily");
+                            setActiveTargetPeriodKeyOverride(e.target.value);
+                          }}
+                          className="min-h-[38px] px-2.5 rounded-xl border border-sky-200 bg-white text-xs font-bold text-sky-900 outline-none cursor-pointer"
+                          aria-label="വിട്ടുപോയ ദിവസം തിരഞ്ഞെടുക്കുക"
+                        >
+                          <option value="">-- വിട്ടുപോയ ദിവസം തിരഞ്ഞെടുക്കുക --</option>
+                          {missedEditableDays
+                            .slice()
+                            .reverse()
+                            .map((d) => (
+                              <option key={d.ymd} value={d.ymd}>
+                                {d.labelMl} · {formatYmdWithWeekdayMl(d.ymd)}
+                              </option>
+                            ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const latest = missedEditableDays[missedEditableDays.length - 1];
+                            if (!latest) return;
+                            setActiveParentCadenceTab("daily");
+                            setActiveTargetPeriodKeyOverride(latest.ymd);
+                            setIsTarbiyahFocusMode(true);
+                          }}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                        >
+                          {formatYmdWithWeekdayMl(missedEditableDays[missedEditableDays.length - 1].ymd)} എൻട്രി
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {activeTargetPeriodKeyOverride && (
                     <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-2 text-xs text-sky-900 font-bold">
                       <span>
-                        വിട്ടുപോയ തിയ്യതി തിരുത്തുന്നു:{" "}
+                        {catEval.hasPostSubmitUnlock
+                          ? "അൺലോക്ക് ചെയ്ത തീയതി തിരുത്തുന്നു: "
+                          : "വിട്ടുപോയ തിയ്യതി എൻട്രി: "}
                         {formatPeriodKeyMl(activeTargetPeriodKeyOverride, tc as Partial<TarbiyahCycle>)}
                       </span>
                       <button
                         type="button"
                         onClick={() => setActiveTargetPeriodKeyOverride("")}
-                        className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-800 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-800 cursor-pointer whitespace-nowrap"
                       >
                         ഇന്നത്തേക്ക് മടങ്ങുക
                       </button>
@@ -2094,7 +2302,16 @@ export default function ParentPortal({
                         />
                       )}
 
-                      {effectiveFixedOpen.length > 0 && (
+                      {isPastSubmittedLockedForParent && (
+                        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950 flex items-center gap-2">
+                          <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                          <span>
+                            ഈ ദിവസത്തെ തർബിയ്യത്ത് ഇതിനകം സമർപ്പിച്ചിട്ടുള്ളതാണ്. തിരുത്താൻ സദർ ഉസ്താദിന്റെയോ ക്ലാസ്സ് ഉസ്താദിന്റെയോ അൺലോക്ക് ആവശ്യമാണ്.
+                          </span>
+                        </div>
+                      )}
+
+                      {effectiveFixedOpen.length > 0 && !isPastSubmittedLockedForParent && (
                         <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <div>
@@ -2120,8 +2337,10 @@ export default function ParentPortal({
 
                       {/* Direct Form Cards */}
                       <div className="space-y-3">
-                        {effectiveFixedOpen.map(({ q, avail }) => {
-                          const qDisabled = !avail.isOpen || (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride);
+                        {effectiveFixedOpen.map(({ q, avail, submittedCurrent }) => {
+                          const qDisabled = isBackdatedTarget
+                            ? !avail.isOpen || (!catEval.hasPostSubmitUnlock && submittedCurrent)
+                            : !avail.isOpen || (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride);
                           const isBonusChecked = Boolean(tarBonusChecked[q.id]);
                           return (
                             <div
@@ -2175,7 +2394,10 @@ export default function ParentPortal({
                         })}
                       </div>
 
-                      {!(catEval.isCategoryLocked && !activeTargetPeriodKeyOverride) && (
+                      {!(
+                        isPastSubmittedLockedForParent ||
+                        (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride)
+                      ) && (
                         <div className="pt-3 border-t border-slate-200 space-y-3">
                           <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -2233,6 +2455,7 @@ export default function ParentPortal({
                       showTeacherMarks={showTeacherMarks}
                       showQuestionBreakdown={showQuestionBreakdown}
                       isTodayStillOpen={!lockEval.isLocked}
+                      allowMissedPastEntry={allowMissedPastEntry}
                       unlockedTargetPeriodKey={
                         tc.unlockedParentStudentIds?.[activeChild.student.id]?.targetPeriodKey
                       }
@@ -2245,13 +2468,18 @@ export default function ParentPortal({
                         setActiveParentCadenceTab("daily");
                         setIsTarbiyahFocusMode(true);
                       }}
+                      onEnterMissedDay={(ymd) => {
+                        setActiveTargetPeriodKeyOverride(ymd);
+                        setActiveParentCadenceTab("daily");
+                        setIsTarbiyahFocusMode(true);
+                      }}
                     />
                   </div>
                 )}
               </div>
 
               {/* Focus Swipe Deck Overlay */}
-              {isTarbiyahFocusMode && (
+              {isTarbiyahFocusMode && !isPastSubmittedLockedForParent && (
                 <ParentTarbiyahSwipeDeck
                   variant="focus"
                   resetKey={`${activeChild.student.id}::${tc.id || "c"}::${curCad}::${
@@ -2263,7 +2491,11 @@ export default function ParentPortal({
                   record={rec}
                   curCad={curCad}
                   catLabelMl={getCadenceShortMl(curCad)}
-                  fixedOpen={effectiveFixedOpen}
+                  fixedOpen={
+                    isBackdatedTarget && !catEval.hasPostSubmitUnlock
+                      ? pendingPriority
+                      : effectiveFixedOpen
+                  }
                   tarScores={tarScores}
                   tarBonusChecked={tarBonusChecked}
                   tarParentName={tarParentName}
@@ -2281,9 +2513,25 @@ export default function ParentPortal({
                   onCloseFocus={() => setIsTarbiyahFocusMode(false)}
                   fireGamifiedWidgetFeedback={isGamifiedTerm ? fireGamifiedWidgetFeedback : undefined}
                   onChangeScore={(q, val) => {
+                    const match = effectiveFixedOpen.find((item) => item.q.id === q.id);
+                    if (
+                      isBackdatedTarget &&
+                      !catEval.hasPostSubmitUnlock &&
+                      match?.submittedCurrent
+                    ) {
+                      return;
+                    }
                     setTarScores((prev) => ({ ...prev, [q.id]: val }));
                   }}
                   onToggleBonus={(q, next) => {
+                    const match = effectiveFixedOpen.find((item) => item.q.id === q.id);
+                    if (
+                      isBackdatedTarget &&
+                      !catEval.hasPostSubmitUnlock &&
+                      match?.submittedCurrent
+                    ) {
+                      return;
+                    }
                     setTarBonusChecked((prev) => ({ ...prev, [q.id]: next }));
                   }}
                   onSubmitCategory={() => handleSubmitTarbiyahCategory(curCad)}

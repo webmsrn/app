@@ -36,6 +36,7 @@ import {
   Share2,
   Loader2,
   FileSpreadsheet,
+  CalendarDays,
 } from "lucide-react";
 import {
   Student,
@@ -130,6 +131,10 @@ import {
   partitionQuestionsByPendingPriority,
   evaluateSideActivePeriodCompletion,
   buildPeriodHistoryTimeline,
+  resolveCycleTermDateBounds,
+  ymdToMiddayIstMs,
+  formatYmdWithWeekdayMl,
+  shiftYmd,
   PartitionedQuestionItem,
 } from "../utils/tarbiyahCadence";
 import {
@@ -161,7 +166,8 @@ interface UsthadPortalProps {
 function extractTeacherDraftForCycle(
   clsRecs: Record<string, StudentTarbiyahRecord>,
   questions: TarbiyahQuestion[] | undefined,
-  cycle?: Partial<TarbiyahCycle> | null
+  cycle?: Partial<TarbiyahCycle> | null,
+  targetDateYmd?: string
 ): {
   scores: Record<string, Record<string, number>>;
   bonus: Record<string, Record<string, boolean>>;
@@ -170,6 +176,7 @@ function extractTeacherDraftForCycle(
   const bonus: Record<string, Record<string, boolean>> = {};
   const qs = Array.isArray(questions) && questions.length > 0 ? questions : DEFAULT_TARBIYAH_QUESTIONS;
   const tQs = qs.filter(isTarbiyahTeacherQuestion);
+  const evalMs = targetDateYmd ? ymdToMiddayIstMs(targetDateYmd) : Date.now();
 
   Object.entries(clsRecs || {}).forEach(([sid, rec]) => {
     if (!rec) return;
@@ -179,7 +186,7 @@ function extractTeacherDraftForCycle(
     tQs.forEach((q) => {
       const bucket = getQuestionCadenceBucket(q);
       if (isPeriodicBucket(bucket)) {
-        const pk = resolveActivePeriodKeyForQuestion(cycle, q, "teacher");
+        const pk = resolveActivePeriodKeyForQuestion(cycle, q, "teacher", evalMs);
         const periodEntry = rec.periodLogs?.teacher?.[pk]?.[q.id];
         if (periodEntry && typeof periodEntry.score === "number") {
           stuScores[q.id] = periodEntry.score;
@@ -434,6 +441,9 @@ export default function UsthadPortal({
   const [tarbiyahPendingFilter, setTarbiyahPendingFilter] = useState<
     "parent_pending" | "usthad_pending" | "completed"
   >("parent_pending");
+  const [selectedTarbiyahDateYmd, setSelectedTarbiyahDateYmd] = useState<string>(() =>
+    getLocalPeriodKey("daily", getIstWallDate())
+  );
 
   const [isUnlockParentClassModalOpen, setIsUnlockParentClassModalOpen] = useState<boolean>(false);
   const [studentUnlockModalTarget, setStudentUnlockModalTarget] = useState<{
@@ -460,6 +470,7 @@ export default function UsthadPortal({
   const tarbiyahParticleIdRef = useRef<number>(1);
   const hasUnsavedTarbiyahRef = useRef(false);
   const selectedTarbiyahCycleIdRef = useRef<string>("");
+  const selectedTarbiyahDateYmdRef = useRef<string>(selectedTarbiyahDateYmd);
 
   useEffect(() => {
     hasUnsavedTarbiyahRef.current = hasUnsavedTarbiyah;
@@ -467,6 +478,9 @@ export default function UsthadPortal({
   useEffect(() => {
     selectedTarbiyahCycleIdRef.current = selectedTarbiyahCycleId;
   }, [selectedTarbiyahCycleId]);
+  useEffect(() => {
+    selectedTarbiyahDateYmdRef.current = selectedTarbiyahDateYmd;
+  }, [selectedTarbiyahDateYmd]);
 
   const showToast = useCallback((text: string, type: "success" | "error" = "success") => {
     setToastMsg({ text, type });
@@ -523,7 +537,7 @@ export default function UsthadPortal({
         deletedStudentIds: snap.meta.deletedStudentIds || [],
       });
 
-      const storedCycles = patched.cycles;
+      const storedCycles = patched.cycles.filter((c) => c && !c.isArchived && c.status !== "draft");
       const activeCycle =
         storedCycles.find((c) => c.id === snap.meta.activeCycleId) ||
         storedCycles.find((c) => c.status === "active") ||
@@ -562,7 +576,7 @@ export default function UsthadPortal({
     const divMapRaw = localStorage.getItem(HUB_KEYS.CLASS_DIVISIONS_MAP);
     const divMap = divMapRaw ? JSON.parse(divMapRaw) : {};
     const store = loadTarbiyahV2Store(instId);
-    const cycles = store.cycles || [];
+    const cycles = (store.cycles || []).filter((c) => c && !c.isArchived && c.status !== "draft");
     const activeCycle =
       cycles.find((c) => c.id === store.activeCycleId) ||
       cycles.find((c) => c.status === "active") ||
@@ -641,6 +655,15 @@ export default function UsthadPortal({
       }
 
       if (forceOverwriteDrafts || !hasUnsavedTarbiyahRef.current) {
+        const bounds = resolveCycleTermDateBounds(resolvedTarCycle, "teacher");
+        let targetDate = selectedTarbiyahDateYmdRef.current || bounds.maxEditableYmd;
+        if (targetDate < bounds.startYmd) targetDate = bounds.startYmd;
+        if (targetDate > bounds.maxEditableYmd) targetDate = bounds.maxEditableYmd;
+        if (targetDate !== selectedTarbiyahDateYmdRef.current) {
+          selectedTarbiyahDateYmdRef.current = targetDate;
+          setSelectedTarbiyahDateYmd(targetDate);
+        }
+
         const rawTarRecords = resolvedTarCycle?.records?.[targetCls] || {};
         const tarRecords =
           targetDiv === "All"
@@ -653,7 +676,8 @@ export default function UsthadPortal({
         const extracted = extractTeacherDraftForCycle(
           tarRecords,
           resolvedTarCycle?.questions,
-          resolvedTarCycle
+          resolvedTarCycle,
+          targetDate
         );
         setTarbiyahDraftMap(extracted.scores);
         setTarbiyahBonusDraftMap(extracted.bonus);
@@ -1211,7 +1235,13 @@ export default function UsthadPortal({
         : portalState?.tarbiyahCycle
         ? [portalState.tarbiyahCycle]
         : [];
-    return list.filter((c: any) => isClassApplicableToTarbiyahCycle(c, assignedClass));
+    return list.filter(
+      (c: any) =>
+        c &&
+        !c.isArchived &&
+        c.status !== "draft" &&
+        isClassApplicableToTarbiyahCycle(c, assignedClass)
+    );
   }, [portalState?.tarbiyahCyclesList, portalState?.tarbiyahCycle, assignedClass]);
 
   const activeTarbiyahCycle: TarbiyahCycle | null = useMemo(() => {
@@ -1263,6 +1293,40 @@ export default function UsthadPortal({
     [allTarbiyahQuestions]
   );
 
+  const usthadTermBounds = useMemo(
+    () => resolveCycleTermDateBounds(activeTarbiyahCycle, "teacher"),
+    [activeTarbiyahCycle]
+  );
+
+  const clampedTarbiyahDateYmd = useMemo(() => {
+    let d = selectedTarbiyahDateYmd || usthadTermBounds.maxEditableYmd;
+    if (d < usthadTermBounds.startYmd) d = usthadTermBounds.startYmd;
+    if (d > usthadTermBounds.maxEditableYmd) d = usthadTermBounds.maxEditableYmd;
+    return d;
+  }, [selectedTarbiyahDateYmd, usthadTermBounds]);
+
+  useEffect(() => {
+    if (clampedTarbiyahDateYmd !== selectedTarbiyahDateYmd) {
+      setSelectedTarbiyahDateYmd(clampedTarbiyahDateYmd);
+    }
+  }, [clampedTarbiyahDateYmd, selectedTarbiyahDateYmd]);
+
+  const isBackdatedTarbiyahDate = clampedTarbiyahDateYmd < usthadTermBounds.todayYmd;
+  const effectiveTeacherEvalMs = useMemo(
+    () => (isBackdatedTarbiyahDate ? ymdToMiddayIstMs(clampedTarbiyahDateYmd) : Date.now()),
+    [isBackdatedTarbiyahDate, clampedTarbiyahDateYmd]
+  );
+  const teacherEvalOptions = useMemo(
+    () =>
+      isBackdatedTarbiyahDate
+        ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: clampedTarbiyahDateYmd }
+        : undefined,
+    [isBackdatedTarbiyahDate, clampedTarbiyahDateYmd]
+  );
+  const isSelectedDateHoliday = Boolean(
+    activeTarbiyahCycle?.cadenceSchedules?.daily?.skippedDates?.includes(clampedTarbiyahDateYmd)
+  );
+
   const tarbiyahAnalytics = useMemo(() => {
     const clsRecords = activeTarbiyahCycle?.records?.[assignedClass] || {};
     const maxTeacherPts = teacherQuestions.reduce(
@@ -1298,7 +1362,9 @@ export default function UsthadPortal({
               division: st.division,
             },
             evaluatorName: loggedInUsthad?.name || "ഉസ്താദ്",
+            nowMs: effectiveTeacherEvalMs,
             cycle: activeTarbiyahCycle || undefined,
+            targetPeriodKeyOverride: isBackdatedTarbiyahDate ? clampedTarbiyahDateYmd : undefined,
             skippedDates,
             skippedWeeks,
           })
@@ -1323,7 +1389,9 @@ export default function UsthadPortal({
         teacherQuestions,
         previewMerged,
         "teacher",
-        activeTarbiyahCycle || undefined
+        activeTarbiyahCycle || undefined,
+        effectiveTeacherEvalMs,
+        teacherEvalOptions
       );
       const parentPendEval = evaluateSideActivePeriodCompletion(
         parentQuestions,
@@ -1335,7 +1403,9 @@ export default function UsthadPortal({
         teacherQuestions,
         rec,
         "teacher",
-        activeTarbiyahCycle || undefined
+        activeTarbiyahCycle || undefined,
+        effectiveTeacherEvalMs,
+        teacherEvalOptions
       );
 
       const savedTeacherDone =
@@ -1429,12 +1499,14 @@ export default function UsthadPortal({
     tarbiyahDraftMap,
     tarbiyahBonusDraftMap,
     loggedInUsthad?.name,
+    effectiveTeacherEvalMs,
+    teacherEvalOptions,
+    isBackdatedTarbiyahDate,
+    clampedTarbiyahDateYmd,
   ]);
 
-  const handleSelectTarbiyahCycle = useCallback(
-    (cycle: any) => {
-      if (!cycle?.id || cycle.id === activeTarbiyahCycle?.id) return;
-      setSelectedTarbiyahCycleId(cycle.id);
+  const applyTarbiyahDraftsForCycleDate = useCallback(
+    (cycle: any, dateYmd: string) => {
       const rawClsRecs = cycle?.records?.[assignedClass] || {};
       const clsRecs =
         assignedDiv === "All"
@@ -1444,12 +1516,66 @@ export default function UsthadPortal({
                 ([, rec]: [string, any]) => normalizeHubDivision(rec?.division) === assignedDiv
               )
             );
-      const extracted = extractTeacherDraftForCycle(clsRecs, cycle?.questions, cycle);
+      const extracted = extractTeacherDraftForCycle(clsRecs, cycle?.questions, cycle, dateYmd);
       setTarbiyahDraftMap(extracted.scores);
       setTarbiyahBonusDraftMap(extracted.bonus);
       setHasUnsavedTarbiyah(false);
     },
-    [activeTarbiyahCycle?.id, assignedClass, assignedDiv]
+    [assignedClass, assignedDiv]
+  );
+
+  const handleRequestTarbiyahDateChange = useCallback(
+    (rawNextYmd: string) => {
+      if (!activeTarbiyahCycle) return;
+      let nextYmd = rawNextYmd.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nextYmd)) return;
+      if (nextYmd < usthadTermBounds.startYmd) nextYmd = usthadTermBounds.startYmd;
+      if (nextYmd > usthadTermBounds.maxEditableYmd) nextYmd = usthadTermBounds.maxEditableYmd;
+      if (nextYmd === clampedTarbiyahDateYmd) return;
+
+      const commitSwitch = () => {
+        selectedTarbiyahDateYmdRef.current = nextYmd;
+        setSelectedTarbiyahDateYmd(nextYmd);
+        applyTarbiyahDraftsForCycleDate(activeTarbiyahCycle, nextYmd);
+      };
+
+      if (hasUnsavedTarbiyah) {
+        setConfirmOptions({
+          title: "സേവ് ചെയ്യാത്ത മാറ്റങ്ങൾ",
+          message: `${formatYmdWithWeekdayMl(clampedTarbiyahDateYmd)}-ലെ സേവ് ചെയ്യാത്ത മാർക്കുകൾ നഷ്ടപ്പെടും. തീയതി മാറ്റണോ?`,
+          confirmText: "തീയതി മാറ്റുക",
+          cancelText: "റദ്ദാക്കുക",
+          type: "warning",
+          icon: "warning",
+          onConfirm: commitSwitch,
+        });
+        return;
+      }
+      commitSwitch();
+    },
+    [
+      activeTarbiyahCycle,
+      usthadTermBounds.startYmd,
+      usthadTermBounds.maxEditableYmd,
+      clampedTarbiyahDateYmd,
+      hasUnsavedTarbiyah,
+      applyTarbiyahDraftsForCycleDate,
+    ]
+  );
+
+  const handleSelectTarbiyahCycle = useCallback(
+    (cycle: any) => {
+      if (!cycle?.id || cycle.id === activeTarbiyahCycle?.id) return;
+      setSelectedTarbiyahCycleId(cycle.id);
+      const bounds = resolveCycleTermDateBounds(cycle, "teacher");
+      let nextDate = selectedTarbiyahDateYmdRef.current || bounds.maxEditableYmd;
+      if (nextDate < bounds.startYmd) nextDate = bounds.startYmd;
+      if (nextDate > bounds.maxEditableYmd) nextDate = bounds.maxEditableYmd;
+      selectedTarbiyahDateYmdRef.current = nextDate;
+      setSelectedTarbiyahDateYmd(nextDate);
+      applyTarbiyahDraftsForCycleDate(cycle, nextDate);
+    },
+    [activeTarbiyahCycle?.id, applyTarbiyahDraftsForCycleDate]
   );
 
   // --- MUTATING ACTIONS WITH GOOGLE SHEETS + EXPLICIT CONFIRMMODAL ---
@@ -1637,7 +1763,9 @@ export default function UsthadPortal({
         },
         evaluatorName: loggedInUsthad?.name || "ഉസ്താദ്",
         nowIso,
+        nowMs: effectiveTeacherEvalMs,
         cycle: activeTarbiyahCycle || undefined,
+        targetPeriodKeyOverride: isBackdatedTarbiyahDate ? clampedTarbiyahDateYmd : undefined,
         skippedDates: activeTarbiyahCycle?.cadenceSchedules?.daily?.skippedDates,
         skippedWeeks: activeTarbiyahCycle?.cadenceSchedules?.weekly?.skippedWeeks,
       });
@@ -1723,9 +1851,12 @@ export default function UsthadPortal({
 
     const cfg = loadSheetsConfig();
     if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+      const dateNote = isBackdatedTarbiyahDate
+        ? ` (${formatYmdWithWeekdayMl(clampedTarbiyahDateYmd)})`
+        : "";
       setConfirmOptions({
         title: "തർബിയ്യത്ത് സ്കോറുകൾ സേവ് ചെയ്യണോ?",
-        message: `${activeCohortFull} ക്ലാസ്സിലെ ${Object.keys(recordsPatch).length} വിദ്യാർത്ഥികളുടെ തർബിയ്യത്ത് സ്കോറുകൾ ക്ലൗഡിലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
+        message: `${activeCohortFull} ക്ലാസ്സിലെ ${Object.keys(recordsPatch).length} വിദ്യാർത്ഥികളുടെ${dateNote} തർബിയ്യത്ത് സ്കോറുകൾ ക്ലൗഡിലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
         confirmText: "സെർവറിൽ സേവ് ചെയ്യുക",
         cancelText: "വേണ്ട",
         type: "success",
@@ -3145,29 +3276,108 @@ export default function UsthadPortal({
               </div>
 
               {tarbiyahSubTab === "entry" && (
-                <div className="p-1 rounded-2xl bg-slate-100/90 border border-slate-200/80 inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setTarbiyahEntryFilter("all")}
-                    className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer ${
-                      tarbiyahEntryFilter === "all"
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600"
-                    }`}
-                  >
-                    എല്ലാവരും ({tarbiyahAnalytics.rows.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTarbiyahEntryFilter("pending_usthad")}
-                    className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer ${
-                      tarbiyahEntryFilter === "pending_usthad"
-                        ? "bg-white text-amber-800 shadow-2xs"
-                        : "text-slate-600"
-                    }`}
-                  >
-                    ഉസ്താദ് ബാക്കിയുള്ളവർ ({tarbiyahAnalytics.pendingUsthad.length})
-                  </button>
+                <div className="space-y-2.5">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                    <div className="p-1 rounded-2xl bg-slate-100/90 border border-slate-200/80 inline-flex items-center gap-1 self-start">
+                      <button
+                        type="button"
+                        onClick={() => setTarbiyahEntryFilter("all")}
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap ${
+                          tarbiyahEntryFilter === "all"
+                            ? "bg-white text-slate-900 shadow-2xs"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        എല്ലാവരും ({tarbiyahAnalytics.rows.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTarbiyahEntryFilter("pending_usthad")}
+                        className={`min-h-[38px] px-3 rounded-xl text-xs font-bold cursor-pointer whitespace-nowrap ${
+                          tarbiyahEntryFilter === "pending_usthad"
+                            ? "bg-white text-amber-800 shadow-2xs"
+                            : "text-slate-600"
+                        }`}
+                      >
+                        ഉസ്താദ് ബാക്കിയുള്ളവർ ({tarbiyahAnalytics.pendingUsthad.length})
+                      </button>
+                    </div>
+
+                    {/* Term-bounded Backdated Date Switcher */}
+                    <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-2xl p-1.5 shadow-2xs">
+                      <span className="text-[11px] font-bold text-slate-500 pl-2 pr-1 inline-flex items-center gap-1 whitespace-nowrap">
+                        <CalendarDays className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <span>തീയതി:</span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={clampedTarbiyahDateYmd <= usthadTermBounds.startYmd}
+                        onClick={() =>
+                          handleRequestTarbiyahDateChange(shiftYmd(clampedTarbiyahDateYmd, -1))
+                        }
+                        className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-700 flex items-center justify-center cursor-pointer transition"
+                        title="മുൻ ദിവസം"
+                        aria-label="മുൻ ദിവസം"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <input
+                        type="date"
+                        value={clampedTarbiyahDateYmd}
+                        min={usthadTermBounds.startYmd}
+                        max={usthadTermBounds.maxEditableYmd}
+                        onChange={(e) => handleRequestTarbiyahDateChange(e.target.value)}
+                        className="min-h-[38px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono font-extrabold text-slate-900 outline-none focus:border-emerald-500 tabular-nums"
+                        aria-label="തർബിയ്യത്ത് തീയതി തിരഞ്ഞെടുക്കുക"
+                      />
+                      <button
+                        type="button"
+                        disabled={clampedTarbiyahDateYmd >= usthadTermBounds.maxEditableYmd}
+                        onClick={() =>
+                          handleRequestTarbiyahDateChange(shiftYmd(clampedTarbiyahDateYmd, 1))
+                        }
+                        className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-40 text-slate-700 flex items-center justify-center cursor-pointer transition"
+                        title="അടുത്ത ദിവസം"
+                        aria-label="അടുത്ത ദിവസം"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                      {isBackdatedTarbiyahDate && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRequestTarbiyahDateChange(usthadTermBounds.maxEditableYmd)
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer transition"
+                        >
+                          ഇന്ന്
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isBackdatedTarbiyahDate && (
+                    <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950 font-bold">
+                      <span>
+                        കഴിഞ്ഞ തീയതി എൻട്രി / തിരുത്തൽ:{" "}
+                        <span className="font-mono tabular-nums">
+                          {formatYmdWithWeekdayMl(clampedTarbiyahDateYmd)}
+                        </span>
+                        {isSelectedDateHoliday
+                          ? " · ഈ ദിവസം അവധി (Holiday) ആയി രേഖപ്പെടുത്തിയിരിക്കുന്നു"
+                          : " · ഈ ദിവസത്തെ മാർക്കുകൾ ചേർക്കാനും തിരുത്താനും സാധിക്കും"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleRequestTarbiyahDateChange(usthadTermBounds.maxEditableYmd)
+                        }
+                        className="min-h-[34px] px-3 rounded-xl bg-white border border-sky-200 text-sky-800 hover:bg-sky-100 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                      >
+                        ഇന്നത്തേക്ക് മടങ്ങുക
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -3185,14 +3395,16 @@ export default function UsthadPortal({
                       teacherQuestions,
                       row.previewRecord,
                       "teacher",
-                      activeTarbiyahCycle || undefined
+                      activeTarbiyahCycle || undefined,
+                      effectiveTeacherEvalMs,
+                      teacherEvalOptions
                     );
                     const timeline = isExpanded
                       ? buildPeriodHistoryTimeline(
                           row.record,
                           "teacher",
                           activeTarbiyahCycle || undefined,
-                          7
+                          10
                         )
                       : [];
 
@@ -3403,17 +3615,38 @@ export default function UsthadPortal({
                             {timeline.length > 0 && (
                               <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
                                 <p className="text-[11px] font-extrabold text-slate-700">
-                                  കഴിഞ്ഞ ദിവസങ്ങളിലെ ഹിസ്റ്ററി
+                                  കഴിഞ്ഞ ദിവസങ്ങളിലെ ഹിസ്റ്ററി (തൊട്ട് തിരുത്താം)
                                 </p>
                                 <div className="flex flex-wrap gap-1.5">
-                                  {timeline.map((t) => (
-                                    <span
-                                      key={t.periodKey}
-                                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-700 tabular-nums"
-                                    >
-                                      {t.labelMl}: {t.earnedPoints} pt
-                                    </span>
-                                  ))}
+                                  {timeline.map((t) => {
+                                    const canJumpDaily =
+                                      t.cadence === "daily" &&
+                                      t.status !== "skipped" &&
+                                      t.periodKey >= usthadTermBounds.startYmd &&
+                                      t.periodKey <= usthadTermBounds.maxEditableYmd;
+                                    const isActiveHistDay = canJumpDaily && t.periodKey === clampedTarbiyahDateYmd;
+                                    return canJumpDaily ? (
+                                      <button
+                                        key={t.periodKey}
+                                        type="button"
+                                        onClick={() => handleRequestTarbiyahDateChange(t.periodKey)}
+                                        className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold tabular-nums cursor-pointer transition ${
+                                          isActiveHistDay
+                                            ? "bg-sky-600 border-sky-600 text-white"
+                                            : "bg-white border-slate-200 text-slate-700 hover:border-emerald-400 hover:bg-emerald-50"
+                                        }`}
+                                      >
+                                        {t.labelMl}: {t.earnedPoints} pt
+                                      </button>
+                                    ) : (
+                                      <span
+                                        key={t.periodKey}
+                                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-500 tabular-nums"
+                                      >
+                                        {t.labelMl}: {t.status === "skipped" ? "അവധി" : `${t.earnedPoints} pt`}
+                                      </span>
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}

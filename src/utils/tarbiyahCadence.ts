@@ -359,6 +359,83 @@ function parseYmdToLocalDate(ymd?: string): Date | null {
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
 
+export function extractYmdFromBoundary(val?: string | null): string | null {
+  const s = String(val || "").trim();
+  if (!s) return null;
+  const prefixMatch = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+  if (prefixMatch && !s.includes("Z") && !/[+-]\d{2}:?\d{2}$/.test(s)) {
+    return prefixMatch[1];
+  }
+  const parsed = Date.parse(s);
+  if (!Number.isNaN(parsed)) {
+    return getLocalPeriodKey("daily", getIstWallDate(parsed));
+  }
+  return prefixMatch ? prefixMatch[1] : null;
+}
+
+export function ymdToMiddayIstMs(ymd?: string | null, fallbackMs: number = Date.now()): number {
+  const clean = extractYmdFromBoundary(ymd);
+  if (!clean) return fallbackMs;
+  const ms = Date.parse(`${clean}T12:00:00.000+05:30`);
+  return Number.isNaN(ms) ? fallbackMs : ms;
+}
+
+export function formatYmdWithWeekdayMl(ymd: string): string {
+  const dt = parseYmdToLocalDate(ymd);
+  if (!dt) return ymd;
+  const datePart = dt.toLocaleDateString("ml-IN", { day: "numeric", month: "short" });
+  const weekday = WEEKDAY_LABELS_ML[dt.getDay()] || "";
+  return weekday ? `${datePart} (${weekday})` : datePart;
+}
+
+export function shiftYmd(ymd: string, deltaDays: number): string {
+  const dt = parseYmdToLocalDate(ymd);
+  if (!dt) return ymd;
+  const shifted = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + deltaDays);
+  return toYmd(shifted);
+}
+
+export interface CycleTermDateBounds {
+  startYmd: string;
+  endYmd: string;
+  maxEditableYmd: string;
+  todayYmd: string;
+}
+
+export function resolveCycleTermDateBounds(
+  cycle: (Partial<TarbiyahCycle> & {
+    parentDeadline?: string;
+    rawParentDeadline?: string;
+    parentStartDate?: string;
+  }) | null | undefined,
+  side: "parent" | "teacher" = "parent",
+  nowMs: number = Date.now()
+): CycleTermDateBounds {
+  const todayYmd = getLocalPeriodKey("daily", getIstWallDate(nowMs));
+  const dailySched = cycle?.cadenceSchedules?.daily;
+  const rawStart =
+    dailySched?.startDate ||
+    (side === "teacher" ? cycle?.teacherStartDate : cycle?.parentStartDate) ||
+    cycle?.startDate;
+  const rawEnd =
+    dailySched?.endDate ||
+    cycle?.endDate ||
+    (side === "teacher" ? cycle?.teacherDeadline : cycle?.rawParentDeadline || cycle?.parentDeadline);
+
+  const parsedStart = extractYmdFromBoundary(rawStart) || todayYmd;
+  const parsedEnd = extractYmdFromBoundary(rawEnd) || todayYmd;
+  const startYmd = parsedStart <= parsedEnd ? parsedStart : parsedEnd;
+  const endYmd = parsedEnd >= startYmd ? parsedEnd : startYmd;
+  const maxEditableYmd = endYmd < todayYmd ? endYmd : todayYmd;
+
+  return {
+    startYmd,
+    endYmd,
+    maxEditableYmd: maxEditableYmd < startYmd ? startYmd : maxEditableYmd,
+    todayYmd,
+  };
+}
+
 export function enumerateProgramWeeks(startDate?: string, endDate?: string): ProgramWeekSlot[] {
   const startDt = parseYmdToLocalDate(startDate) || new Date();
   const endDt = parseYmdToLocalDate(endDate) || new Date(startDt.getTime() + 30 * 86400000);
@@ -1452,12 +1529,18 @@ function checkWeeklyWindowOpen(
   return true;
 }
 
+export interface TarbiyahAvailabilityEvalOptions {
+  backdatedBypassTimeWindow?: boolean;
+  targetPeriodKeyOverride?: string;
+}
+
 export function evaluateTarbiyahCadenceAvailability(
   cycle: Partial<TarbiyahCycle> | null | undefined,
   cadenceOrBucket: TarbiyahQuestionCadence | TarbiyahCadenceBucketKey,
   nowMs: number = Date.now(),
   side?: "parent" | "teacher",
-  question?: Partial<TarbiyahQuestion> | null
+  question?: Partial<TarbiyahQuestion> | null,
+  options?: TarbiyahAvailabilityEvalOptions
 ): TarbiyahCadenceAvailability {
   const bucket = question
     ? getQuestionCadenceBucket(question)
@@ -1465,6 +1548,7 @@ export function evaluateTarbiyahCadenceAvailability(
   const { cadence } = bucketToQuestionCadenceFields(bucket);
   const sched = cycle?.cadenceSchedules?.[bucket];
   const shortMl = getCadenceShortMl(bucket);
+  const isBackdated = Boolean(options?.backdatedBypassTimeWindow);
 
   if (sched && sched.enabled === false) {
     return {
@@ -1488,7 +1572,9 @@ export function evaluateTarbiyahCadenceAvailability(
       bucket,
       isOpen: false,
       status: "skipped",
-      reasonMl: "ഇന്ന് അവധി / ഒഴിവാക്കിയ ദിവസമാണ് (Skipped Holiday).",
+      reasonMl: isBackdated
+        ? "ഈ ദിവസം അവധി / ഒഴിവാക്കിയ ദിവസമാണ് (Skipped Holiday)."
+        : "ഇന്ന് അവധി / ഒഴിവാക്കിയ ദിവസമാണ് (Skipped Holiday).",
       windowLabelMl: "അവധി (ഒഴിവാക്കിയത്)",
     };
   }
@@ -1532,36 +1618,67 @@ export function evaluateTarbiyahCadenceAvailability(
     cycle?.startDate;
   const effectiveEnd =
     sched?.endDate ||
-    (side === "teacher" ? cycle?.teacherDeadline : cycle?.parentDeadline) ||
-    cycle?.endDate;
+    (isBackdated
+      ? cycle?.endDate || (side === "teacher" ? cycle?.teacherDeadline : cycle?.parentDeadline)
+      : (side === "teacher" ? cycle?.teacherDeadline : cycle?.parentDeadline) || cycle?.endDate);
 
-  const startMs = parseBoundaryMs(effectiveStart, false);
-  if (startMs !== null && nowMs < startMs) {
-    return {
-      cadence,
-      bucket,
-      isOpen: false,
-      status: "upcoming",
-      targetCountdown: effectiveStart,
-      startDate: effectiveStart,
-      endDate: effectiveEnd,
-      reasonMl: `${shortMl} എൻട്രി നിശ്ചിത സമയത്ത് മാത്രമേ തുറക്കൂ.`,
-      windowLabelMl: effectiveStart || "ഉടൻ തുറക്കും",
-    };
-  }
+  if (isBackdated) {
+    const startYmd = extractYmdFromBoundary(effectiveStart);
+    const endYmd = extractYmdFromBoundary(effectiveEnd);
+    if (startYmd && todayYmd < startYmd) {
+      return {
+        cadence,
+        bucket,
+        isOpen: false,
+        status: "upcoming",
+        targetCountdown: effectiveStart,
+        startDate: effectiveStart,
+        endDate: effectiveEnd,
+        reasonMl: `${shortMl} എൻട്രി ടേം ആരംഭ തീയതിക്ക് മുമ്പാണ്.`,
+        windowLabelMl: effectiveStart || "ഉടൻ തുറക്കും",
+      };
+    }
+    if (endYmd && todayYmd > endYmd) {
+      return {
+        cadence,
+        bucket,
+        isOpen: false,
+        status: "expired",
+        startDate: effectiveStart,
+        endDate: effectiveEnd,
+        reasonMl: `${shortMl} എൻട്രി ടേം കാലാവധിക്ക് ശേഷമാണ്.`,
+        windowLabelMl: "സമയം അവസാനിച്ചു",
+      };
+    }
+  } else {
+    const startMs = parseBoundaryMs(effectiveStart, false);
+    if (startMs !== null && nowMs < startMs) {
+      return {
+        cadence,
+        bucket,
+        isOpen: false,
+        status: "upcoming",
+        targetCountdown: effectiveStart,
+        startDate: effectiveStart,
+        endDate: effectiveEnd,
+        reasonMl: `${shortMl} എൻട്രി നിശ്ചിത സമയത്ത് മാത്രമേ തുറക്കൂ.`,
+        windowLabelMl: effectiveStart || "ഉടൻ തുറക്കും",
+      };
+    }
 
-  const endMs = parseBoundaryMs(effectiveEnd, true);
-  if (endMs !== null && nowMs > endMs) {
-    return {
-      cadence,
-      bucket,
-      isOpen: false,
-      status: "expired",
-      startDate: effectiveStart,
-      endDate: effectiveEnd,
-      reasonMl: `${shortMl} എൻട്രി സമയപരിധി അവസാനിച്ചു.`,
-      windowLabelMl: "സമയം അവസാനിച്ചു",
-    };
+    const endMs = parseBoundaryMs(effectiveEnd, true);
+    if (endMs !== null && nowMs > endMs) {
+      return {
+        cadence,
+        bucket,
+        isOpen: false,
+        status: "expired",
+        startDate: effectiveStart,
+        endDate: effectiveEnd,
+        reasonMl: `${shortMl} എൻട്രി സമയപരിധി അവസാനിച്ചു.`,
+        windowLabelMl: "സമയം അവസാനിച്ചു",
+      };
+    }
   }
 
   if (bucket === "daily") {
@@ -1573,12 +1690,24 @@ export function evaluateTarbiyahCadenceAvailability(
       const sMin = parseHHmmMinutes(dailyStart);
       const eMin = parseHHmmMinutes(dailyEnd);
       if (sMin !== null && eMin !== null) {
+        const rangeLabel = `${format12HourTime(dailyStart)} – ${format12HourTime(dailyEnd)}`;
+        if (isBackdated) {
+          return {
+            cadence,
+            bucket,
+            isOpen: true,
+            status: "open",
+            startDate: effectiveStart,
+            endDate: effectiveEnd,
+            reasonMl: "കഴിഞ്ഞ ദിവസത്തെ എൻട്രി തുറന്നിരിക്കുന്നു",
+            windowLabelMl: rangeLabel,
+          };
+        }
         const nowMin = nowDt.getHours() * 60 + nowDt.getMinutes();
         const inWindow =
           sMin <= eMin
             ? nowMin >= sMin && nowMin <= eMin
             : nowMin >= sMin || nowMin <= eMin;
-        const rangeLabel = `${format12HourTime(dailyStart)} – ${format12HourTime(dailyEnd)}`;
         if (!inWindow) {
           return {
             cadence,
@@ -1619,6 +1748,48 @@ export function evaluateTarbiyahCadenceAvailability(
     if (hasConfiguredWeekly) {
       const effWin = shiftedDateOverrideWin || resolveWeekEffectiveWindow(cycle, currentWeekKey, effSide);
       const windowLabel = formatWeeklyWindowSummaryMl(effWin);
+      if (isBackdated) {
+        if (effSide === "teacher") {
+          return {
+            cadence,
+            bucket,
+            isOpen: true,
+            status: "open",
+            startDate: effectiveStart,
+            endDate: effectiveEnd,
+            reasonMl: `ആഴ്ച എൻട്രി തുറന്നിരിക്കുന്നു (${currentWeekKey})`,
+            windowLabelMl: windowLabel,
+          };
+        }
+        const dayOnlyWin: ResolvedWeeklyWindow = {
+          ...effWin,
+          startTime: undefined,
+          endTime: undefined,
+        };
+        const matchesDayWindow = checkWeeklyWindowOpen(nowDt, todayYmd, dayOnlyWin);
+        if (!matchesDayWindow) {
+          return {
+            cadence,
+            bucket,
+            isOpen: false,
+            status: "outside_weekly_days",
+            startDate: effectiveStart,
+            endDate: effectiveEnd,
+            reasonMl: `രക്ഷിതാവിന് ആഴ്ചതോറും ${windowLabel} ദിവസങ്ങളിലാണ് Weekly ചോദ്യങ്ങൾ ബാധകം.`,
+            windowLabelMl: windowLabel,
+          };
+        }
+        return {
+          cadence,
+          bucket,
+          isOpen: true,
+          status: "open",
+          startDate: effectiveStart,
+          endDate: effectiveEnd,
+          reasonMl: `ആഴ്ച വിൻഡോ: ${windowLabel}`,
+          windowLabelMl: windowLabel,
+        };
+      }
       const isOpenNow = checkWeeklyWindowOpen(nowDt, todayYmd, effWin);
 
       if (!isOpenNow) {
@@ -1672,12 +1843,12 @@ export function evaluateTarbiyahCadenceAvailability(
         status: "outside_weekly_days",
         startDate: effectiveStart,
         endDate: effectiveEnd,
-        reasonMl: `ഇന്ന് ${shortMl} വിഭാഗത്തിന് സജീവ സ്ലോട്ട് തീയതികളിൽ പെടുന്നില്ല.`,
+        reasonMl: `${isBackdated ? "ഈ തീയതി" : "ഇന്ന്"} ${shortMl} വിഭാഗത്തിന് സജീവ സ്ലോട്ട് തീയതികളിൽ പെടുന്നില്ല.`,
         windowLabelMl: "സ്ലോട്ട് തീയതിക്ക് പുറത്ത്",
       };
     }
     const slot = resolvedSlot.slot;
-    if (slot.startTime && slot.endTime) {
+    if (slot.startTime && slot.endTime && !isBackdated) {
       const slotWin: ResolvedWeeklyWindow = {
         startYmd: slot.startYmd,
         endYmd: slot.endYmd,
@@ -1772,12 +1943,17 @@ export function isQuestionSubmittedInActivePeriod(
   side: "parent" | "teacher",
   q: TarbiyahQuestion,
   nowMs: number = Date.now(),
-  cycle?: Partial<TarbiyahCycle> | null
+  cycle?: Partial<TarbiyahCycle> | null,
+  targetPeriodKeyOverride?: string
 ): boolean {
   if (!rec || !q) return false;
   const bucket = getQuestionCadenceBucket(q);
   if (isPeriodicBucket(bucket)) {
-    const pk = resolveActivePeriodKeyForQuestion(cycle, q, side, nowMs);
+    const cleanOverride = typeof targetPeriodKeyOverride === "string" ? targetPeriodKeyOverride.trim() : "";
+    const pk =
+      cleanOverride && doesPeriodKeyMatchBucket(bucket, cleanOverride)
+        ? cleanOverride
+        : resolveActivePeriodKeyForQuestion(cycle, q, side, nowMs);
     return Boolean(rec.periodLogs?.[side]?.[pk]?.[q.id]);
   }
   const scores = side === "parent" ? rec.parentScores : rec.teacherScores;
@@ -1796,10 +1972,11 @@ export function evaluateTarbiyahQuestionAvailability(
   cycle: Partial<TarbiyahCycle> | null | undefined,
   question: Partial<TarbiyahQuestion>,
   side: "parent" | "teacher",
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: TarbiyahAvailabilityEvalOptions
 ): TarbiyahCadenceAvailability {
   const bucket = getQuestionCadenceBucket(question);
-  return evaluateTarbiyahCadenceAvailability(cycle, bucket, nowMs, side, question);
+  return evaluateTarbiyahCadenceAvailability(cycle, bucket, nowMs, side, question, options);
 }
 
 export function partitionQuestionsByPendingPriority(
@@ -1807,7 +1984,8 @@ export function partitionQuestionsByPendingPriority(
   rec: Partial<StudentTarbiyahRecord> | null | undefined,
   side: "parent" | "teacher",
   cycle: Partial<TarbiyahCycle> | null | undefined,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: TarbiyahAvailabilityEvalOptions
 ): {
   pendingPriority: PartitionedQuestionItem[];
   completedCurrent: PartitionedQuestionItem[];
@@ -1829,8 +2007,15 @@ export function partitionQuestionsByPendingPriority(
   ordered.forEach((q) => {
     const cad = getQuestionCadence(q);
     const bucket = getQuestionCadenceBucket(q);
-    const avail = evaluateTarbiyahQuestionAvailability(cycle, q, side, nowMs);
-    const submittedCurrent = isQuestionSubmittedInActivePeriod(rec, side, q, nowMs, cycle);
+    const avail = evaluateTarbiyahQuestionAvailability(cycle, q, side, nowMs, options);
+    const submittedCurrent = isQuestionSubmittedInActivePeriod(
+      rec,
+      side,
+      q,
+      nowMs,
+      cycle,
+      options?.targetPeriodKeyOverride
+    );
     const item: PartitionedQuestionItem = { q, cad, bucket, avail, submittedCurrent };
 
     if (!avail.isOpen) {
@@ -1853,7 +2038,8 @@ export function hasPendingQuestionsInActivePeriod(
   rec: Partial<StudentTarbiyahRecord> | null | undefined,
   side: "parent" | "teacher",
   cycle: Partial<TarbiyahCycle> | null | undefined,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: TarbiyahAvailabilityEvalOptions
 ): {
   hasPending: boolean;
   pendingCount: number;
@@ -1865,7 +2051,8 @@ export function hasPendingQuestionsInActivePeriod(
     rec,
     side,
     cycle,
-    nowMs
+    nowMs,
+    options
   );
   const pendingByCadence: Record<string, number> = {
     daily: 0,
@@ -1902,7 +2089,8 @@ export function evaluateSideActivePeriodCompletion(
   rec: Partial<StudentTarbiyahRecord> | null | undefined,
   side: "parent" | "teacher",
   cycle: Partial<TarbiyahCycle> | null | undefined,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options?: TarbiyahAvailabilityEvalOptions
 ): SideActivePeriodCompletionEval {
   const sideQs = (questions || []).filter(
     (q) => q && q.enabled !== false && (q.target === "both" || q.target === side)
@@ -1916,7 +2104,7 @@ export function evaluateSideActivePeriodCompletion(
   ALL_TARBIYAH_CADENCE_BUCKETS.forEach((bucket) => {
     const bucketQs = sideQs.filter((q) => getQuestionCadenceBucket(q) === bucket);
     if (bucketQs.length === 0) return;
-    const part = partitionQuestionsByPendingPriority(bucketQs, rec, side, cycle, nowMs);
+    const part = partitionQuestionsByPendingPriority(bucketQs, rec, side, cycle, nowMs, options);
     if (part.fixedOpen.length === 0) return;
     openBuckets.push(bucket);
     openQuestionCount += part.fixedOpen.length;
@@ -1991,7 +2179,8 @@ export function evaluateParentCategorySubmitLock(
   studentId: string,
   cadenceOrBucket: TarbiyahQuestionCadence | TarbiyahCadenceBucketKey,
   nowMs: number = Date.now(),
-  isWindowLocked: boolean = false
+  isWindowLocked: boolean = false,
+  targetPeriodKeyOverride?: string
 ): ParentCategoryLockEval {
   const bucket = coerceToBucketKey(cadenceOrBucket);
   const { cadence } = bucketToQuestionCadenceFields(bucket);
@@ -2005,14 +2194,32 @@ export function evaluateParentCategorySubmitLock(
     )
   );
 
+  const todayYmd = getLocalPeriodKey("daily", getIstWallDate(nowMs));
+  const cleanOverride = typeof targetPeriodKeyOverride === "string" ? targetPeriodKeyOverride.trim() : "";
+  const isBackdatedDaily = Boolean(
+    cleanOverride &&
+      doesPeriodKeyMatchBucket(bucket, cleanOverride) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(cleanOverride) &&
+      cleanOverride < todayYmd
+  );
+  const evalMs = isBackdatedDaily ? ymdToMiddayIstMs(cleanOverride, nowMs) : nowMs;
+  const evalOptions: TarbiyahAvailabilityEvalOptions | undefined = isBackdatedDaily
+    ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: cleanOverride }
+    : cleanOverride && doesPeriodKeyMatchBucket(bucket, cleanOverride)
+    ? { targetPeriodKeyOverride: cleanOverride }
+    : undefined;
+
   const { pendingPriority, completedCurrent, fixedOpen, lockedOrClosed } =
-    partitionQuestionsByPendingPriority(catQuestions, rec, "parent", cycle, nowMs);
+    partitionQuestionsByPendingPriority(catQuestions, rec, "parent", cycle, evalMs, evalOptions);
 
   let lastSubmittedAt: string | undefined;
   let maxSubMs = NaN;
 
   if (isPeriodicBucket(bucket)) {
-    const pk = resolveActivePeriodKeyForQuestion(cycle, bucket, "parent", nowMs);
+    const pk =
+      cleanOverride && doesPeriodKeyMatchBucket(bucket, cleanOverride)
+        ? cleanOverride
+        : resolveActivePeriodKeyForQuestion(cycle, bucket, "parent", evalMs);
     const periodMap = rec?.periodLogs?.parent?.[pk] || {};
     catQuestions.forEach((q) => {
       const entry = periodMap[q.id];
@@ -2059,12 +2266,13 @@ export function evaluateParentCategorySubmitLock(
     (bucket === "term" ? rawTargetPk === "term" : doesPeriodKeyMatchBucket(bucket, rawTargetPk));
 
   let targetSubMs = maxSubMs;
-  if (rawTargetPk && matchesBucketTargetPk) {
-    if (rawTargetPk === "term") {
+  const inspectPk = cleanOverride && doesPeriodKeyMatchBucket(bucket, cleanOverride) ? cleanOverride : rawTargetPk;
+  if (inspectPk && doesPeriodKeyMatchBucket(bucket, inspectPk)) {
+    if (inspectPk === "term") {
       targetSubMs = rec?.termEvaluatedAt ? Date.parse(rec.termEvaluatedAt) : NaN;
     } else {
       let latestTargetTs = NaN;
-      const targetPeriodMap = rec?.periodLogs?.parent?.[rawTargetPk] || {};
+      const targetPeriodMap = rec?.periodLogs?.parent?.[inspectPk] || {};
       catQuestions.forEach((q) => {
         const ent = targetPeriodMap[q.id];
         const ts = ent?.updatedAt ? Date.parse(ent.updatedAt) : NaN;
@@ -2076,14 +2284,17 @@ export function evaluateParentCategorySubmitLock(
     }
   }
 
+  const matchesOverrideTarget = !cleanOverride || !rawTargetPk || rawTargetPk === cleanOverride;
   const hasPostSubmitUnlock = Boolean(
     isOvActive &&
       matchesBucketTargetPk &&
+      matchesOverrideTarget &&
       !Number.isNaN(unlockedAtMs) &&
       (Number.isNaN(targetSubMs) || unlockedAtMs > targetSubMs)
   );
 
-  const allowPreDeadlineEdit = Boolean(cycle?.allowParentEditBeforeDeadline) && !isWindowLocked;
+  // For past dates, only allow missed/unsubmitted entry (or explicitly unlocked dates)
+  const allowPreDeadlineEdit = !isBackdatedDaily && Boolean(cycle?.allowParentEditBeforeDeadline) && !isWindowLocked;
   const isCategoryLocked = Boolean(
     isSubmittedForPeriod && !hasPostSubmitUnlock && !allowPreDeadlineEdit
   );
@@ -2793,7 +3004,7 @@ export function buildParentProgramDayCalendar(
 
   const sched = cycle?.cadenceSchedules?.daily;
   const rawStart = sched?.startDate || cycle?.parentStartDate || cycle?.startDate || todayYmd;
-  const rawEnd = sched?.endDate || cycle?.rawParentDeadline || cycle?.parentDeadline || cycle?.endDate;
+  const rawEnd = sched?.endDate || cycle?.endDate || cycle?.rawParentDeadline || cycle?.parentDeadline;
   const baseDays = enumerateProgramDays(rawStart, rawEnd);
 
   const skippedDates = new Set(sched?.skippedDates || []);
