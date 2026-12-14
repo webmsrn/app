@@ -107,7 +107,6 @@ import { SavingButtonContent } from "./SavingProgressLabel";
 import ConfirmModal, { ConfirmDialogOptions } from "./ConfirmModal";
 import PortalLoadingSkeleton, { InlineLoginSpinner } from "./PortalLoadingSkeleton";
 import { formatDeadlineDisplayMl } from "../utils/deadlineTime";
-import { getSheetsAccessToken } from "../services/googleAuth";
 import {
   loadSheetsConfig,
   pullFullWorkspaceFromSheet,
@@ -565,11 +564,11 @@ export default function ParentPortal({
     }
 
     const cfg = loadSheetsConfig();
-    if (cfg?.spreadsheetId) {
+    if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
       try {
         const snap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
-          accessToken: getSheetsAccessToken(),
           bridgeUrl: cfg.bridgeUrl,
+          madrasaId: effectiveInstKey,
         });
         setDataSourceMode("sheets");
         setSheetsSnapshot(snap);
@@ -591,7 +590,7 @@ export default function ParentPortal({
       } catch (err: any) {
         setDirectoryError(
           err?.message ||
-            "Google Sheet വായിക്കാൻ സാധിച്ചില്ല. സദർ ഉസ്താദ് ഷീറ്റ് പബ്ലിഷ് ചെയ്തതോ Apps Script Bridge ചേർത്തതോ ഉറപ്പാക്കുക."
+            "വിവരങ്ങൾ ലോഡ് ചെയ്യാൻ സാധിച്ചില്ല. സദർ ഉസ്താദിൽ നിന്ന് ശരിയായ ലിങ്ക് വാങ്ങുകയോ ഇന്റർനെറ്റ് പരിശോധിക്കുകയോ ചെയ്യുക."
         );
         setLoadingDirectory(false);
         return;
@@ -623,7 +622,7 @@ export default function ParentPortal({
 
       if (localStudents.length === 0) {
         setDirectoryError(
-          "മദ്റസ ഡാറ്റ ഇതുവരെ ലഭ്യമല്ല. സദർ ഉസ്താദിൽ നിന്ന് Google Sheet പോർട്ടൽ ലിങ്ക് വാങ്ങുക."
+          "മദ്റസ ഡാറ്റ ഇതുവരെ ലഭ്യമല്ല. സദർ ഉസ്താദിൽ നിന്ന് ശരിയായ പോർട്ടൽ ലിങ്ക് വാങ്ങുക."
         );
       }
     } catch {
@@ -927,15 +926,19 @@ export default function ParentPortal({
       });
 
       const cfg = loadSheetsConfig();
-      if (cfg?.spreadsheetId) {
-        const res = await upsertSingleTarbiyahRecordToSheet(cfg.spreadsheetId, {
-          cycleId: targetCycle.id,
-          className: cls,
-          studentId: stuId,
-          studentName: activeChild.student.name,
-          admissionNo: activeChild.student.admissionNumber,
-          record: mergedRecord,
-        });
+      if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+        const res = await upsertSingleTarbiyahRecordToSheet(
+          cfg.spreadsheetId,
+          {
+            cycleId: targetCycle.id,
+            className: cls,
+            studentId: stuId,
+            studentName: activeChild.student.name,
+            admissionNo: activeChild.student.admissionNumber,
+            record: mergedRecord,
+          },
+          { bridgeUrl: cfg.bridgeUrl, madrasaId: effectiveInstKey }
+        );
         if (res.ok) {
           removeParentOutboxItem(effectiveInstKey, stuId, targetCycle.id, submitCadence);
           setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
@@ -943,10 +946,9 @@ export default function ParentPortal({
           playTarbiyahVictoryFanfare();
           setIsTarbiyahFocusMode(false);
           setActiveTargetPeriodKeyOverride("");
-          showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് Google Sheet-ലേക്ക് സേവ് ചെയ്തു.");
+          showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് വിജയകരമായി സമർപ്പിച്ചു.");
           return;
         }
-        // Save to outbox if sheet is read-only without Bridge URL
         saveParentOutboxItem(effectiveInstKey, {
           id: `${Date.now()}_ptar`,
           studentId: stuId,
@@ -959,10 +961,7 @@ export default function ParentPortal({
         });
         setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
         setIsTarbiyahFocusMode(false);
-        showToast(
-          "ഫോണിൽ സേവ് ചെയ്തു. Google Sheet-ലേക്ക് നേരിട്ട് എഴുതാൻ മദ്റസ Apps Script Bridge ആവശ്യമാണ്.",
-          "error"
-        );
+        showToast("ഫോണിൽ സേവ് ചെയ്തു. ഇന്റർനെറ്റ് വരുമ്പോൾ സിങ്ക് ചെയ്യുക.", "error");
         return;
       }
 
@@ -1035,12 +1034,12 @@ export default function ParentPortal({
     };
 
     const cfg = loadSheetsConfig();
-    if (dataSourceMode !== "demo" && cfg?.spreadsheetId) {
+    if (dataSourceMode !== "demo" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
       setConfirmOptions({
         title: "തർബിയ്യത്ത് സമർപ്പിക്കണോ?",
         message: `${activeChild.student.name}-ന്റെ ${getCadenceShortMl(
           submitCadence
-        )} തർബിയ്യത്ത് സ്കോറുകൾ മദ്റസ Google Sheet-ലേക്ക് സമർപ്പിക്കും.`,
+        )} തർബിയ്യത്ത് സ്കോറുകൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
         confirmText: "സമർപ്പിക്കുക",
         cancelText: "പരിശോധിക്കാം",
         type: "success",
@@ -1069,14 +1068,14 @@ export default function ParentPortal({
   const handleManualOutboxSync = async () => {
     if (!activeChild || pendingOutboxList.length === 0) return;
     const cfg = loadSheetsConfig();
-    if (!cfg?.spreadsheetId) {
-      showToast("Google Sheet ബന്ധിപ്പിച്ചിട്ടില്ല.", "error");
+    if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
+      showToast("സെർവർ കണക്ഷൻ ലഭ്യമല്ല.", "error");
       return;
     }
 
     setConfirmOptions({
       title: "ബാക്കിയുള്ള സ്കോറുകൾ സിങ്ക് ചെയ്യണോ?",
-      message: `ഫോണിൽ സൂക്ഷിച്ച ${pendingOutboxList.length} തർബിയ്യത്ത് സമർപ്പണങ്ങൾ Google Sheet-ലേക്ക് അയക്കും.`,
+      message: `ഫോണിൽ സൂക്ഷിച്ച ${pendingOutboxList.length} തർബിയ്യത്ത് സമർപ്പണങ്ങൾ സെർവറിലേക്ക് അയക്കും.`,
       confirmText: "സിങ്ക് ചെയ്യുക",
       cancelText: "വേണ്ട",
       type: "info",
@@ -1085,18 +1084,22 @@ export default function ParentPortal({
         setManualSyncBusy(true);
         try {
           for (const item of pendingOutboxList) {
-            const res = await upsertSingleTarbiyahRecordToSheet(cfg.spreadsheetId, {
-              cycleId: item.cycleId,
-              className: item.classLevel,
-              studentId: item.studentId,
-              studentName: activeChild.student.name,
-              record: item.record,
-            });
-            if (!res.ok) throw new Error("Google Sheet write ആക്സസ് ലഭ്യമല്ല.");
+            const res = await upsertSingleTarbiyahRecordToSheet(
+              cfg.spreadsheetId,
+              {
+                cycleId: item.cycleId,
+                className: item.classLevel,
+                studentId: item.studentId,
+                studentName: activeChild.student.name,
+                record: item.record,
+              },
+              { bridgeUrl: cfg.bridgeUrl, madrasaId: effectiveInstKey }
+            );
+            if (!res.ok) throw new Error("സെർവറിലേക്ക് സേവ് ചെയ്യാൻ സാധിച്ചില്ല.");
             removeParentOutboxItem(effectiveInstKey, item.studentId, item.cycleId, item.cadence);
           }
           setPendingOutboxList([]);
-          showToast("✅ എല്ലാം Google Sheet-ലേക്ക് സിങ്ക് ചെയ്തു!");
+          showToast("✅ എല്ലാം സെർവറിലേക്ക് സിങ്ക് ചെയ്തു!");
         } catch (err: any) {
           showToast(err?.message || "സിങ്ക് പരാജയപ്പെട്ടു.", "error");
         } finally {
@@ -1133,21 +1136,25 @@ export default function ParentPortal({
       try {
         const nowIso = new Date().toISOString();
         const cfg = loadSheetsConfig();
-        if (dataSourceMode === "sheets" && cfg?.spreadsheetId) {
-          const res = await appendPatchEntryToSheet(cfg.spreadsheetId, {
-            id: `${Date.now()}_ppin`,
-            type: "pin_reset_request",
-            targetId: resetStudentId,
-            payload: {
-              studentId: resetStudentId,
-              newPin: cleanPin,
-              requestedAt: nowIso,
+        if (dataSourceMode === "sheets" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+          const res = await appendPatchEntryToSheet(
+            cfg.spreadsheetId,
+            {
+              id: `${Date.now()}_ppin`,
+              type: "pin_reset_request",
+              targetId: resetStudentId,
+              payload: {
+                studentId: resetStudentId,
+                newPin: cleanPin,
+                requestedAt: nowIso,
+              },
+              status: "pending",
+              createdAt: nowIso,
             },
-            status: "pending",
-            createdAt: nowIso,
-          });
+            { bridgeUrl: cfg.bridgeUrl, madrasaId: effectiveInstKey }
+          );
           if (!res.ok) {
-            throw new Error("Google Sheet-ലേക്ക് അപേക്ഷ അയക്കാൻ Apps Script Bridge ആവശ്യമാണ്.");
+            throw new Error("അപേക്ഷ അയക്കാൻ സാധിച്ചില്ല. ഇന്റർനെറ്റ് പരിശോധിക്കുക.");
           }
         }
         setLinkedChildren((prev) => {
@@ -1181,7 +1188,7 @@ export default function ParentPortal({
     if (dataSourceMode === "sheets" && cfg?.spreadsheetId) {
       setConfirmOptions({
         title: "PIN മാറ്റാൻ അപേക്ഷ സമർപ്പിക്കണോ?",
-        message: "നിങ്ങൾ നൽകിയ പുതിയ PIN ഉസ്താദിന്റെ അംഗീകാരത്തിനായി Google Sheet-ലേക്ക് അയക്കും.",
+        message: "നിങ്ങൾ നൽകിയ പുതിയ PIN ഉസ്താദിന്റെ അംഗീകാരത്തിനായി സെർവറിലേക്ക് അയക്കും.",
         confirmText: "അപേക്ഷ അയക്കുക",
         cancelText: "വേണ്ട",
         type: "info",
@@ -1220,7 +1227,7 @@ export default function ParentPortal({
             {dataSourceMode === "sheets" && (
               <p className="text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1 justify-center">
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Google Sheets തത്സമയ കണക്ഷൻ സജീവം</span>
+                <span>തത്സമയ ക്ലൗഡ് കണക്ഷൻ സജീവം</span>
               </p>
             )}
           </div>
@@ -1593,7 +1600,7 @@ export default function ParentPortal({
         {pendingOutboxList.length > 0 && (
           <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-amber-950">
-              {pendingOutboxList.length} തർബിയ്യത്ത് സമർപ്പണം Google Sheet-ലേക്ക് സിങ്ക് ചെയ്യാൻ ബാക്കിയാണ്.
+              {pendingOutboxList.length} തർബിയ്യത്ത് സമർപ്പണം സെർവറിലേക്ക് സിങ്ക് ചെയ്യാൻ ബാക്കിയാണ്.
             </span>
             <button
               type="button"

@@ -4,7 +4,7 @@ import {
   Building2,
   Users,
   HeartHandshake,
-  FileSpreadsheet,
+  Cloud,
   ShieldCheck,
   CheckCircle2,
   Smartphone,
@@ -20,14 +20,10 @@ interface LandingPageProps {
   studentsCount?: number;
   usthadsCount?: number;
   sheetsConnected?: boolean;
-  sheetsTitle?: string;
-  isGoogleSignedIn?: boolean;
-  googleEmail?: string | null;
   onOpenCentralHub: () => void;
   onOpenTarbiyahManager: () => void;
   onOpenUsthadPortal: () => void;
   onOpenParentPortal: () => void;
-  onOpenSheetsConfig: () => void;
   onOpenDemoMode?: () => void;
 }
 
@@ -36,14 +32,10 @@ export default function LandingPage({
   studentsCount = 0,
   usthadsCount = 0,
   sheetsConnected = false,
-  sheetsTitle = "",
-  isGoogleSignedIn = false,
-  googleEmail = null,
   onOpenCentralHub,
   onOpenTarbiyahManager,
   onOpenUsthadPortal,
   onOpenParentPortal,
-  onOpenSheetsConfig,
   onOpenDemoMode,
 }: LandingPageProps) {
   return (
@@ -99,26 +91,6 @@ export default function LandingPage({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onOpenSheetsConfig}
-              className={`min-h-[40px] px-3 rounded-xl text-xs font-bold border flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
-                sheetsConnected
-                  ? "bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100"
-                  : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
-              }`}
-              title={sheetsTitle || googleEmail || "Google Sheets Database"}
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="hidden sm:inline">
-                {sheetsConnected
-                  ? sheetsTitle
-                    ? sheetsTitle.slice(0, 18)
-                    : "Sheet ബന്ധിപ്പിച്ചു"
-                  : "Google Sheet"}
-              </span>
-            </button>
-
-            <button
-              type="button"
               onClick={onOpenCentralHub}
               className="min-h-[40px] px-4 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap"
             >
@@ -135,8 +107,8 @@ export default function LandingPage({
           <div className="text-center max-w-3xl mx-auto space-y-4">
             <div className="inline-flex flex-wrap items-center justify-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-100/80 border border-emerald-200 text-emerald-900 text-[11px] font-bold">
               <span className="flex items-center gap-1">
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-                Google Sheets ഡാറ്റാബേസ് പിന്തുണയോടെ
+                <Cloud className="w-3.5 h-3.5 text-emerald-700" />
+                തത്സമയ ക്ലൗഡ് ഡാറ്റാബേസ് പിന്തുണയോടെ
               </span>
               <span className="text-emerald-400">·</span>
               <span>സദർ · ഉസ്താദ് · പാരന്റ് പോർട്ടലുകൾ</span>
@@ -149,8 +121,8 @@ export default function LandingPage({
 
             <p className="text-xs sm:text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
               വിദ്യാർത്ഥി രജിസ്റ്റർ, ഉസ്താദ് പോർട്ടൽ, പാരന്റ് സ്വൈപ്പ് ഡെക്ക്, 30-ദിവസ തർബിയ്യത്ത്
-              കലണ്ടർ, റാങ്ക് പട്ടിക, WhatsApp റിമൈൻഡറുകൾ എന്നിവയെല്ലാം നിങ്ങളുടെ സ്വന്തം Google
-              Sheet-ൽ സുരക്ഷിതമായി പ്രവർത്തിക്കുന്നു.
+              കലണ്ടർ, റാങ്ക് പട്ടിക, WhatsApp റിമൈൻഡറുകൾ എന്നിവയെല്ലാം സുരക്ഷിതമായ ക്ലൗഡ്
+              സിസ്റ്റത്തിൽ പ്രവർത്തിക്കുന്നു.
             </p>
 
             {/* Quick Status Bar */}
@@ -163,21 +135,6 @@ export default function LandingPage({
                 <Building2 className="w-4 h-4" />
                 <span>സദർ സെൻട്രൽ ഹബ് തുറക്കുക</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenSheetsConfig}
-                className="min-h-[46px] px-5 rounded-2xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 font-extrabold text-xs sm:text-sm flex items-center gap-2 cursor-pointer transition"
-              >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                <span>
-                  {sheetsConnected
-                    ? `Google Sheet: ${sheetsTitle || "Connected"}`
-                    : isGoogleSignedIn
-                    ? "Google Sheet ബന്ധിപ്പിക്കുക"
-                    : "Google Sheet സജ്ജമാക്കുക"}
-                </span>
               </button>
 
               {onOpenDemoMode && (
@@ -199,7 +156,7 @@ export default function LandingPage({
                 <span>{usthadsCount} ഉസ്താദുമാർ</span>
                 <span className="text-slate-300">·</span>
                 <span className={sheetsConnected ? "text-emerald-700" : "text-amber-700"}>
-                  {sheetsConnected ? "Google Sheet Active" : "ലോക്കൽ മോഡ്"}
+                  {sheetsConnected ? "ക്ലൗഡ് സിങ്ക് സജീവം" : "ലോക്കൽ മോഡ്"}
                 </span>
               </div>
             )}
@@ -248,7 +205,7 @@ export default function LandingPage({
                     </li>
                     <li className="flex items-center gap-2">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>Google Sheets ഓട്ടോ-ടാബ് ഡാറ്റാബേസ്</span>
+                      <span>തത്സമയ ക്ലൗഡ് ഡാറ്റാബേസ് സിങ്ക്</span>
                     </li>
                   </ul>
                 </div>
@@ -378,12 +335,11 @@ export default function LandingPage({
       {/* FEATURE HIGHLIGHTS */}
       <section className="py-12 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
-          <FileSpreadsheet className="w-6 h-6 text-emerald-600" />
-          <h3 className="text-sm font-extrabold text-slate-900">Google Sheets 7-Tab എഞ്ചിൻ</h3>
+          <Cloud className="w-6 h-6 text-emerald-600" />
+          <h3 className="text-sm font-extrabold text-slate-900">ഏകീകൃത ക്ലൗഡ് സിങ്ക് എഞ്ചിൻ</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Meta_Profile, Students, Usthads, Tarbiyah_Cycles, Tarbiyah_Questions,
-            Tarbiyah_Records, Patches_And_Requests എന്നിങ്ങനെ 7 ടാബുകളിലായി ഡാറ്റ
-            ക്രമീകരിക്കുന്നു.
+            സദർ, ഉസ്താദ്, പാരന്റ് പോർട്ടലുകൾക്കിടയിൽ വിദ്യാർത്ഥി വിവരങ്ങളും തർബിയ്യത്ത്
+            സ്കോറുകളും തത്സമയം കൃത്യതയോടെ ക്രമീകരിക്കുന്നു.
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-2">
@@ -398,8 +354,8 @@ export default function LandingPage({
           <ShieldCheck className="w-6 h-6 text-indigo-600" />
           <h3 className="text-sm font-extrabold text-slate-900">പ്രൈവസി & സുരക്ഷിത ആക്സസ്</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Google OAuth ടോക്കൺ ബ്രൗസർ മെമ്മറിയിൽ മാത്രം സൂക്ഷിക്കുന്നു. സദറിന്റെ സ്ഥിരീകരണത്തിന്
-            ശേഷമേ Google Sheet-ലേക്ക് മാറ്റങ്ങൾ എഴുതുകയുള്ളൂ.
+            ഓരോ മദ്റസയ്ക്കും പ്രത്യേകം യൂസർ നെയിം, പാസ്‌വേഡ്, ഉസ്താദ് PIN, പാരന്റ് PIN
+            സംവിധാനങ്ങളോടെ സുരക്ഷിതമായി പ്രവർത്തിക്കുന്നു.
           </p>
         </div>
       </section>
@@ -413,7 +369,7 @@ export default function LandingPage({
               SeaManager · Central Hub & തർബിയ്യത്ത് സ്യൂട്ട്
             </span>
           </div>
-          <span>Powered by Google Sheets Real Database</span>
+          <span>Multi-Tenant Madrasa SaaS Platform</span>
         </div>
       </footer>
     </div>

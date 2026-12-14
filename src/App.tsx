@@ -4,7 +4,6 @@
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import type { User } from "firebase/auth";
 import {
   Student,
   CentralUsthad,
@@ -43,11 +42,11 @@ import {
 } from "./utils/demoMadrasaSandbox";
 import { getDynamicAcademicYear } from "./data/subjectDirectory";
 import {
-  initGoogleAuth,
-  googleSignInForSheets,
-  getSheetsAccessToken,
-  googleLogout,
-} from "./services/googleAuth";
+  SaasSadarSession,
+  loadSadarSession,
+  saveSadarSession,
+  clearSadarSession,
+} from "./services/saasMasterConfig";
 import {
   GoogleSheetsConnectionConfig,
   loadSheetsConfig,
@@ -62,7 +61,7 @@ import TarbiyahManager from "./components/TarbiyahManager";
 import UsthadPortal from "./components/UsthadPortal";
 import ParentPortal from "./components/ParentPortal";
 import SamasthaCsvImporterModal from "./components/SamasthaCsvImporterModal";
-import GoogleSheetsConfigModal from "./components/GoogleSheetsConfigModal";
+import SadarLoginGate from "./components/SadarLoginGate";
 import ConfirmModal, { ConfirmDialogOptions } from "./components/ConfirmModal";
 
 type ActiveAppView = "landing" | "workspace" | "tarbiyah" | "usthad" | "parent";
@@ -78,6 +77,15 @@ function resolveInitialViewFromUrl(): ActiveAppView {
   return "landing";
 }
 
+function resolveUrlPortalParams(): { inst: string; usthad: string } {
+  if (typeof window === "undefined") return { inst: "", usthad: "" };
+  const sp = new URLSearchParams(window.location.search);
+  return {
+    inst: (sp.get("inst") || "").trim(),
+    usthad: (sp.get("usthad") || "").trim(),
+  };
+}
+
 function syncUrlViewParam(view: ActiveAppView) {
   if (typeof window === "undefined") return;
   try {
@@ -89,34 +97,39 @@ function syncUrlViewParam(view: ActiveAppView) {
     } else {
       url.searchParams.set("view", view);
     }
-    const cfg = loadSheetsConfig();
-    if (cfg?.spreadsheetId) url.searchParams.set("sheet", cfg.spreadsheetId);
-    if (cfg?.bridgeUrl) url.searchParams.set("bridge", cfg.bridgeUrl);
+    url.searchParams.delete("sheet");
+    url.searchParams.delete("bridge");
     window.history.replaceState({}, "", url.toString());
   } catch {}
 }
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveAppView>(() => resolveInitialViewFromUrl());
+  const urlPortalParams = useMemo(() => resolveUrlPortalParams(), []);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>("hub");
   const [hubFocusSection, setHubFocusSection] = useState<MadrasaSectionKey | undefined>(undefined);
   const [hubFocusNonce, setHubFocusNonce] = useState<number>(0);
 
+  // Sadar SaaS Session State
+  const [sadarSession, setSadarSession] = useState<SaasSadarSession | null>(() =>
+    loadSadarSession()
+  );
+
   // Madrasa Profile State
   const [madrasaName, setMadrasaName] = useState<string>(
-    () => localStorage.getItem(HUB_KEYS.MADRASA_NAME) || "സമസ്ത മദ്റസ"
+    () => localStorage.getItem(HUB_KEYS.MADRASA_NAME) || sadarSession?.madrasaName || "സമസ്ത മദ്റസ"
   );
   const [madrasaRegNo, setMadrasaRegNo] = useState<string>(
-    () => localStorage.getItem(HUB_KEYS.MADRASA_REG_NO) || ""
+    () => localStorage.getItem(HUB_KEYS.MADRASA_REG_NO) || sadarSession?.regNo || ""
   );
   const [madrasaPlace, setMadrasaPlace] = useState<string>(
-    () => localStorage.getItem(HUB_KEYS.MADRASA_PLACE) || ""
+    () => localStorage.getItem(HUB_KEYS.MADRASA_PLACE) || sadarSession?.place || ""
   );
   const [madrasaWhatsapp, setMadrasaWhatsapp] = useState<string>(
-    () => localStorage.getItem(HUB_KEYS.MADRASA_PHONE) || ""
+    () => localStorage.getItem(HUB_KEYS.MADRASA_PHONE) || sadarSession?.whatsapp || ""
   );
   const [academicYear, setAcademicYear] = useState<string>(
-    () => localStorage.getItem(HUB_KEYS.ACADEMIC_YEAR) || getDynamicAcademicYear()
+    () => localStorage.getItem(HUB_KEYS.ACADEMIC_YEAR) || sadarSession?.academicYear || getDynamicAcademicYear()
   );
   const [autoCalculateMeeladCategory, setAutoCalculateMeeladCategoryState] = useState<boolean>(() =>
     getAutoMeeladCategorySetting()
@@ -146,10 +159,13 @@ export default function App() {
     }
   );
 
-  const canonicalInstId = useMemo(
-    () => normalizeTarbiyahMadrasaId(madrasaRegNo, madrasaName, "default"),
-    [madrasaRegNo, madrasaName]
-  );
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => isDemoSandboxActive());
+
+  const canonicalInstId = useMemo(() => {
+    if (isDemoMode) return "demo-4092";
+    if (sadarSession?.madrasaId) return sadarSession.madrasaId;
+    return normalizeTarbiyahMadrasaId(madrasaRegNo, madrasaName, "default");
+  }, [isDemoMode, sadarSession?.madrasaId, madrasaRegNo, madrasaName]);
 
   const [usthads, setUsthads] = useState<CentralUsthad[]>(() =>
     loadCentralUsthads(canonicalInstId)
@@ -162,17 +178,11 @@ export default function App() {
       return null;
     }
   });
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(() => isDemoSandboxActive());
 
-  // Google OAuth + Google Sheets State
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
-  const [hasAccessToken, setHasAccessToken] = useState<boolean>(() =>
-    Boolean(getSheetsAccessToken())
-  );
+  // Master Cloud Bridge Config (invisible to end-users)
   const [sheetsConfig, setSheetsConfig] = useState<GoogleSheetsConnectionConfig | null>(() =>
     loadSheetsConfig()
   );
-  const [isSheetsModalOpen, setIsSheetsModalOpen] = useState<boolean>(false);
   const [isCloudSyncing, setIsCloudSyncing] = useState<boolean>(false);
   const [isCloudSyncPending, setIsCloudSyncPending] = useState<boolean>(false);
   const [lastSyncedTime, setLastSyncedTime] = useState<string>("");
@@ -185,21 +195,6 @@ export default function App() {
     setTimeout(() => {
       setAppToast((cur) => (cur?.text === text ? null : cur));
     }, 3800);
-  }, []);
-
-  // Initialize Firebase Google Auth listener (strict in-memory OAuth token)
-  useEffect(() => {
-    const unsub = initGoogleAuth(
-      (user, token) => {
-        setGoogleUser(user);
-        setHasAccessToken(Boolean(token));
-      },
-      () => {
-        setGoogleUser(null);
-        setHasAccessToken(false);
-      }
-    );
-    return () => unsub();
   }, []);
 
   // Navigation helper
@@ -342,12 +337,14 @@ export default function App() {
     setIsCloudSyncPending(true);
   }, []);
 
-  // --- GOOGLE SHEETS PUSH & PULL ---
+  // --- MULTI-TENANT CLOUD PUSH & PULL VIA GAS BRIDGE ---
   const handlePushAllToSheet = useCallback(
-    async (spreadsheetId: string, token: string) => {
+    async (spreadsheetId: string, madrasaIdOverride?: string) => {
+      const cfg = loadSheetsConfig();
+      const targetId = madrasaIdOverride || canonicalInstId;
       setIsCloudSyncing(true);
       try {
-        const tarStore = loadTarbiyahV2Store(canonicalInstId);
+        const tarStore = loadTarbiyahV2Store(targetId);
         await pushFullWorkspaceToSheet(
           spreadsheetId,
           {
@@ -364,13 +361,14 @@ export default function App() {
               deletedStudentIds,
               deletedCycleIds: tarStore.deletedIds || [],
               activeCycleId: tarStore.activeCycleId || null,
-              appsScriptBridgeUrl: sheetsConfig?.bridgeUrl || "",
+              appsScriptBridgeUrl: cfg?.bridgeUrl || "",
             },
             students,
             usthads,
             cycles: tarStore.cycles || [],
           },
-          token
+          null,
+          { madrasaId: targetId, bridgeUrl: cfg?.bridgeUrl }
         );
         setIsCloudSyncPending(false);
         setLastSyncedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
@@ -392,19 +390,20 @@ export default function App() {
       autoCalculateMeeladCategory,
       classDivisionsMap,
       deletedStudentIds,
-      sheetsConfig?.bridgeUrl,
       students,
       usthads,
     ]
   );
 
   const handlePullAllFromSheet = useCallback(
-    async (spreadsheetId: string, token?: string | null) => {
+    async (spreadsheetId: string, madrasaIdOverride?: string) => {
+      const cfg = loadSheetsConfig();
+      const targetId = madrasaIdOverride || canonicalInstId;
       setIsCloudSyncing(true);
       try {
         const snap = await pullFullWorkspaceFromSheet(spreadsheetId, {
-          accessToken: token,
-          bridgeUrl: sheetsConfig?.bridgeUrl,
+          bridgeUrl: cfg?.bridgeUrl || sheetsConfig?.bridgeUrl,
+          madrasaId: targetId,
         });
 
         if (snap.meta.madrasaName !== undefined) {
@@ -479,19 +478,13 @@ export default function App() {
           }
         }
 
-        const nextInst = normalizeTarbiyahMadrasaId(
-          snap.meta.madrasaRegNo || madrasaRegNo,
-          snap.meta.madrasaName || madrasaName,
-          "default"
-        );
-
         setStudents(mergedStudents);
         localStorage.setItem(HUB_KEYS.STUDENTS, JSON.stringify(mergedStudents));
 
-        const nextUsthads = saveCentralUsthads(snap.usthads || [], nextInst);
+        const nextUsthads = saveCentralUsthads(snap.usthads || [], targetId);
         setUsthads(nextUsthads);
 
-        const localStore = loadTarbiyahV2Store(nextInst);
+        const localStore = loadTarbiyahV2Store(targetId);
         const deletedIds = Array.from(
           new Set([...(localStore.deletedIds || []), ...(snap.meta.deletedCycleIds || [])])
         );
@@ -507,7 +500,7 @@ export default function App() {
         });
         const mergedCycles = Array.from(cycleMap.values());
         void persistTarbiyahV2Store({
-          madrasaId: nextInst,
+          madrasaId: targetId,
           store: {
             schemaVersion: 2,
             activeCycleId:
@@ -521,72 +514,118 @@ export default function App() {
 
         setIsCloudSyncPending(false);
         setLastSyncedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-        dispatchHubSyncEvent("google_sheets", "pulled");
+        dispatchHubSyncEvent("cloud_sync", "pulled");
       } finally {
         setIsCloudSyncing(false);
       }
     },
-    [sheetsConfig?.bridgeUrl, madrasaRegNo, madrasaName]
+    [sheetsConfig?.bridgeUrl, canonicalInstId]
   );
 
-  // Auto-pull once on startup if ?sheet=... is in URL
+  // Auto-pull once when authenticated Sadar enters workspace or tarbiyah
   useEffect(() => {
     const cfg = loadSheetsConfig();
-    if (cfg?.spreadsheetId && activeView === "workspace") {
-      void handlePullAllFromSheet(cfg.spreadsheetId, getSheetsAccessToken()).catch(() => {});
+    if (
+      cfg?.spreadsheetId &&
+      cfg?.bridgeUrl &&
+      sadarSession?.madrasaId &&
+      !isDemoMode &&
+      (activeView === "workspace" || activeView === "tarbiyah")
+    ) {
+      void handlePullAllFromSheet(cfg.spreadsheetId, sadarSession.madrasaId).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sadarSession?.madrasaId]);
 
   const triggerManualSyncToSheets = useCallback(() => {
     const cfg = loadSheetsConfig();
-    const token = getSheetsAccessToken();
-    if (!cfg?.spreadsheetId || !token) {
-      setIsSheetsModalOpen(true);
+    if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
+      showAppToast("സെർവർ കണക്ഷൻ ലഭ്യമല്ല.", "err");
       return;
     }
     setConfirmOptions({
-      title: "Google Sheet-ലേക്ക് സേവ് ചെയ്യണോ?",
-      message: `മദ്റസ പ്രൊഫൈൽ, ${students.length} വിദ്യാർത്ഥികൾ, ${usthads.length} ഉസ്താദുമാർ, തർബിയ്യത്ത് ടേമുകൾ എന്നിവ "${
-        cfg.spreadsheetTitle || cfg.spreadsheetId
-      }" എന്ന Google Sheet-ലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
-      confirmText: "ഷീറ്റിലേക്ക് സേവ് ചെയ്യുക",
+      title: "ക്ലൗഡിലേക്ക് സേവ് ചെയ്യണോ?",
+      message: `മദ്റസ പ്രൊഫൈൽ, ${students.length} വിദ്യാർത്ഥികൾ, ${usthads.length} ഉസ്താദുമാർ, തർബിയ്യത്ത് ടേമുകൾ എന്നിവ സെൻട്രൽ സെർവറിലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
+      confirmText: "സേവ് ചെയ്യുക",
       cancelText: "വേണ്ട",
       type: "warning",
       icon: "upload",
       onConfirm: async () => {
         try {
-          await handlePushAllToSheet(cfg.spreadsheetId, token);
-          showAppToast("✅ എല്ലാ ഡാറ്റയും Google Sheet-ലേക്ക് സേവ് ചെയ്തു!");
+          await handlePushAllToSheet(cfg.spreadsheetId, canonicalInstId);
+          showAppToast("✅ എല്ലാ ഡാറ്റയും സെർവറിലേക്ക് സേവ് ചെയ്തു!");
         } catch (err: any) {
-          showAppToast(err?.message || "Google Sheet സേവിംഗിൽ തടസ്സം.", "err");
+          showAppToast(err?.message || "ഡാറ്റ സേവിംഗിൽ തടസ്സം.", "err");
         }
       },
     });
-  }, [students.length, usthads.length, handlePushAllToSheet, showAppToast]);
+  }, [students.length, usthads.length, canonicalInstId, handlePushAllToSheet, showAppToast]);
 
   const triggerManualPullFromSheets = useCallback(() => {
     const cfg = loadSheetsConfig();
-    if (!cfg?.spreadsheetId) {
-      setIsSheetsModalOpen(true);
+    if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
+      showAppToast("സെർവർ കണക്ഷൻ ലഭ്യമല്ല.", "err");
       return;
     }
-    void handlePullAllFromSheet(cfg.spreadsheetId, getSheetsAccessToken())
-      .then(() => showAppToast("✅ Google Sheet-ൽ നിന്നുള്ള പുതിയ ഡാറ്റ ലോഡ് ചെയ്തു!"))
+    void handlePullAllFromSheet(cfg.spreadsheetId, canonicalInstId)
+      .then(() => showAppToast("✅ പുതിയ ഡാറ്റ ലോഡ് ചെയ്തു!"))
       .catch((err: any) => showAppToast(err?.message || "ലോഡ് ചെയ്യാൻ കഴിഞ്ഞില്ല.", "err"));
-  }, [handlePullAllFromSheet, showAppToast]);
+  }, [canonicalInstId, handlePullAllFromSheet, showAppToast]);
 
-  const handleRequireGoogleLogin = useCallback(async () => {
-    try {
-      const res = await googleSignInForSheets();
-      setGoogleUser(res.user);
-      setHasAccessToken(true);
-      showAppToast(`✅ ${res.user.email || "Google Account"} ബന്ധിപ്പിച്ചു!`);
-      setIsSheetsModalOpen(true);
-    } catch (err: any) {
-      showAppToast(err?.message || "Google Sign-In പരാജയപ്പെട്ടു.", "err");
+  const handleSadarLoginSuccess = useCallback(
+    async (session: SaasSadarSession) => {
+      clearDemoRelatedStores();
+      setDemoSandboxActive(false);
+      setIsDemoMode(false);
+
+      saveSadarSession(session);
+      setSadarSession(session);
+
+      if (session.madrasaName) {
+        setMadrasaName(session.madrasaName);
+        localStorage.setItem(HUB_KEYS.MADRASA_NAME, session.madrasaName);
+      }
+      if (session.regNo !== undefined) {
+        setMadrasaRegNo(session.regNo);
+        localStorage.setItem(HUB_KEYS.MADRASA_REG_NO, session.regNo);
+      }
+      if (session.place !== undefined) {
+        setMadrasaPlace(session.place);
+        localStorage.setItem(HUB_KEYS.MADRASA_PLACE, session.place);
+      }
+      if (session.whatsapp !== undefined) {
+        setMadrasaWhatsapp(session.whatsapp);
+        localStorage.setItem(HUB_KEYS.MADRASA_PHONE, session.whatsapp);
+      }
+      if (session.academicYear) {
+        setAcademicYear(session.academicYear);
+        localStorage.setItem(HUB_KEYS.ACADEMIC_YEAR, session.academicYear);
+      }
+
+      const cfg = loadSheetsConfig();
+      if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+        try {
+          await handlePullAllFromSheet(cfg.spreadsheetId, session.madrasaId);
+        } catch {}
+      }
+      showAppToast(`✅ ${session.madrasaName || "മദ്റസ"} ലോഗിൻ വിജയിച്ചു!`);
+    },
+    [handlePullAllFromSheet, showAppToast]
+  );
+
+  const handleSadarLogout = useCallback(() => {
+    clearSadarSession();
+    setSadarSession(null);
+    setActiveUsthadSession(null);
+    localStorage.removeItem(HUB_KEYS.ACTIVE_USTHAD_SESSION);
+    if (isDemoMode) {
+      clearDemoRelatedStores();
+      setDemoSandboxActive(false);
+      setIsDemoMode(false);
     }
-  }, [showAppToast]);
+    navigateToView("landing");
+    showAppToast("ലോഗൗട്ട് ചെയ്തു.");
+  }, [isDemoMode, navigateToView, showAppToast]);
 
   const handleActivateDemo = useCallback(() => {
     clearDemoRelatedStores();
@@ -615,6 +654,9 @@ export default function App() {
     showAppToast("പുതിയ മദ്റസ വർക്ക്‌സ്‌പേസ് സജ്ജമാക്കി!");
   }, [showAppToast]);
 
+  const needsSadarAuth =
+    (activeView === "workspace" || activeView === "tarbiyah") && !isDemoMode && !sadarSession;
+
   return (
     <ErrorBoundary>
       {appToast && (
@@ -630,20 +672,24 @@ export default function App() {
           madrasaName={madrasaName}
           studentsCount={students.filter((s) => s.isActive !== false).length}
           usthadsCount={usthads.filter((u) => u.isActive !== false).length}
-          sheetsConnected={Boolean(sheetsConfig?.spreadsheetId)}
-          sheetsTitle={sheetsConfig?.spreadsheetTitle}
-          isGoogleSignedIn={Boolean(googleUser && hasAccessToken)}
-          googleEmail={googleUser?.email}
+          sheetsConnected={Boolean(sheetsConfig?.spreadsheetId && sheetsConfig?.bridgeUrl)}
           onOpenCentralHub={() => navigateToView("workspace")}
           onOpenTarbiyahManager={() => navigateToView("tarbiyah")}
           onOpenUsthadPortal={() => navigateToView("usthad")}
           onOpenParentPortal={() => navigateToView("parent")}
-          onOpenSheetsConfig={() => setIsSheetsModalOpen(true)}
           onOpenDemoMode={handleActivateDemo}
         />
       )}
 
-      {activeView === "workspace" && (
+      {needsSadarAuth && (
+        <SadarLoginGate
+          onSuccess={(sess) => void handleSadarLoginSuccess(sess)}
+          onBackToLanding={() => navigateToView("landing")}
+          onOpenDemoMode={handleActivateDemo}
+        />
+      )}
+
+      {!needsSadarAuth && activeView === "workspace" && (
         <MadrasaCentralHub
           students={students}
           usthads={usthads}
@@ -666,10 +712,9 @@ export default function App() {
           onLaunchSuite={(suite) => {
             if (suite === "tarbiyah") navigateToView("tarbiyah");
           }}
-          onOpenSheetsConfig={() => setIsSheetsModalOpen(true)}
           onOpenUsthadPortal={() => navigateToView("usthad")}
           onOpenParentPortal={() => navigateToView("parent")}
-          sheetsConnected={Boolean(sheetsConfig?.spreadsheetId)}
+          sheetsConnected={Boolean(sheetsConfig?.spreadsheetId && sheetsConfig?.bridgeUrl)}
           sheetsTitle={sheetsConfig?.spreadsheetTitle}
           onUpdateMadrasaProfile={handleUpdateMadrasaProfile}
           onUpdateStudentPinSource={(src) => {
@@ -684,9 +729,8 @@ export default function App() {
           }}
           onEnsureSnapshotPublished={async () => {
             const cfg = loadSheetsConfig();
-            const token = getSheetsAccessToken();
-            if (cfg?.spreadsheetId && token) {
-              await handlePushAllToSheet(cfg.spreadsheetId, token);
+            if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+              await handlePushAllToSheet(cfg.spreadsheetId, canonicalInstId);
               return true;
             }
             return false;
@@ -707,22 +751,17 @@ export default function App() {
           onSyncToCloud={triggerManualSyncToSheets}
           onPullFromCloud={triggerManualPullFromSheets}
           institutionUid={canonicalInstId}
-          isSadarAuthenticated={Boolean(googleUser && hasAccessToken)}
-          onRequireGoogleLogin={() => void handleRequireGoogleLogin()}
+          isSadarAuthenticated={Boolean(sadarSession)}
           initialTab={hubInitialTab}
           focusSection={hubFocusSection}
           focusNonce={hubFocusNonce}
           isDemoMode={isDemoMode}
           onStartFreshMadrasa={handleStartFreshMadrasa}
-          onSadarLogout={() => {
-            void googleLogout();
-            setGoogleUser(null);
-            setHasAccessToken(false);
-          }}
+          onSadarLogout={handleSadarLogout}
         />
       )}
 
-      {activeView === "tarbiyah" && (
+      {!needsSadarAuth && activeView === "tarbiyah" && (
         <TarbiyahManager
           madrasaName={madrasaName}
           madrasaRegNo={madrasaRegNo}
@@ -761,15 +800,16 @@ export default function App() {
 
       {activeView === "usthad" && (
         <UsthadPortal
-          instId={canonicalInstId}
+          instId={urlPortalParams.inst || canonicalInstId}
+          preselectedUsthadId={urlPortalParams.usthad || undefined}
           onBackToLanding={() => navigateToView("landing")}
         />
       )}
 
       {activeView === "parent" && (
         <ParentPortal
-          instId={canonicalInstId}
-          defaultMadrasaId={canonicalInstId}
+          instId={urlPortalParams.inst || canonicalInstId}
+          defaultMadrasaId={urlPortalParams.inst || canonicalInstId}
           onBackToLanding={() => navigateToView("landing")}
         />
       )}
@@ -787,31 +827,6 @@ export default function App() {
         existingStudents={students}
       />
 
-      {/* GOOGLE SHEETS DATABASE CONNECTION MODAL */}
-      <GoogleSheetsConfigModal
-        isOpen={isSheetsModalOpen}
-        onClose={() => setIsSheetsModalOpen(false)}
-        currentUser={googleUser}
-        hasAccessToken={hasAccessToken}
-        madrasaName={madrasaName}
-        onTokenAcquired={(user) => {
-          setGoogleUser(user);
-          setHasAccessToken(true);
-        }}
-        onSignedOut={() => {
-          setGoogleUser(null);
-          setHasAccessToken(false);
-        }}
-        onSheetConnected={(cfg) => {
-          setSheetsConfig(cfg);
-          saveSheetsConfig(cfg);
-          syncUrlViewParam(activeView);
-        }}
-        onPushAllToSheet={handlePushAllToSheet}
-        onPullAllFromSheet={handlePullAllFromSheet}
-        lang="ml"
-      />
-
       <ConfirmModal
         isOpen={Boolean(confirmOptions)}
         options={confirmOptions}
@@ -820,8 +835,4 @@ export default function App() {
       />
     </ErrorBoundary>
   );
-}
-
-function pNowIso() {
-  return new Date().toISOString();
 }

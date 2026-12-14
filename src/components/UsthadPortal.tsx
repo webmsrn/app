@@ -136,11 +136,7 @@ import {
   downloadElementAsPng,
   shareElementPngToWhatsApp,
 } from "../utils/pngExportShare";
-import {
-  loadTarbiyahV2Store,
-  persistTarbiyahV2Store,
-} from "../utils/tarbiyahStore";
-import { getSheetsAccessToken } from "../services/googleAuth";
+import { loadTarbiyahV2Store, persistTarbiyahV2Store } from "../utils/tarbiyahStore";
 import {
   loadSheetsConfig,
   pullFullWorkspaceFromSheet,
@@ -697,12 +693,12 @@ export default function UsthadPortal({
       }
 
       const cfg = loadSheetsConfig();
-      if (cfg?.spreadsheetId) {
+      if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
         try {
-          setSheetsStatusText("Google Sheet-ൽ നിന്ന് ഉസ്താദുമാരെ ലോഡ് ചെയ്യുന്നു...");
+          setSheetsStatusText("സെർവറിൽ നിന്ന് ഉസ്താദുമാരെ ലോഡ് ചെയ്യുന്നു...");
           const snap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
-            accessToken: getSheetsAccessToken(),
             bridgeUrl: cfg.bridgeUrl,
+            madrasaId: instId,
           });
           if (cancelled) return;
           setLatestSnapshot(snap);
@@ -732,9 +728,7 @@ export default function UsthadPortal({
             sadarWhatsapp: snap.meta.madrasaWhatsapp || "",
             usthadList: mappedList,
           });
-          setSheetsStatusText(
-            cfg.bridgeUrl ? "Google Sheets + Bridge സജീവം" : "Google Sheet ബന്ധിപ്പിച്ചു"
-          );
+          setSheetsStatusText("ക്ലൗഡ് സിങ്ക് സജീവം");
           if (preselectedUsthadId && mappedList.some((u) => u.id === preselectedUsthadId)) {
             setSelectedUsthadId(preselectedUsthadId);
           } else if (mappedList.length === 1) {
@@ -746,7 +740,7 @@ export default function UsthadPortal({
           if (!cancelled) {
             setMetaError(
               err?.message ||
-                "Google Sheet വായിക്കാൻ സാധിച്ചില്ല. സദർ ഉസ്താദ് ഷീറ്റ് പങ്കുവെച്ചതോ Apps Script Bridge സജ്ജമാക്കിയതോ ഉറപ്പാക്കുക."
+                "വിവരങ്ങൾ ലോഡ് ചെയ്യാൻ സാധിച്ചില്ല. ഇന്റർനെറ്റ് കണക്ഷൻ പരിശോധിക്കുക."
             );
             setMetaLoading(false);
           }
@@ -781,7 +775,7 @@ export default function UsthadPortal({
             sadarWhatsapp: localStorage.getItem(HUB_KEYS.MADRASA_PHONE) || "",
             usthadList: mappedList,
           });
-          setSheetsStatusText("ലോക്കൽ ഹബ് മോഡ് (Google Sheet ബന്ധിപ്പിച്ചിട്ടില്ല)");
+          setSheetsStatusText("ലോക്കൽ ഹബ് മോഡ്");
           if (preselectedUsthadId && mappedList.some((u) => u.id === preselectedUsthadId)) {
             setSelectedUsthadId(preselectedUsthadId);
           } else if (mappedList.length === 1) {
@@ -795,7 +789,7 @@ export default function UsthadPortal({
       if (!cancelled) {
         setMetaLoading(false);
         setMetaError(
-          "ഈ ഉപകരണത്തിൽ ഉസ്താദ് വിവരങ്ങളോ Google Sheet ലിങ്കോ ലഭ്യമല്ല. സദർ ഉസ്താദിൽ നിന്ന് പോർട്ടൽ ലിങ്ക് വാങ്ങുക അല്ലെങ്കിൽ സദർ ഹബ്ബിൽ Google Sheet ബന്ധിപ്പിക്കുക."
+          "ഈ മദ്റസയിലെ ഉസ്താദ് വിവരങ്ങൾ ലഭ്യമല്ല. സദർ ഉസ്താദിൽ നിന്ന് ശരിയായ പോർട്ടൽ ലിങ്ക് വാങ്ങുക."
         );
       }
     };
@@ -846,10 +840,10 @@ export default function UsthadPortal({
       setIsSyncingState(true);
       try {
         const cfg = loadSheetsConfig();
-        if (cfg?.spreadsheetId) {
+        if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
           const snap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
-            accessToken: getSheetsAccessToken(),
             bridgeUrl: cfg.bridgeUrl,
+            madrasaId: instId,
           });
           setLatestSnapshot(snap);
           const freshUst = snap.usthads.find((u) => u.id === ust.id && u.isActive !== false);
@@ -881,7 +875,7 @@ export default function UsthadPortal({
         const localScoped = buildLocalScopedState(ust);
         applyScopedStateToDrafts(localScoped, ust, forceOverwrite);
       } catch (err: any) {
-        showToast(err?.message || "Google Sheet സിങ്ക് പരാജയപ്പെട്ടു.", "error");
+        showToast(err?.message || "സെർവർ സിങ്ക് പരാജയപ്പെട്ടു.", "error");
       } finally {
         setIsSyncingState(false);
       }
@@ -926,8 +920,8 @@ export default function UsthadPortal({
   const handleManualOutboxSync = async () => {
     if (!loggedInUsthad || isDemoMode) return;
     const cfg = loadSheetsConfig();
-    if (!cfg?.spreadsheetId) {
-      showToast("Google Sheet ബന്ധിപ്പിച്ചിട്ടില്ല. സദർ ഹബ്ബിൽ ഷീറ്റ് കണക്ട് ചെയ്യുക.", "error");
+    if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
+      showToast("സെർവർ കണക്ഷൻ ലഭ്യമല്ല.", "error");
       return;
     }
     const items = loadPendingUsthadOutbox(instId, loggedInUsthad.id);
@@ -937,8 +931,8 @@ export default function UsthadPortal({
     }
 
     setConfirmOptions({
-      title: "Google Sheet-ലേക്ക് സിങ്ക് ചെയ്യണോ?",
-      message: `ഫോണിൽ സേവ് ചെയ്ത ${items.length} മാറ്റങ്ങൾ Google Sheet-ലേക്ക് അയക്കാൻ തയ്യാറാണ്.`,
+      title: "ക്ലൗഡിലേക്ക് സിങ്ക് ചെയ്യണോ?",
+      message: `ഫോണിൽ സേവ് ചെയ്ത ${items.length} മാറ്റങ്ങൾ സെൻട്രൽ സെർവറിലേക്ക് അയക്കാൻ തയ്യാറാണ്.`,
       confirmText: "സിങ്ക് ചെയ്യുക",
       cancelText: "പിന്നീട്",
       type: "info",
@@ -951,42 +945,50 @@ export default function UsthadPortal({
             if (ob.kind === "tarbiyah_class_save" && ob.payload?.records) {
               const entries = Object.entries(ob.payload.records as Record<string, StudentTarbiyahRecord>);
               for (const [sid, rec] of entries) {
-                const res = await upsertSingleTarbiyahRecordToSheet(cfg.spreadsheetId, {
-                  cycleId: ob.payload.cycleId,
-                  className: normalizeHubClass(ob.classKey),
-                  studentId: sid,
-                  studentName: rec.studentName,
-                  admissionNo: rec.admissionNumber,
-                  record: rec,
-                });
-                if (!res.ok) throw new Error("Google Sheets write access (OAuth or Bridge URL) ആവശ്യമാണ്.");
+                const res = await upsertSingleTarbiyahRecordToSheet(
+                  cfg.spreadsheetId,
+                  {
+                    cycleId: ob.payload.cycleId,
+                    className: normalizeHubClass(ob.classKey),
+                    studentId: sid,
+                    studentName: rec.studentName,
+                    admissionNo: rec.admissionNumber,
+                    record: rec,
+                  },
+                  { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+                );
+                if (!res.ok) throw new Error("സെർവറിലേക്ക് സേവ് ചെയ്യാൻ സാധിച്ചില്ല.");
               }
               removeUsthadOutboxItem(instId, loggedInUsthad.id, ob.dedupKey);
               syncedCount++;
             } else {
-              const res = await appendPatchEntryToSheet(cfg.spreadsheetId, {
-                id: ob.id,
-                type: "usthad_patch",
-                targetId: loggedInUsthad.id,
-                payload: {
-                  usthadName: loggedInUsthad.name,
-                  kind: ob.kind,
-                  classKey: ob.classKey,
-                  ...ob.payload,
+              const res = await appendPatchEntryToSheet(
+                cfg.spreadsheetId,
+                {
+                  id: ob.id,
+                  type: "usthad_patch",
+                  targetId: loggedInUsthad.id,
+                  payload: {
+                    usthadName: loggedInUsthad.name,
+                    kind: ob.kind,
+                    classKey: ob.classKey,
+                    ...ob.payload,
+                  },
+                  status: "pending",
+                  createdAt: ob.createdAt,
                 },
-                status: "pending",
-                createdAt: ob.createdAt,
-              });
-              if (!res.ok) throw new Error("Google Sheets write access (OAuth or Bridge URL) ആവശ്യമാണ്.");
+                { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+              );
+              if (!res.ok) throw new Error("സെർവറിലേക്ക് സേവ് ചെയ്യാൻ സാധിച്ചില്ല.");
               removeUsthadOutboxItem(instId, loggedInUsthad.id, ob.dedupKey);
               syncedCount++;
             }
           }
           syncOutboxState(loggedInUsthad.id);
-          showToast(`✅ ${syncedCount} മാറ്റങ്ങൾ Google Sheet-ലേക്ക് സിങ്ക് ചെയ്തു!`);
+          showToast(`✅ ${syncedCount} മാറ്റങ്ങൾ സെർവറിലേക്ക് സിങ്ക് ചെയ്തു!`);
           await fetchFreshState(loggedInUsthad, activePin, false);
         } catch (err: any) {
-          showToast(err?.message || "Google Sheet സിങ്ക് പരാജയപ്പെട്ടു.", "error");
+          showToast(err?.message || "സെർവർ സിങ്ക് പരാജയപ്പെട്ടു.", "error");
         } finally {
           setManualOutboxSyncBusy(false);
         }
@@ -1459,23 +1461,27 @@ export default function UsthadPortal({
       saveLocallyToTarbiyahStore(targetCycleId, recordsPatch);
 
       const cfg = loadSheetsConfig();
-      if (!cfg?.spreadsheetId) {
+      if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
         setHasUnsavedTarbiyah(false);
-        showToast("✅ ഈ ഡിവൈസിൽ തർബിയ്യത്ത് സ്കോറുകൾ സേവ് ചെയ്തു (Google Sheet ബന്ധിപ്പിച്ചിട്ടില്ല).");
+        showToast("✅ ഈ ഡിവൈസിൽ തർബിയ്യത്ത് സ്കോറുകൾ സേവ് ചെയ്തു.");
         return;
       }
 
       const entries = Object.entries(recordsPatch);
       let wroteAnyRemote = false;
       for (const [sid, rec] of entries) {
-        const res = await upsertSingleTarbiyahRecordToSheet(cfg.spreadsheetId, {
-          cycleId: targetCycleId,
-          className: assignedClass,
-          studentId: sid,
-          studentName: rec.studentName,
-          admissionNo: rec.admissionNumber,
-          record: rec,
-        });
+        const res = await upsertSingleTarbiyahRecordToSheet(
+          cfg.spreadsheetId,
+          {
+            cycleId: targetCycleId,
+            className: assignedClass,
+            studentId: sid,
+            studentName: rec.studentName,
+            admissionNo: rec.admissionNumber,
+            record: rec,
+          },
+          { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+        );
         if (res.ok) wroteAnyRemote = true;
       }
 
@@ -1488,7 +1494,7 @@ export default function UsthadPortal({
         syncOutboxState(loggedInUsthad.id);
         setHasUnsavedTarbiyah(false);
         setLastSyncedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-        showToast("✅ ക്ലാസ്സ് തർബിയ്യത്ത് സ്കോറുകൾ Google Sheet-ലേക്ക് സേവ് ചെയ്തു!");
+        showToast("✅ ക്ലാസ്സ് തർബിയ്യത്ത് സ്കോറുകൾ സെർവറിലേക്ക് സേവ് ചെയ്തു!");
       } else {
         upsertUsthadOutbox(instId, loggedInUsthad.id, {
           id: `${Date.now()}_tar`,
@@ -1503,10 +1509,7 @@ export default function UsthadPortal({
         });
         syncOutboxState(loggedInUsthad.id);
         setHasUnsavedTarbiyah(false);
-        showToast(
-          "ഫോണിൽ സേവ് ചെയ്തു. Google Sheet-ലേക്ക് എഴുതാൻ സദർ Google Login അല്ലെങ്കിൽ Apps Script Bridge URL ആവശ്യമാണ്.",
-          "error"
-        );
+        showToast("ഫോണിൽ സേവ് ചെയ്തു. സെർവർ സിങ്ക് പിന്നീട് പൂർത്തിയാക്കാം.", "error");
       }
     } catch (err: any) {
       upsertUsthadOutbox(instId, loggedInUsthad.id, {
@@ -1522,7 +1525,7 @@ export default function UsthadPortal({
       });
       syncOutboxState(loggedInUsthad.id);
       setHasUnsavedTarbiyah(false);
-      showToast(err?.message || "Google Sheet സേവിംഗിൽ തടസ്സം — ഫോണിൽ സൂക്ഷിച്ചിട്ടുണ്ട്.", "error");
+      showToast(err?.message || "സേവിംഗിൽ തടസ്സം — ഫോണിൽ സൂക്ഷിച്ചിട്ടുണ്ട്.", "error");
     } finally {
       setIsSavingPatch(false);
     }
@@ -1651,11 +1654,11 @@ export default function UsthadPortal({
     });
 
     const cfg = loadSheetsConfig();
-    if (!isDemoMode && cfg?.spreadsheetId) {
+    if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
       setConfirmOptions({
         title: "തർബിയ്യത്ത് സ്കോറുകൾ സേവ് ചെയ്യണോ?",
-        message: `${activeCohortFull} ക്ലാസ്സിലെ ${Object.keys(recordsPatch).length} വിദ്യാർത്ഥികളുടെ തർബിയ്യത്ത് സ്കോറുകൾ Google Sheet-ലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
-        confirmText: "Google Sheet-ൽ സേവ് ചെയ്യുക",
+        message: `${activeCohortFull} ക്ലാസ്സിലെ ${Object.keys(recordsPatch).length} വിദ്യാർത്ഥികളുടെ തർബിയ്യത്ത് സ്കോറുകൾ ക്ലൗഡിലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
+        confirmText: "സെർവറിൽ സേവ് ചെയ്യുക",
         cancelText: "വേണ്ട",
         type: "success",
         icon: "upload",
@@ -1741,24 +1744,28 @@ export default function UsthadPortal({
       }
       setIsSavingPatch(true);
       try {
-        const res = await appendPatchEntryToSheet(cfg.spreadsheetId, {
-          id: `${Date.now()}_ov`,
-          type: "usthad_patch",
-          targetId: loggedInUsthad.id,
-          payload: {
-            usthadName: loggedInUsthad.name,
-            kind: "parent_window_override",
-            classKey: assignedClass,
-            cycleId: targetCycleId,
-            ...opts,
+        const res = await appendPatchEntryToSheet(
+          cfg.spreadsheetId,
+          {
+            id: `${Date.now()}_ov`,
+            type: "usthad_patch",
+            targetId: loggedInUsthad.id,
+            payload: {
+              usthadName: loggedInUsthad.name,
+              kind: "parent_window_override",
+              classKey: assignedClass,
+              cycleId: targetCycleId,
+              ...opts,
+            },
+            status: "pending",
+            createdAt: nowIso,
           },
-          status: "pending",
-          createdAt: nowIso,
-        });
+          { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+        );
         if (res.ok) {
-          showToast(opts.isOpen ? "✅ പാരന്റ് അൺലോക്ക് Google Sheet-ലേക്ക് അയച്ചു!" : "അൺലോക്ക് പിൻവലിച്ചു.");
+          showToast(opts.isOpen ? "✅ പാരന്റ് അൺലോക്ക് സെർവറിലേക്ക് അയച്ചു!" : "അൺലോക്ക് പിൻവലിച്ചു.");
         } else {
-          showToast("ലോക്കലായി തുറന്നു (Google Sheet write ആക്സസ് ഇല്ല).", "error");
+          showToast("ലോക്കലായി തുറന്നു (ക്ലൗഡ് സിങ്ക് ലഭ്യമല്ല).", "error");
         }
       } catch (err: any) {
         showToast(err?.message || "അൺലോക്ക് അയക്കുന്നതിൽ തടസ്സം.", "error");
@@ -1767,10 +1774,10 @@ export default function UsthadPortal({
       }
     };
 
-    if (!isDemoMode && cfg?.spreadsheetId) {
+    if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
       setConfirmOptions({
         title: opts.isOpen ? "പാരന്റ് എൻട്രി അൺലോക്ക് ചെയ്യണോ?" : "അൺലോക്ക് പിൻവലിക്കണോ?",
-        message: "ഈ മാറ്റം Google Sheet-ലേക്ക് രേഖപ്പെടുത്തും (സദർ ഹബ്ബ് അപ്ഡേറ്റ് ചെയ്യുമ്പോൾ പാരന്റ് പോർട്ടലിൽ ബാധകമാകും).",
+        message: "ഈ മാറ്റം സെൻട്രൽ സെർവറിലേക്ക് രേഖപ്പെടുത്തും (സദർ ഹബ്ബ് അപ്ഡേറ്റ് ചെയ്യുമ്പോൾ പാരന്റ് പോർട്ടലിൽ ബാധകമാകും).",
         confirmText: "തുടരുക",
         cancelText: "വേണ്ട",
         type: "info",
@@ -1815,10 +1822,10 @@ export default function UsthadPortal({
     };
 
     const cfg = loadSheetsConfig();
-    if (!isDemoMode && cfg?.spreadsheetId) {
+    if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
       setConfirmOptions({
-        title: "വിദ്യാർത്ഥി വിവരം Google Sheet-ലേക്ക് അയക്കണോ?",
-        message: `${sanitized.length} വിദ്യാർത്ഥികളുടെ വിവരം സദർ ഉസ്താദിന്റെ Google Sheet പട്ടികയിലേക്ക് സേവ് ചെയ്യും.`,
+        title: "വിദ്യാർത്ഥി വിവരം സെർവറിലേക്ക് അയക്കണോ?",
+        message: `${sanitized.length} വിദ്യാർത്ഥികളുടെ വിവരം സദർ ഉസ്താദിന്റെ പട്ടികയിലേക്ക് സേവ് ചെയ്യും.`,
         confirmText: "അയക്കുക",
         cancelText: "വേണ്ട",
         type: "info",
@@ -1827,23 +1834,27 @@ export default function UsthadPortal({
           applyLocal();
           setIsSavingPatch(true);
           try {
-            const res = await appendPatchEntryToSheet(cfg.spreadsheetId, {
-              id: `${Date.now()}_stu`,
-              type: "usthad_patch",
-              targetId: loggedInUsthad.id,
-              payload: {
-                usthadName: loggedInUsthad.name,
-                kind: "students_upsert",
-                classKey: assignedClass,
-                students: sanitized,
+            const res = await appendPatchEntryToSheet(
+              cfg.spreadsheetId,
+              {
+                id: `${Date.now()}_stu`,
+                type: "usthad_patch",
+                targetId: loggedInUsthad.id,
+                payload: {
+                  usthadName: loggedInUsthad.name,
+                  kind: "students_upsert",
+                  classKey: assignedClass,
+                  students: sanitized,
+                },
+                status: "pending",
+                createdAt: new Date().toISOString(),
               },
-              status: "pending",
-              createdAt: new Date().toISOString(),
-            });
+              { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+            );
             if (res.ok) {
-              showToast(`✅ ${sanitized.length} വിദ്യാർത്ഥി വിവരം Google Sheet-ലേക്ക് അയച്ചു!`);
+              showToast(`✅ ${sanitized.length} വിദ്യാർത്ഥി വിവരം സെർവറിലേക്ക് അയച്ചു!`);
             } else {
-              showToast("ലോക്കലായി ചേർത്തു (ഷീറ്റിലേക്ക് അയക്കാൻ Bridge URL / OAuth വേണം).", "error");
+              showToast("ലോക്കലായി ചേർത്തു.", "error");
             }
           } catch (err: any) {
             showToast(err?.message || "വിദ്യാർത്ഥി വിവരം അയക്കുന്നതിൽ തടസ്സം.", "error");
@@ -1898,12 +1909,12 @@ export default function UsthadPortal({
     };
 
     const cfg = loadSheetsConfig();
-    if (!isDemoMode && cfg?.spreadsheetId) {
+    if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
       setConfirmOptions({
         title: approve ? "പുതിയ PIN അംഗീകരിക്കണോ?" : "PIN മാറ്റൽ നിരസിക്കണോ?",
         message: approve
-          ? `${targetStu?.name || "വിദ്യാർത്ഥി"} ആവശ്യപ്പെട്ട പുതിയ PIN (${newPin}) Google Sheet-ലേക്ക് രേഖപ്പെടുത്തും.`
-          : `${targetStu?.name || "വിദ്യാർത്ഥി"}-യുടെ PIN അപേക്ഷ നിരസിച്ചതായി Google Sheet-ലേക്ക് രേഖപ്പെടുത്തും.`,
+          ? `${targetStu?.name || "വിദ്യാർത്ഥി"} ആവശ്യപ്പെട്ട പുതിയ PIN (${newPin}) സെർവറിലേക്ക് രേഖപ്പെടുത്തും.`
+          : `${targetStu?.name || "വിദ്യാർത്ഥി"}-യുടെ PIN അപേക്ഷ നിരസിച്ചതായി സെർവറിലേക്ക് രേഖപ്പെടുത്തും.`,
         confirmText: approve ? "അംഗീകരിക്കുക" : "നിരസിക്കുക",
         cancelText: "റദ്ദാക്കുക",
         type: approve ? "success" : "danger",
@@ -1912,29 +1923,33 @@ export default function UsthadPortal({
           applyPinLocal();
           setIsSavingPatch(true);
           try {
-            const res = await appendPatchEntryToSheet(cfg.spreadsheetId, {
-              id: `${Date.now()}_pin`,
-              type: "usthad_patch",
-              targetId: loggedInUsthad.id,
-              payload: {
-                usthadName: loggedInUsthad.name,
-                kind: "parent_pin_reset",
-                classKey: assignedClass,
-                studentId,
-                newPin: approve ? newPin : undefined,
-                approve,
+            const res = await appendPatchEntryToSheet(
+              cfg.spreadsheetId,
+              {
+                id: `${Date.now()}_pin`,
+                type: "usthad_patch",
+                targetId: loggedInUsthad.id,
+                payload: {
+                  usthadName: loggedInUsthad.name,
+                  kind: "parent_pin_reset",
+                  classKey: assignedClass,
+                  studentId,
+                  newPin: approve ? newPin : undefined,
+                  approve,
+                },
+                status: "pending",
+                createdAt: nowIso,
               },
-              status: "pending",
-              createdAt: nowIso,
-            });
+              { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+            );
             if (res.ok) {
               showToast(
                 approve
-                  ? `✅ പാരന്റ് PIN (${newPin}) അംഗീകരിച്ച് Google Sheet-ലേക്ക് അയച്ചു.`
+                  ? `✅ പാരന്റ് PIN (${newPin}) അംഗീകരിച്ച് സെർവറിലേക്ക് അയച്ചു.`
                   : "അഭ്യർത്ഥന നിരസിച്ചു."
               );
             } else {
-              showToast("ലോക്കലായി അപ്ഡേറ്റ് ചെയ്തു (ഷീറ്റിലേക്ക് അയക്കാൻ Bridge / OAuth വേണം).", "error");
+              showToast("ലോക്കലായി അപ്ഡേറ്റ് ചെയ്തു.", "error");
             }
           } catch (err: any) {
             showToast(err?.message || "PIN അപ്ഡേറ്റിൽ തടസ്സം.", "error");
@@ -2428,7 +2443,7 @@ export default function UsthadPortal({
               onClick={() => void fetchFreshState(loggedInUsthad, activePin, false)}
               disabled={isSyncingState}
               className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer"
-              title={lastSyncedAt ? `Last synced: ${lastSyncedAt}` : "Refresh from Google Sheet"}
+              title={lastSyncedAt ? `Last synced: ${lastSyncedAt}` : "സെർവറിൽ നിന്ന് പുതുക്കുക"}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncingState ? "animate-spin text-emerald-600" : ""}`} />
               <span className="hidden sm:inline">സിങ്ക്</span>
@@ -2453,7 +2468,7 @@ export default function UsthadPortal({
             <div className="flex items-center gap-2 text-amber-950 font-bold">
               <Cloud className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                {pendingOutboxItems.length} മാറ്റങ്ങൾ ഫോണിൽ സൂക്ഷിച്ചിരിക്കുന്നു — Google Sheet-ലേക്ക് സിങ്ക് ബാക്കിയാണ്.
+                {pendingOutboxItems.length} മാറ്റങ്ങൾ ഫോണിൽ സൂക്ഷിച്ചിരിക്കുന്നു — സെർവറിലേക്ക് സിങ്ക് ബാക്കിയാണ്.
               </span>
             </div>
             <button

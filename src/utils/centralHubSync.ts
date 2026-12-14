@@ -22,11 +22,11 @@ import {
   deriveStudentPin,
   formatDobReadable,
 } from "../types";
-import { getSheetsAccessToken } from "../services/googleAuth";
 import {
   loadSheetsConfig,
   pushFullWorkspaceToSheet,
   pullFullWorkspaceFromSheet,
+  ackPatchesViaBridge,
 } from "../services/googleSheetsDb";
 import { collectStoredTarbiyahCycles as collectTarbiyahV2Cycles } from "./tarbiyahStore";
 
@@ -1229,9 +1229,6 @@ export function buildUsthadPortalUrl(instId: string, usthadId?: string): string 
   params.set("view", "usthad");
   params.set("inst", instId);
   if (usthadId) params.set("usthad", usthadId);
-  const cfg = loadSheetsConfig();
-  if (cfg?.spreadsheetId) params.set("sheet", cfg.spreadsheetId);
-  if (cfg?.bridgeUrl) params.set("bridge", cfg.bridgeUrl);
   return `${base}?${params.toString()}`;
 }
 
@@ -1267,9 +1264,6 @@ export function buildParentPortalUrl(
   if (options?.tab) {
     params.set("tab", options.tab);
   }
-  const cfg = loadSheetsConfig();
-  if (cfg?.spreadsheetId) params.set("sheet", cfg.spreadsheetId);
-  if (cfg?.bridgeUrl) params.set("bridge", cfg.bridgeUrl);
   return `${base}?${params.toString()}`;
 }
 
@@ -1877,8 +1871,7 @@ export async function pushSadarSnapshotToServer(
 ): Promise<{ success: boolean; firestoreOk?: boolean; serverOk?: boolean; firestoreError?: string; pendingPatches?: UsthadSyncPatch[] }> {
   if (!instId) return { success: false };
   const cfg = loadSheetsConfig();
-  const token = getSheetsAccessToken();
-  if (!cfg?.spreadsheetId || !token) {
+  if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
     return { success: true, serverOk: false, firestoreOk: true };
   }
   try {
@@ -1907,7 +1900,8 @@ export async function pushSadarSnapshotToServer(
         usthads: snapshot.usthads || [],
         cycles,
       },
-      token
+      null,
+      { madrasaId: instId, bridgeUrl: cfg.bridgeUrl }
     );
     return { success: true, serverOk: true, firestoreOk: true };
   } catch (err: any) {
@@ -1915,11 +1909,14 @@ export async function pushSadarSnapshotToServer(
   }
 }
 
-export async function pullSadarPendingPatches(_instId: string): Promise<UsthadSyncPatch[]> {
+export async function pullSadarPendingPatches(instId: string): Promise<UsthadSyncPatch[]> {
   const cfg = loadSheetsConfig();
-  if (!cfg?.spreadsheetId) return [];
+  if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) return [];
   try {
-    const snap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId);
+    const snap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+      bridgeUrl: cfg.bridgeUrl,
+      madrasaId: instId,
+    });
     return snap.patches
       .filter((p) => p.type === "usthad_patch" && p.status === "pending")
       .map((p) => ({
@@ -1934,8 +1931,12 @@ export async function pullSadarPendingPatches(_instId: string): Promise<UsthadSy
   }
 }
 
-export async function ackSadarPatches(_instId: string, _patchIds: string[]): Promise<void> {
-  // Patches are resolved upon full sheet sync
+export async function ackSadarPatches(instId: string, patchIds: string[]): Promise<void> {
+  const cfg = loadSheetsConfig();
+  if (!cfg?.spreadsheetId || !cfg?.bridgeUrl || !patchIds?.length) return;
+  try {
+    await ackPatchesViaBridge(cfg.spreadsheetId, patchIds, instId, { bridgeUrl: cfg.bridgeUrl });
+  } catch {}
 }
 
 

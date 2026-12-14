@@ -7,7 +7,6 @@ import {
   normalizeTarbiyahMadrasaId,
   recalculateStudentTarbiyahRecord,
 } from "../types";
-import { getSheetsAccessToken } from "../services/googleAuth";
 import { loadSheetsConfig, pushTarbiyahAllToSheet } from "../services/googleSheetsDb";
 
 export const TARBIYAH_V2_CLEAN_SLATE_KEY = "tarbiyah_v2_clean_slate_done";
@@ -306,16 +305,10 @@ export function formatTarbiyahPersistenceErrorMl(rawErr: unknown): string {
         : String(rawErr || "");
   const lower = rawStr.toLowerCase();
 
-  if (lower.includes("401") || lower.includes("unauthorized") || lower.includes("token")) {
-    return "Google Sheets ലോഗിൻ സെഷൻ കാലഹരണപ്പെട്ടിരിക്കുന്നു. ദയവായി വീണ്ടും Sign in with Google ചെയ്യുക.";
-  }
-  if (lower.includes("403") || lower.includes("forbidden") || lower.includes("permission")) {
-    return "ഈ Google Sheet തിരുത്താൻ നിലവിലെ അക്കൗണ്ടിന് അനുമതിയില്ല (403). ഷീറ്റിന്റെ ഉടമസ്ഥതയുള്ള അക്കൗണ്ടിൽ ലോഗിൻ ചെയ്യുക.";
-  }
   if (lower.includes("offline") || lower.includes("failed to fetch") || lower.includes("network")) {
     return "ഇന്റർനെറ്റ് കണക്ഷൻ തടസ്സപ്പെട്ടിരിക്കുന്നു. ഡാറ്റ ഈ ഉപകരണത്തിൽ സേവ് ചെയ്തിട്ടുണ്ട്.";
   }
-  return rawStr || "Google Sheets-ലേക്ക് ഡാറ്റ സേവ് ചെയ്യുന്നതിൽ തടസ്സം നേരിട്ടു. വീണ്ടും ശ്രമിക്കുക.";
+  return rawStr || "സെർവറിലേക്ക് ഡാറ്റ സേവ് ചെയ്യുന്നതിൽ തടസ്സം നേരിട്ടു. വീണ്ടും ശ്രമിക്കുക.";
 }
 
 export interface PersistTarbiyahResult {
@@ -334,10 +327,8 @@ export async function persistTarbiyahV2Store(params: {
 }): Promise<PersistTarbiyahResult> {
   const saved = saveTarbiyahV2StoreLocally(params.madrasaId, params.store);
   const cfg = loadSheetsConfig();
-  const token = getSheetsAccessToken();
 
-  if (!cfg?.spreadsheetId || !token) {
-    // Saved cleanly locally; will sync when user pushes to Google Sheet
+  if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) {
     return { saved, success: true, error: null };
   }
 
@@ -349,7 +340,10 @@ export async function persistTarbiyahV2Store(params: {
         if (rawSt) studentsList = JSON.parse(rawSt);
       } catch {}
     }
-    await pushTarbiyahAllToSheet(cfg.spreadsheetId, saved.cycles, studentsList, token);
+    await pushTarbiyahAllToSheet(cfg.spreadsheetId, saved.cycles, studentsList, null, {
+      madrasaId: params.madrasaId,
+      bridgeUrl: cfg.bridgeUrl,
+    });
     return { saved, success: true, error: null };
   } catch (err: any) {
     return {

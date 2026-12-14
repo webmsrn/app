@@ -434,7 +434,7 @@ export default function MadrasaCentralHub({
   // RBAC capabilities for current actor (Sadar Google Login always retains admin power; Preview Mode only scopes view)
   const canEditStudents = !activeUsthadSession || activeUsthadSession.permissions?.canEditStudents !== false;
   const canResetPin = !activeUsthadSession || activeUsthadSession.permissions?.canResetParentPin !== false;
-  const isSadarView = Boolean(isSadarAuthenticated) || !activeUsthadSession;
+  const isSadarView = Boolean(isSadarAuthenticated || isDemoMode) && !activeUsthadSession;
 
   // --- COMPUTED STATS ---
   const stats = useMemo(() => {
@@ -962,8 +962,7 @@ export default function MadrasaCentralHub({
 
   const getDirectUsthadLink = (u: CentralUsthad): string | null => {
     if (!institutionUid || institutionUid.startsWith("demo_")) {
-      showToast("മറ്റു ഫോണുകളിലേക്ക് ക്ലൗഡ് ലിങ്ക് അയക്കാൻ ആദ്യം സദർ Google അക്കൗണ്ടിൽ ലോഗിൻ ചെയ്യുക.");
-      onRequireGoogleLogin?.();
+      showToast("മറ്റു ഫോണുകളിലേക്ക് ക്ലൗഡ് ലിങ്ക് അയക്കാൻ ആദ്യം സദർ അക്കൗണ്ടിൽ ലോഗിൻ ചെയ്യുക.");
       return null;
     }
     return buildUsthadPortalUrl(institutionUid, u.id);
@@ -1084,27 +1083,6 @@ export default function MadrasaCentralHub({
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {onOpenSheetsConfig && (
-            <button
-              type="button"
-              onClick={onOpenSheetsConfig}
-              className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
-                sheetsConnected
-                  ? isDark
-                    ? "border-emerald-800/70 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50"
-                    : "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  : isDark
-                  ? "border-amber-800/70 bg-amber-950/40 text-amber-300 hover:bg-amber-900/50"
-                  : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-              }`}
-              title={sheetsTitle || "Google Sheets ഡാറ്റാബേസ്"}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">
-                {sheetsConnected ? "Google Sheet" : "Sheet ബന്ധിപ്പിക്കുക"}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onBackToLanding}
@@ -1124,7 +1102,7 @@ export default function MadrasaCentralHub({
               onClick={() => {
                 setPendingHubConfirm({
                   title: "സദർ അക്കൗണ്ടിൽ നിന്ന് ലോഗൗട്ട് ചെയ്യണോ?",
-                  description: "ലോഗൗട്ട് ചെയ്യുന്നതിന് മുമ്പ് മാറ്റങ്ങൾ Google Sheets-ലേക്ക് സേവ് ചെയ്തിട്ടുണ്ടെന്ന് ഉറപ്പുവരുത്തുക.",
+                  description: "ലോഗൗട്ട് ചെയ്യുന്നതിന് മുമ്പ് മാറ്റങ്ങൾ ക്ലൗഡ് സെർവറിലേക്ക് സേവ് ചെയ്തിട്ടുണ്ടെന്ന് ഉറപ്പുവരുത്തുക.",
                   confirmLabel: "ലോഗൗട്ട്",
                   onConfirm: () => onSadarLogout(),
                 });
@@ -1284,12 +1262,12 @@ export default function MadrasaCentralHub({
                       <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                         {isDemoMode
                           ? "ഡെമോ മദ്റസ സജീവമാണ് — പ്രാരംഭ സെറ്റപ്പ് (Let's Start)"
-                          : "പ്രാരംഭ സെറ്റപ്പ് — മദ്റസ & Google Sheets സജ്ജീകരിക്കൂ"}
+                          : "പ്രാരംഭ സെറ്റപ്പ് — മദ്റസ പ്രൊഫൈൽ സജ്ജീകരിക്കൂ"}
                       </h2>
                       <p className={`text-xs leading-relaxed ${isDark ? "text-slate-300" : "text-slate-600"}`}>
                         {isDemoMode
                           ? "സാമ്പിൾ വിവരങ്ങളിലൂടെ തർബിയ്യത്ത് ടേമുകളും പോർട്ടലുകളും പരീക്ഷിച്ചു നോക്കാം. സ്വന്തം മദ്റസ തുടങ്ങാൻ 01, 02 ക്രമീകരണങ്ങൾ പൂരിപ്പിച്ചാൽ മതി."
-                          : "ആദ്യമായി 01 പ്രൊഫൈലും 02 ക്ലാസ് & ഡിവിഷനും Google Sheets ഡാറ്റാബേസും സജ്ജമാക്കൂ."}
+                          : "ആദ്യമായി 01 പ്രൊഫൈലും 02 ക്ലാസ് & ഡിവിഷനും സജ്ജമാക്കൂ."}
                       </p>
                     </div>
                   </div>
@@ -1334,17 +1312,6 @@ export default function MadrasaCentralHub({
                     <span>02. ക്ലാസ് & ഡിവിഷൻ ക്രമീകരണം</span>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                   </button>
-
-                  {onOpenSheetsConfig && (
-                    <button
-                      type="button"
-                      onClick={onOpenSheetsConfig}
-                      className="min-h-[44px] px-4 rounded-2xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer transition shadow-2xs"
-                    >
-                      <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                      <span>{sheetsConnected ? "Google Sheet സിങ്ക് ക്രമീകരണം" : "Google Sheet ബന്ധിപ്പിക്കുക"}</span>
-                    </button>
-                  )}
 
                   {isDemoMode && onStartFreshMadrasa && (
                     <button
@@ -1540,16 +1507,16 @@ export default function MadrasaCentralHub({
 
               <button
                 type="button"
-                onClick={() => onOpenSheetsConfig?.()}
+                onClick={() => onSyncToCloud?.()}
                 className={`p-3 sm:p-4 rounded-xl sm:rounded-2xl border text-left transition cursor-pointer ${
                   isDark ? "bg-slate-900 border-slate-800 hover:border-sky-700" : "bg-white border-slate-200 hover:border-sky-300"
                 }`}
               >
                 <p className={`text-[11px] sm:text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Google Sheets ഡാറ്റാബേസ്
+                  ക്ലൗഡ് സിങ്ക് & രജിസ്റ്റർ
                 </p>
                 <p className={`text-sm sm:text-base font-black mt-1 truncate ${sheetsConnected ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
-                  {sheetsConnected ? (sheetsTitle || "Sheet ബന്ധിപ്പിച്ചു") : "ബന്ധിപ്പിച്ചിട്ടില്ല"}
+                  {sheetsConnected ? "സെർവർ സിങ്ക് സജീവം" : "ലോക്കൽ മോഡ്"}
                 </p>
                 <p className={`text-[10px] sm:text-[11px] mt-0.5 tabular-nums ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                   {deletedStudentIds.length} നീക്കം · {stats.archivedCount} ആർക്കൈവ്
@@ -1959,7 +1926,7 @@ export default function MadrasaCentralHub({
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <h3 className="text-sm font-bold">ആപ്പുകളും പോർട്ടലുകളും (Tarbiyah & Portals)</h3>
                 <span className={`text-[11px] font-semibold tabular-nums ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  {stats.totalActive} കുട്ടികൾ · {sheetsConnected ? "Google Sheets സിങ്ക്ഡ്" : "ലോക്കൽ മോഡ്"}
+                  {stats.totalActive} കുട്ടികൾ · {sheetsConnected ? "ക്ലൗഡ് സിങ്ക്ഡ്" : "ലോക്കൽ മോഡ്"}
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -2690,7 +2657,7 @@ export default function MadrasaCentralHub({
                   </span>
                   <div className="min-w-0">
                     <h2 className="text-sm sm:text-base font-extrabold truncate">
-                      01. മദ്റസ പ്രൊഫൈൽ & Google Sheets
+                      01. മദ്റസ പ്രൊഫൈൽ
                     </h2>
                     <p className={`text-xs truncate mt-0.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                       {profileForm.madrasaName || madrasaName} · {profileForm.academicYear || academicYear}

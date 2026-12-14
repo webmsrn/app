@@ -22,7 +22,6 @@ import {
   buildDefaultClasses1To12,
   normalizeTarbiyahMadrasaId,
 } from "../types";
-import { getSheetsAccessToken } from "../services/googleAuth";
 import { loadSheetsConfig, pullFullWorkspaceFromSheet } from "../services/googleSheetsDb";
 import {
   ClassDivisionEntry,
@@ -266,10 +265,13 @@ export default function TarbiyahManager({
 
       // Pull from connected Google Sheet if configured
       const sheetsCfg = loadSheetsConfig();
-      if (sheetsCfg?.spreadsheetId && !hydratedRef.current) {
+      if (sheetsCfg?.spreadsheetId && sheetsCfg?.bridgeUrl && !hydratedRef.current) {
         hydratedRef.current = true;
         try {
-          const snap = await pullFullWorkspaceFromSheet(sheetsCfg.spreadsheetId);
+          const snap = await pullFullWorkspaceFromSheet(sheetsCfg.spreadsheetId, {
+            bridgeUrl: sheetsCfg.bridgeUrl,
+            madrasaId: canonicalId,
+          });
           if (mounted && Array.isArray(snap.cycles) && snap.cycles.length > 0) {
             setStore((prev) => {
               const deletedIdsSet = new Set([...prev.deletedIds, ...(snap.meta.deletedCycleIds || [])]);
@@ -506,7 +508,8 @@ export default function TarbiyahManager({
         return;
       }
     }
-    const hasSheetsToken = Boolean(loadSheetsConfig()?.spreadsheetId && getSheetsAccessToken());
+    const cfg = loadSheetsConfig();
+    const hasSheetsToken = Boolean(cfg?.spreadsheetId && cfg?.bridgeUrl);
     const hasStructuralDiffs =
       hasSheetsToken ||
       workspaceDiffs.some((d) => d.category !== "entries") ||
