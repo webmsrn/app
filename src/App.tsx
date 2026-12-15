@@ -63,7 +63,6 @@ import {
   migrateLegacyTarbiyahCyclesFromSheet,
 } from "./services/googleSheetsDb";
 import { ErrorBoundary } from "./ErrorBoundary";
-import LandingPage from "./components/LandingPage";
 import MadrasaCentralHub, { HubTab, MadrasaSectionKey } from "./components/MadrasaCentralHub";
 import TarbiyahManager from "./components/TarbiyahManager";
 import UsthadPortal from "./components/UsthadPortal";
@@ -71,18 +70,19 @@ import ParentPortal from "./components/ParentPortal";
 import SamasthaCsvImporterModal from "./components/SamasthaCsvImporterModal";
 import SadarLoginGate from "./components/SadarLoginGate";
 import ConfirmModal, { ConfirmDialogOptions } from "./components/ConfirmModal";
+import { Users, GraduationCap, Building2, X } from "lucide-react";
 
-type ActiveAppView = "landing" | "workspace" | "tarbiyah" | "usthad" | "parent";
+type ActiveAppView = "workspace" | "tarbiyah" | "usthad" | "parent";
 
 function resolveInitialViewFromUrl(): ActiveAppView {
-  if (typeof window === "undefined") return "landing";
+  if (typeof window === "undefined") return "parent";
   const sp = new URLSearchParams(window.location.search);
   const v = (sp.get("view") || "").trim().toLowerCase();
   if (v === "workspace" || v === "hub") return "workspace";
   if (v === "tarbiyah") return "tarbiyah";
   if (v === "usthad") return "usthad";
   if (v === "parent-portal" || v === "parent") return "parent";
-  return "landing";
+  return "parent";
 }
 
 function resolveUrlPortalParams(): { inst: string; usthad: string } {
@@ -98,10 +98,8 @@ function syncUrlViewParam(view: ActiveAppView) {
   if (typeof window === "undefined") return;
   try {
     const url = new URL(window.location.href);
-    if (view === "landing") {
+    if (view === "parent") {
       url.searchParams.delete("view");
-    } else if (view === "parent") {
-      url.searchParams.set("view", "parent-portal");
     } else {
       url.searchParams.set("view", view);
     }
@@ -113,6 +111,7 @@ function syncUrlViewParam(view: ActiveAppView) {
 
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveAppView>(() => resolveInitialViewFromUrl());
+  const [isPortalSwitcherOpen, setIsPortalSwitcherOpen] = useState<boolean>(false);
   const urlPortalParams = useMemo(() => resolveUrlPortalParams(), []);
   const [hubInitialTab, setHubInitialTab] = useState<HubTab>("hub");
   const [hubFocusSection, setHubFocusSection] = useState<MadrasaSectionKey | undefined>(undefined);
@@ -751,24 +750,10 @@ export default function App() {
         </div>
       )}
 
-      {activeView === "landing" && (
-        <LandingPage
-          madrasaName={madrasaName}
-          studentsCount={students.filter((s) => s.isActive !== false).length}
-          usthadsCount={usthads.filter((u) => u.isActive !== false).length}
-          sheetsConnected={Boolean(sheetsConfig?.spreadsheetId && sheetsConfig?.bridgeUrl)}
-          onOpenCentralHub={() => navigateToView("workspace")}
-          onOpenTarbiyahManager={() => navigateToView("tarbiyah")}
-          onOpenUsthadPortal={() => navigateToView("usthad")}
-          onOpenParentPortal={() => navigateToView("parent")}
-          onOpenDemoMode={handleActivateDemo}
-        />
-      )}
-
       {needsSadarAuth && (
         <SadarLoginGate
           onSuccess={(sess) => void handleSadarLoginSuccess(sess)}
-          onBackToLanding={() => navigateToView("landing")}
+          onBackToLanding={() => navigateToView("parent")}
           onOpenDemoMode={handleActivateDemo}
         />
       )}
@@ -792,7 +777,7 @@ export default function App() {
           isCloudSyncPending={isCloudSyncPending}
           onRetryCloudSync={triggerManualSyncToSheets}
           lastSyncedTime={lastSyncedTime}
-          onBackToLanding={() => navigateToView("landing")}
+          onBackToLanding={() => setIsPortalSwitcherOpen(true)}
           onLaunchSuite={(suite) => {
             if (suite === "tarbiyah") navigateToView("tarbiyah");
           }}
@@ -859,7 +844,7 @@ export default function App() {
           classDivisionsMap={classDivisionsMap}
           autoCalculateMeeladCategory={autoCalculateMeeladCategory}
           onBackToWorkspace={() => navigateToView("workspace")}
-          onBackToLanding={() => navigateToView("landing")}
+          onBackToLanding={() => setIsPortalSwitcherOpen(true)}
           onOpenParentPortal={() => navigateToView("parent")}
           onImportStudents={handleUpsertStudents}
           onUpdateWorkspaceStudents={persistStudents}
@@ -887,7 +872,7 @@ export default function App() {
         <UsthadPortal
           instId={urlPortalParams.inst || canonicalInstId}
           preselectedUsthadId={urlPortalParams.usthad || undefined}
-          onBackToLanding={() => navigateToView("landing")}
+          onBackToLanding={() => setIsPortalSwitcherOpen(true)}
         />
       )}
 
@@ -895,9 +880,125 @@ export default function App() {
         <ParentPortal
           instId={urlPortalParams.inst || canonicalInstId}
           defaultMadrasaId={urlPortalParams.inst || canonicalInstId}
-          onBackToLanding={() => navigateToView("landing")}
+          onBackToLanding={() => setIsPortalSwitcherOpen(true)}
         />
       )}
+
+      {/* PORTAL ROLE SWITCHER MODAL */}
+      {isPortalSwitcherOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsPortalSwitcherOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-sm w-full border border-slate-200 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">പോർട്ടൽ മാറ്റുക</h3>
+                <p className="text-[11px] text-slate-500 font-semibold">{madrasaName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPortalSwitcherOpen(false)}
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigateToView("parent");
+                  setIsPortalSwitcherOpen(false);
+                }}
+                className={`w-full min-h-[48px] px-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 cursor-pointer transition ${
+                  activeView === "parent"
+                    ? "bg-emerald-50 border-emerald-400 text-emerald-950"
+                    : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-extrabold">പാരന്റ് പോർട്ടൽ</h4>
+                    <p className="text-[11px] text-slate-500">രക്ഷിതാക്കളുടെ തർബിയ്യത്ത് എൻട്രി</p>
+                  </div>
+                </div>
+                {activeView === "parent" && (
+                  <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                    ആക്ടീവ്
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigateToView("usthad");
+                  setIsPortalSwitcherOpen(false);
+                }}
+                className={`w-full min-h-[48px] px-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 cursor-pointer transition ${
+                  activeView === "usthad"
+                    ? "bg-sky-50 border-sky-400 text-sky-950"
+                    : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
+                    <GraduationCap className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-extrabold">ഉസ്താദ് പോർട്ടൽ</h4>
+                    <p className="text-[11px] text-slate-500">ക്ലാസ്സ് ഉസ്താദിന്റെ വിലയിരുത്തൽ</p>
+                  </div>
+                </div>
+                {activeView === "usthad" && (
+                  <span className="text-[10px] font-extrabold text-sky-700 bg-sky-100 px-2 py-0.5 rounded-full">
+                    ആക്ടീവ്
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigateToView("workspace");
+                  setIsPortalSwitcherOpen(false);
+                }}
+                className={`w-full min-h-[48px] px-3.5 rounded-2xl border text-left flex items-center justify-between gap-3 cursor-pointer transition ${
+                  activeView === "workspace" || activeView === "tarbiyah"
+                    ? "bg-purple-50 border-purple-400 text-purple-950"
+                    : "bg-white border-slate-200 text-slate-800 hover:bg-slate-50"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center shrink-0">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h4 className="text-xs font-extrabold">സദർ കൺസോൾ / ഹബ്</h4>
+                    <p className="text-[11px] text-slate-500">അഡ്മിനിസ്ട്രേഷൻ & ക്രമീകരണങ്ങൾ</p>
+                  </div>
+                </div>
+                {(activeView === "workspace" || activeView === "tarbiyah") && (
+                  <span className="text-[10px] font-extrabold text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full">
+                    ആക്ടീവ്
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* SAMASTHA CSV IMPORTER */}
       <SamasthaCsvImporterModal

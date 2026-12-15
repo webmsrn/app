@@ -68,19 +68,7 @@ interface ParentTarbiyahSwipeDeckProps {
 
 function shouldAutoAdvanceQuestion(q: TarbiyahQuestion): boolean {
   if (!q) return false;
-  if (q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0) return false;
-  if (
-    q.answerType === "yes_no" ||
-    q.answerType === "mcq_points" ||
-    q.answerType === "grade_pills" ||
-    q.answerType === "stars"
-  ) {
-    return true;
-  }
-  if (q.answerType === "namaz_options" && q.namazConfig?.mode === "simple") {
-    return true;
-  }
-  return false;
+  return true;
 }
 
 export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = ({
@@ -250,22 +238,13 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   );
 
   const autoNextButtonNode = (
-    <button
-      type="button"
-      onClick={() => {
-        clearPendingAutoNext();
-        setAutoNextEnabled((prev) => !prev);
-      }}
-      className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition shrink-0 whitespace-nowrap ${
-        autoNextEnabled
-          ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-          : "bg-white border-slate-300 text-slate-600"
-      }`}
-      title="ഒറ്റ-ടാപ്പ് ചോദ്യങ്ങളിൽ സ്വയം അടുത്ത കാർഡിലേക്ക് മാറുക"
+    <span
+      className="min-h-[32px] px-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-[11px] font-bold flex items-center gap-1 shrink-0 whitespace-nowrap shadow-2xs"
+      title="ഉത്തരം നൽകിയ ഉടൻ അടുത്ത കാർഡിലേക്ക് ഓട്ടോമാറ്റിക്കായി മാറും"
     >
-      <Zap className="w-3 h-3 shrink-0" />
-      <span>ഓട്ടോ-നെക്സ്റ്റ്: {autoNextEnabled ? "ഓൺ" : "ഓഫ്"}</span>
-    </button>
+      <Zap className="w-3 h-3 text-emerald-600 shrink-0" />
+      <span>ഓട്ടോ-നെക്സ്റ്റ്</span>
+    </span>
   );
 
   const swipeViewportNode = (
@@ -371,16 +350,18 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   checked={Boolean(tarBonusChecked[q.id])}
                   uiStyle={isGamifiedTerm ? "gamified" : "classic"}
                   onFeedback={isGamifiedTerm ? fireGamifiedWidgetFeedback : undefined}
-                  onToggle={(next) => onToggleBonus(q, next)}
+                  onToggle={(next) => {
+                    onToggleBonus(q, next);
+                    clearPendingAutoNext();
+                    autoNextTimerRef.current = setTimeout(() => {
+                      setCurrentIndex((prev) => Math.min(fixedOpen.length, prev + 1));
+                    }, 420);
+                  }}
                 />
               )}
 
               <div className="pt-1 text-[11px] text-slate-500 font-medium flex items-center justify-between gap-2">
-                <span>
-                  {canAutoAdvance
-                    ? "ഉത്തരം തൊട്ടാൽ തനിയെ അടുത്ത കാർഡിലേക്ക് പോകും"
-                    : "അടയാളപ്പെടുത്തിയ ശേഷം 'അടുത്തത്' അമർത്തുക അല്ലെങ്കിൽ ഇടത്തോട്ട് സ്വൈപ്പ് ചെയ്യുക"}
-                </span>
+                <span>ഉത്തരം നൽകുമ്പോൾ സ്വയം അടുത്ത ചോദ്യത്തിലേക്ക് മാറും (ഓട്ടോ-നെക്സ്റ്റ്)</span>
               </div>
             </div>
           );
@@ -466,20 +447,20 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               })}
             </div>
 
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-              <span>
-                {cycle.allowParentEditBeforeDeadline
-                  ? "അവസാന സമയം വരെ തിരുത്താൻ സദർ അനുമതി നൽകിയിട്ടുണ്ട്."
-                  : curCad === "daily"
-                  ? "സമർപ്പിച്ച ഉടൻ ഇന്നത്തെ ദൈനംദിന എൻട്രി ലോക്കാവും. പിന്നെ തിരുത്താൻ സദർ/ഉസ്താദ് അൺലോക്ക് ആവശ്യമാണ്."
-                  : curCad === "weekly"
-                  ? "സമർപ്പിച്ച ഉടൻ ഈ ആഴ്ചയിലെ എൻട്രി ലോക്കാവും."
-                  : activeSlotLabelMl
-                  ? `സമർപ്പിച്ച ഉടൻ ഈ ${activeSlotLabelMl} എൻട്രി ലോക്കാവും.`
-                  : "സമർപ്പിച്ച ഉടൻ ഈ വിഭാഗം ലോക്കാവും."}
-              </span>
-            </div>
+            {!cycle.allowParentEditBeforeDeadline && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>
+                  {curCad === "daily"
+                    ? "സമർപ്പിച്ച ഉടൻ ഇന്നത്തെ ദൈനംദിന എൻട്രി ലോക്കാവും. പിന്നെ തിരുത്താൻ സദർ/ഉസ്താദ് അൺലോക്ക് ആവശ്യമാണ്."
+                    : curCad === "weekly"
+                    ? "സമർപ്പിച്ച ഉടൻ ഈ ആഴ്ചയിലെ എൻട്രി ലോക്കാവും."
+                    : activeSlotLabelMl
+                    ? `സമർപ്പിച്ച ഉടൻ ഈ ${activeSlotLabelMl} എൻട്രി ലോക്കാവും.`
+                    : "സമർപ്പിച്ച ഉടൻ ഈ വിഭാഗം ലോക്കാവും."}
+                </span>
+              </div>
+            )}
 
             <label className="min-h-[44px] p-3.5 rounded-xl bg-emerald-50/75 border border-emerald-200 flex items-start gap-3 cursor-pointer">
               <input
@@ -512,8 +493,8 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               <SavingButtonContent
                 isSaving={tarSubmitting}
                 savingLabel="സേവ് ചെയ്ത് സമർപ്പിക്കുന്നു..."
-                idleLabel={`${getCadenceShortMl(curCad)} · ഉറപ്പാണ്, Submit & Lock ചെയ്യുക`}
-                icon={<Send className="w-4 h-4 shrink-0" />}
+                idleLabel="Submit & Lock"
+                icon={<Lock className="w-4 h-4 shrink-0" />}
               />
             </button>
           </div>
@@ -528,33 +509,33 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
         type="button"
         disabled={currentIndex === 0}
         onClick={() => goToIndex(currentIndex - 1)}
-        className="min-h-[46px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-extrabold text-slate-800 flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+        className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-extrabold text-slate-800 flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
       >
         <ChevronLeft className="w-4 h-4 shrink-0" />
         <span>മുമ്പത്തേത്</span>
       </button>
 
-      <span className="text-[11px] font-bold text-slate-400 hidden sm:inline">
-        കാർഡ് ഇടത്തോട്ടോ വലത്തോട്ടോ സ്വൈപ്പ് ചെയ്യാം
+      <span className="text-[11px] font-bold text-slate-400">
+        {!isSummaryCard ? "ഉത്തരം നൽകുമ്പോൾ ഓട്ടോ-നെക്സ്റ്റ് ആവും" : "സമ്മറി കാർഡ്"}
       </span>
 
-      {!isSummaryCard ? (
+      {isSummaryCard ? (
         <button
           type="button"
-          onClick={() => goToIndex(currentIndex + 1)}
-          className="min-h-[46px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition shadow-2xs whitespace-nowrap"
+          onClick={() => goToIndex(0)}
+          className="min-h-[44px] px-3.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
         >
-          <span>{currentIndex === fixedOpen.length - 1 ? "സമ്മറി കാണുക" : "അടുത്തത്"}</span>
-          <ChevronRight className="w-4 h-4 shrink-0" />
+          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <span>ആദ്യ ചോദ്യം</span>
         </button>
       ) : (
         <button
           type="button"
-          onClick={() => goToIndex(0)}
-          className="min-h-[46px] px-4 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+          onClick={() => goToIndex(fixedOpen.length)}
+          className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
         >
-          <Lock className="w-3.5 h-3.5 shrink-0" />
-          <span>ആദ്യ ചോദ്യത്തിലേക്ക്</span>
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+          <span>സമ്മറി</span>
         </button>
       )}
     </div>
