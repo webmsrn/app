@@ -446,6 +446,9 @@ export default function TermWizardModal({
   const [resultScheduledAt, setResultScheduledAt] = useState<string>(
     seedSource?.resultPublishConfig?.scheduledAt || initialDraft?.resultScheduledAt || ""
   );
+  const [showParentPoints, setShowParentPoints] = useState<boolean>(
+    seedSource?.resultPublishConfig?.showParentPoints !== false
+  );
   const [allowParentEditBeforeDeadline, setAllowParentEditBeforeDeadline] = useState<boolean>(
     Boolean(seedSource?.allowParentEditBeforeDeadline ?? initialDraft?.allowParentEditBeforeDeadline ?? false)
   );
@@ -638,6 +641,7 @@ export default function TermWizardModal({
       },
       resultPublishConfig: {
         mode: resultMode,
+        showParentPoints,
         ...(resultMode === "scheduled" && resultScheduledAt ? { scheduledAt: resultScheduledAt } : {}),
       },
     }),
@@ -669,6 +673,7 @@ export default function TermWizardModal({
       customSchedules,
       resultMode,
       resultScheduledAt,
+      showParentPoints,
     ]
   );
 
@@ -1342,6 +1347,7 @@ export default function TermWizardModal({
     created.resultPublishConfig = {
       ...cleanBasePublishCfg,
       mode: resultMode,
+      showParentPoints,
       ...(resultMode === "scheduled" && resultScheduledAt ? { scheduledAt: resultScheduledAt } : {}),
     };
 
@@ -3025,6 +3031,20 @@ export default function TermWizardModal({
                     )}
                   </div>
                   {renderInlineFieldErrors(["resultPublish"], "tarbiyah-field-resultPublish")}
+                  <label className="flex items-start gap-2.5 text-xs font-bold cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={showParentPoints}
+                      onChange={(e) => setShowParentPoints(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
+                    />
+                    <div>
+                      <span>രക്ഷിതാവിന് പോയിന്റുകൾ കാണിക്കുക</span>
+                      <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        ഓഫ് ചെയ്താൽ ചോദ്യങ്ങളിലും ഹെഡറിലും സമ്മറിയിലും രസീതിലും പോയിന്റുകളൊന്നും രക്ഷിതാവിന് കാണിക്കില്ല.
+                      </span>
+                    </div>
+                  </label>
                 </div>
 
                 <div className="space-y-2.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-800">

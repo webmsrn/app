@@ -1372,6 +1372,11 @@ export default function SadarSettingsTab({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           {[
+            {
+              key: "showParentPoints",
+              label: "രക്ഷിതാവിന് പോയിന്റുകൾ കാണിക്കുക (ഓഫ് ചെയ്താൽ രക്ഷിതാക്കളുടെ പോർട്ടലിൽ എവിടെയും പോയിന്റ് കാണിക്കില്ല)",
+              spanFull: true,
+            },
             { key: "showTeacherMarks", label: "ഉസ്താദിന്റെ പോയിന്റുകൾ രക്ഷിതാവിന് കാണിക്കുക" },
             { key: "showRank", label: "റാങ്ക് രക്ഷിതാവിന് കാണിക്കുക" },
             { key: "showRemarks", label: "അധ്യാപക കുറിപ്പ് കാണിക്കുക" },
@@ -1379,11 +1384,18 @@ export default function SadarSettingsTab({
           ].map((opt) => {
             const cfg = cycle.resultPublishConfig || { mode: "manual" };
             const checked = (cfg as Record<string, any>)[opt.key] !== false;
+            const pointsDisabledByGlobal = opt.key !== "showParentPoints" && opt.key !== "showRank" && opt.key !== "showRemarks" && cfg.showParentPoints === false;
             return (
-              <label key={opt.key} className="flex items-center gap-2 text-xs font-bold cursor-pointer min-h-[36px]">
+              <label
+                key={opt.key}
+                className={`flex items-start gap-2 text-xs font-bold cursor-pointer min-h-[36px] ${
+                  opt.spanFull ? "sm:col-span-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-900/40" : ""
+                } ${pointsDisabledByGlobal ? "opacity-50" : ""}`}
+              >
                 <input
                   type="checkbox"
                   checked={checked}
+                  disabled={pointsDisabledByGlobal}
                   onChange={(e) =>
                     onUpdateCycle((prev) => ({
                       ...prev,
@@ -1394,7 +1406,7 @@ export default function SadarSettingsTab({
                       updatedAt: new Date().toISOString(),
                     }))
                   }
-                  className="w-4 h-4 accent-emerald-600"
+                  className="w-4 h-4 mt-0.5 accent-emerald-600 shrink-0"
                 />
                 <span>{opt.label}</span>
               </label>

@@ -34,6 +34,7 @@ interface ParentProgramCalendarPanelProps {
   isTodayStillOpen: boolean;
   allowMissedPastEntry?: boolean;
   unlockedTargetPeriodKey?: string;
+  hidePoints?: boolean;
   onJumpToTodayEntry?: () => void;
   onEditUnlockedDay?: (ymd: string) => void;
   onEnterMissedDay?: (ymd: string) => void;
@@ -55,6 +56,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
   isTodayStillOpen,
   allowMissedPastEntry = false,
   unlockedTargetPeriodKey,
+  hidePoints = false,
   onJumpToTodayEntry,
   onEditUnlockedDay,
   onEnterMissedDay,
@@ -129,10 +131,15 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
               <span>പ്രോഗ്രാം കലണ്ടർ ({summary.totalDays} ദിവസം)</span>
             </h4>
             <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-              പങ്കെടുത്തത് {summary.attendedDays}/{summary.totalDays} · രക്ഷിതാവ്: {summary.totalParentPointsSoFar} pt
-              {summary.totalTeacherPointsSoFar !== null
-                ? ` · ഉസ്താദ്: ${summary.totalTeacherPointsSoFar} pt · ആകെ: ${summary.totalCombinedPointsSoFar} pt`
-                : ""}
+              പങ്കെടുത്തത് {summary.attendedDays}/{summary.totalDays}
+              {!hidePoints && (
+                <>
+                  {` · രക്ഷിതാവ്: ${summary.totalParentPointsSoFar} pt`}
+                  {summary.totalTeacherPointsSoFar !== null
+                    ? ` · ഉസ്താദ്: ${summary.totalTeacherPointsSoFar} pt · ആകെ: ${summary.totalCombinedPointsSoFar} pt`
+                    : ""}
+                </>
+              )}
             </p>
           </div>
           <span className="text-[11px] font-bold text-slate-500">
@@ -232,15 +239,23 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                       </div>
 
                       {hasAttendedPts ? (
-                        <div className="w-full space-y-0.5 mt-1 leading-none">
-                          <div className="text-[9px] font-mono font-extrabold text-emerald-800 truncate">
-                            ര:{cell.parentPoints}
-                            {cell.teacherPoints !== null ? ` ഉ:${cell.teacherPoints}` : ""}
+                        hidePoints ? (
+                          <div className="w-full mt-1 leading-none">
+                            <span className="text-[8.5px] font-bold text-emerald-800 truncate block">
+                              ചെയ്തു ✓
+                            </span>
                           </div>
-                          <div className="text-[8.5px] font-mono font-bold text-slate-600 truncate">
-                            ആ:{cumShown}
+                        ) : (
+                          <div className="w-full space-y-0.5 mt-1 leading-none">
+                            <div className="text-[9px] font-mono font-extrabold text-emerald-800 truncate">
+                              ര:{cell.parentPoints}
+                              {cell.teacherPoints !== null ? ` ഉ:${cell.teacherPoints}` : ""}
+                            </div>
+                            <div className="text-[8.5px] font-mono font-bold text-slate-600 truncate">
+                              ആ:{cumShown}
+                            </div>
                           </div>
-                        </div>
+                        )
                       ) : (
                         <div className="w-full mt-1 leading-none">
                           <span className="text-[8.5px] font-semibold opacity-75 truncate block">
@@ -373,7 +388,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
 
             <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5 text-xs">
               {/* Day Points & Cumulative Summary */}
-              {(selectedDay.hasParentSubmission || selectedDay.teacherPoints !== null) && (
+              {!hidePoints && (selectedDay.hasParentSubmission || selectedDay.teacherPoints !== null) && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 tabular-nums">
                   <div>
                     <span className="text-[10px] font-bold text-emerald-900 block">അന്നത്തെ രക്ഷിതാവ്</span>
@@ -497,17 +512,23 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                             </p>
                           )}
                         </div>
-                        <div className="text-right shrink-0 font-mono tabular-nums">
-                          <span className="text-xs font-extrabold text-emerald-700 block">
-                            {item.parentSubmitted ? `${item.parentScore ?? 0}` : "—"}/{item.parentMax} pt
-                          </span>
-                          {item.teacherScore !== null && (
-                            <span className="text-[10px] font-bold text-indigo-700 block">
-                              ഉസ്താദ്: {item.teacherScore}
-                              {item.teacherMax ? `/${item.teacherMax}` : ""}
+                        {!hidePoints ? (
+                          <div className="text-right shrink-0 font-mono tabular-nums">
+                            <span className="text-xs font-extrabold text-emerald-700 block">
+                              {item.parentSubmitted ? `${item.parentScore ?? 0}` : "—"}/{item.parentMax} pt
                             </span>
-                          )}
-                        </div>
+                            {item.teacherScore !== null && (
+                              <span className="text-[10px] font-bold text-indigo-700 block">
+                                ഉസ്താദ്: {item.teacherScore}
+                                {item.teacherMax ? `/${item.teacherMax}` : ""}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-bold text-emerald-700 shrink-0">
+                            {item.parentSubmitted ? "രേഖപ്പെടുത്തി ✓" : "—"}
+                          </span>
+                        )}
                       </div>
 
                       {/* Inactive Read-Only Question Widget */}
@@ -521,12 +542,15 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                           false,
                           {
                             widgetKey: `preview_${selectedDay.ymd}_${item.question.id}`,
+                            hidePoints,
+                            initialCompleted: item.parentSubmitted,
                           }
                         )}
                         {item.question.answerType !== "namaz_options" && (
                           <TarbiyahBonusToggle
                             question={item.question}
                             checked={item.bonusChecked}
+                            hidePoints={hidePoints}
                             disabled
                             onToggle={() => {}}
                           />

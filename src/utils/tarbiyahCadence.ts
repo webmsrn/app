@@ -2482,6 +2482,7 @@ export interface TarbiyahHomeCycleEvaluation {
   isOpenNow: boolean;
   openPendingCount: number;
   openCadences: TarbiyahCadenceBucketKey[];
+  submittedCadences: TarbiyahCadenceBucketKey[];
   hasUnlockedEdit: boolean;
   upcomingSlots: TarbiyahUpcomingSlotInfo[];
 }
@@ -2502,6 +2503,7 @@ export function computeTarbiyahHomePrioritySummary(
     isOpenNow: false,
     openPendingCount: 0,
     openCadences: [],
+    submittedCadences: [],
     hasUnlockedEdit: false,
     upcomingSlots: [],
   };
@@ -2528,6 +2530,7 @@ export function computeTarbiyahHomePrioritySummary(
       isOpenNow: false,
       openPendingCount: 0,
       openCadences: [],
+      submittedCadences: [],
       hasUnlockedEdit: false,
       upcomingSlots: [
         {
@@ -2548,12 +2551,10 @@ export function computeTarbiyahHomePrioritySummary(
     parentQs.some((q) => getQuestionCadenceBucket(q) === b)
   );
   const openCadences: TarbiyahCadenceBucketKey[] = [];
+  const submittedCadences: TarbiyahCadenceBucketKey[] = [];
   let openPendingCount = 0;
   let hasUnlockedEdit = Boolean(cycle.hasPostSubmitUnlock);
   const upcomingSlots: TarbiyahUpcomingSlotInfo[] = [];
-
-  const nowIst = getIstWallDate(nowMs);
-  const nowIstMin = nowIst.getHours() * 60 + nowIst.getMinutes();
 
   presentBuckets.forEach((bucket) => {
     const catQs = parentQs.filter((q) => getQuestionCadenceBucket(q) === bucket);
@@ -2570,18 +2571,22 @@ export function computeTarbiyahHomePrioritySummary(
     );
 
     if (catEval.hasPostSubmitUnlock) hasUnlockedEdit = true;
+    const isSubmittedNow = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
+    if (isSubmittedNow) {
+      submittedCadences.push(bucket);
+    }
 
     const isOpenForAction =
       !isWindowClosed &&
       catEval.fixedOpen.length > 0 &&
       (!catEval.isSubmittedForPeriod || catEval.hasPostSubmitUnlock || catEval.allowPreDeadlineEdit);
 
-    if (isOpenForAction) {
+    if (isOpenForAction && !isSubmittedNow) {
       openCadences.push(bucket);
       openPendingCount += catEval.pendingPriority.length > 0 ? catEval.pendingPriority.length : catEval.fixedOpen.length;
     }
 
-    if (!isOpenForAction) {
+    if (!isOpenForAction || isSubmittedNow) {
       const nextOpen = resolveParentCadenceNextOpening(
         cycle,
         bucket,
@@ -2600,6 +2605,7 @@ export function computeTarbiyahHomePrioritySummary(
     isOpenNow: openCadences.length > 0,
     openPendingCount,
     openCadences,
+    submittedCadences,
     hasUnlockedEdit,
     upcomingSlots,
   };

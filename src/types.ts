@@ -1445,6 +1445,7 @@ export interface TarbiyahPortalVisibility {
 export interface TarbiyahResultPublishConfig {
   mode: "manual" | "scheduled" | "auto_after_deadline";
   scheduledAt?: string;
+  showParentPoints?: boolean;
   showTeacherMarks?: boolean;
   showRank?: boolean;
   showRemarks?: boolean;
@@ -1630,6 +1631,7 @@ export interface TarbiyahResultPublishEval {
   isPublished: boolean;
   reason: "manual" | "scheduled" | "auto_after_deadline" | "unpublished";
   scheduledAt?: string;
+  showParentPoints: boolean;
   showTeacherMarks: boolean;
   showRank: boolean;
   showRemarks: boolean;
@@ -1641,11 +1643,13 @@ export function evaluateTarbiyahResultPublished(
   nowMs: number = Date.now()
 ): TarbiyahResultPublishEval {
   const cfg = cycle?.resultPublishConfig;
+  const showParentPoints = cfg?.showParentPoints !== false;
   const privacy = {
-    showTeacherMarks: cfg?.showTeacherMarks !== false,
+    showParentPoints,
+    showTeacherMarks: showParentPoints && cfg?.showTeacherMarks !== false,
     showRank: cfg?.showRank !== false,
     showRemarks: cfg?.showRemarks !== false,
-    showQuestionBreakdown: cfg?.showQuestionBreakdown !== false,
+    showQuestionBreakdown: showParentPoints && cfg?.showQuestionBreakdown !== false,
   };
 
   if (!cycle) {

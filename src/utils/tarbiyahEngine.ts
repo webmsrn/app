@@ -417,6 +417,7 @@ export function createBlankTarbiyahCycle(params: {
     },
     resultPublishConfig: {
       mode: "manual",
+      showParentPoints: true,
       showTeacherMarks: true,
       showRank: true,
       showRemarks: true,
@@ -949,6 +950,27 @@ export function scrubRecordForParentView(
   const parentOnlyPeriodLogs = record.periodLogs?.parent
     ? { parent: record.periodLogs.parent }
     : undefined;
+
+  if (!pub.showParentPoints) {
+    return {
+      ...record,
+      teacherScores: {},
+      teacherBonusScores: {},
+      teacherEvaluatedAt: undefined,
+      teacherEvaluatorName: undefined,
+      periodLogs: parentOnlyPeriodLogs,
+      totalParentPoints: 0,
+      maxParentPoints: 0,
+      totalTeacherPoints: 0,
+      maxTeacherPoints: 0,
+      totalScore: 0,
+      maxTotalScore: 0,
+      percentage: 0,
+      rank: pub.isPublished && pub.showRank ? record.rank : undefined,
+      questionRanks: undefined,
+      remarks: pub.isPublished && pub.showRemarks ? record.remarks : undefined,
+    };
+  }
 
   if (!pub.isPublished) {
     return {

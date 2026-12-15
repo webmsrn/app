@@ -13,6 +13,11 @@ export interface TarbiyahWidgetOptions {
   uiStyle?: TarbiyahUiStyle;
   onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
   widgetKey?: string;
+  hidePoints?: boolean;
+  initialCompleted?: boolean;
+  onCompletionChange?: (isComplete: boolean) => void;
+  onAutoAdvanceReady?: (delayMs?: number) => void;
+  onCancelAutoAdvance?: () => void;
 }
 
 function extractEventCoords(
@@ -105,6 +110,7 @@ export const renderQuestionInputWidget = (
   options?: TarbiyahWidgetOptions
 ) => {
   const isGamified = options?.uiStyle === "gamified";
+  const hidePoints = Boolean(options?.hidePoints);
   const emitFeedback = options?.onFeedback;
   const hasVal = typeof currentVal === "number" && !Number.isNaN(currentVal);
   const numVal = hasVal ? currentVal : 0;
@@ -165,6 +171,8 @@ export const renderQuestionInputWidget = (
                 type="button"
                 onClick={(e) => {
                   onChange(starPts);
+                  options?.onCompletionChange?.(true);
+                  options?.onAutoAdvanceReady?.(360);
                   firePointTap(e, starPts, undefined, starNum === starCount && starPts > numVal);
                 }}
                 className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition cursor-pointer ${
@@ -180,19 +188,19 @@ export const renderQuestionInputWidget = (
                       ? "bg-slate-900 border-slate-800 text-slate-600 hover:text-slate-400"
                       : "bg-white border-slate-200 text-slate-300 hover:text-amber-400"
                 }`}
-                title={`${starNum} ⭐ (${starPts} pt)`}
+                title={hidePoints ? `${starNum} ⭐` : `${starNum} ⭐ (${starPts} pt)`}
               >
                 <Star className={`w-5 h-5 ${active ? "fill-current animate-tarbiyah-token-pop" : ""}`} />
               </button>
             );
           })}
-          {isGamified && (
+          {!hidePoints && isGamified && (
             <div className="ml-auto">
               <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
             </div>
           )}
         </div>
-        {!isGamified && effMax !== starCount && (
+        {!hidePoints && !isGamified && effMax !== starCount && (
           <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
             ആകെ {starCount} ⭐ · പരമാവധി {effMax} pt
           </div>
@@ -231,6 +239,8 @@ export const renderQuestionInputWidget = (
                 type="button"
                 onClick={(e) => {
                   onChange(opt.points);
+                  options?.onCompletionChange?.(true);
+                  options?.onAutoAdvanceReady?.(360);
                   firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
                 }}
                 className={`min-h-[48px] px-3 py-2 rounded-xl text-xs font-bold transition border cursor-pointer flex items-center justify-between gap-2 ${
@@ -246,18 +256,20 @@ export const renderQuestionInputWidget = (
                 }`}
               >
                 <span className="flex items-center gap-1.5">
-                  {isGamified && isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  {(isGamified || hidePoints) && isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
                   <span>{opt.labelMl}</span>
                 </span>
-                {isGamified ? (
-                  <PointRewardChip
-                    points={opt.points}
-                    selected={isSelected}
-                    tone={opt.points === 0 ? "rose" : "emerald"}
-                    themeDark={themeDark}
-                  />
-                ) : (
-                  <span className="font-mono text-[11px] tabular-nums">{opt.points} pt</span>
+                {!hidePoints && (
+                  isGamified ? (
+                    <PointRewardChip
+                      points={opt.points}
+                      selected={isSelected}
+                      tone={opt.points === 0 ? "rose" : "emerald"}
+                      themeDark={themeDark}
+                    />
+                  ) : (
+                    <span className="font-mono text-[11px] tabular-nums">{opt.points} pt</span>
+                  )
                 )}
               </button>
             );
@@ -274,6 +286,11 @@ export const renderQuestionInputWidget = (
         onChange={onChange}
         themeDark={themeDark}
         uiStyle={options?.uiStyle}
+        hidePoints={hidePoints}
+        initialCompleted={options?.initialCompleted}
+        onCompletionChange={options?.onCompletionChange}
+        onAutoAdvanceReady={options?.onAutoAdvanceReady}
+        onCancelAutoAdvance={options?.onCancelAutoAdvance}
         onFeedback={emitFeedback}
       />
     );
@@ -291,6 +308,8 @@ export const renderQuestionInputWidget = (
               type="button"
               onClick={(e) => {
                 onChange(opt.points);
+                options?.onCompletionChange?.(true);
+                options?.onAutoAdvanceReady?.(360);
                 firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
               }}
               className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left transition border cursor-pointer flex items-center justify-between gap-2 ${
@@ -303,13 +322,18 @@ export const renderQuestionInputWidget = (
                     : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
               }`}
             >
-              <span className="truncate">{opt.labelMl || opt.label}</span>
-              {isGamified ? (
-                <PointRewardChip points={opt.points} selected={isSelected} themeDark={themeDark} />
-              ) : (
-                <span className={`text-[11px] font-mono font-bold shrink-0 tabular-nums ${isSelected ? "text-emerald-50" : "text-emerald-700 dark:text-emerald-400"}`}>
-                  {opt.points} pt
-                </span>
+              <span className="flex items-center gap-1.5 min-w-0">
+                {hidePoints && isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                <span className="truncate">{opt.labelMl || opt.label}</span>
+              </span>
+              {!hidePoints && (
+                isGamified ? (
+                  <PointRewardChip points={opt.points} selected={isSelected} themeDark={themeDark} />
+                ) : (
+                  <span className={`text-[11px] font-mono font-bold shrink-0 tabular-nums ${isSelected ? "text-emerald-50" : "text-emerald-700 dark:text-emerald-400"}`}>
+                    {opt.points} pt
+                  </span>
+                )
               )}
             </button>
           );
@@ -341,12 +365,14 @@ export const renderQuestionInputWidget = (
             <span className="text-base">{emoji}</span>
             <span className={themeDark ? "text-slate-200" : "text-slate-700"}>{labelText}</span>
           </span>
-          {isGamified ? (
-            <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
-          ) : (
-            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {numVal} / {max} pt
-            </span>
+          {!hidePoints && (
+            isGamified ? (
+              <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
+            ) : (
+              <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {numVal} / {max} pt
+              </span>
+            )
           )}
         </div>
         <input
@@ -358,7 +384,23 @@ export const renderQuestionInputWidget = (
           onChange={(e) => {
             const v = Number(e.target.value);
             onChange(v);
+            options?.onCompletionChange?.(true);
+            options?.onCancelAutoAdvance?.();
             firePointTap(e, v);
+          }}
+          onMouseUp={() => {
+            options?.onCompletionChange?.(true);
+            options?.onAutoAdvanceReady?.(480);
+          }}
+          onTouchEnd={() => {
+            options?.onCompletionChange?.(true);
+            options?.onAutoAdvanceReady?.(480);
+          }}
+          onKeyUp={(e) => {
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Enter") {
+              options?.onCompletionChange?.(true);
+              options?.onAutoAdvanceReady?.(520);
+            }
           }}
           className="w-full accent-emerald-600 cursor-pointer h-3 bg-slate-200 dark:bg-slate-800 rounded-lg"
         />
@@ -367,31 +409,37 @@ export const renderQuestionInputWidget = (
             type="button"
             onClick={(e) => {
               onChange(0);
+              options?.onCompletionChange?.(true);
+              options?.onAutoAdvanceReady?.(360);
               firePointTap(e, 0, 0);
             }}
             className="min-h-[40px] px-2 hover:text-emerald-600 cursor-pointer"
           >
-            {isGamified ? "0" : "0 pt"}
+            {hidePoints ? "0%" : isGamified ? "0" : "0 pt"}
           </button>
           <button
             type="button"
             onClick={(e) => {
               onChange(midSnap);
+              options?.onCompletionChange?.(true);
+              options?.onAutoAdvanceReady?.(360);
               firePointTap(e, midSnap);
             }}
             className="min-h-[40px] px-2 hover:text-emerald-600 cursor-pointer"
           >
-            50% ({midSnap})
+            {hidePoints ? "50%" : `50% (${midSnap})`}
           </button>
           <button
             type="button"
             onClick={(e) => {
               onChange(max);
+              options?.onCompletionChange?.(true);
+              options?.onAutoAdvanceReady?.(360);
               firePointTap(e, max, max > numVal ? max - numVal : 0, max > numVal);
             }}
             className="min-h-[40px] px-2 hover:text-emerald-600 cursor-pointer font-bold text-emerald-700 dark:text-emerald-400"
           >
-            100% ({max})
+            {hidePoints ? "100%" : `100% (${max})`}
           </button>
         </div>
       </div>
@@ -424,10 +472,12 @@ export const renderQuestionInputWidget = (
               type="button"
               onClick={(e) => {
                 onChange(opt.points);
+                options?.onCompletionChange?.(true);
+                options?.onAutoAdvanceReady?.(360);
                 firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
               }}
               className={`min-h-[44px] px-2.5 rounded-xl text-xs font-bold transition border cursor-pointer tabular-nums flex items-center justify-between gap-1.5 ${
-                isGamified ? "active:scale-[0.97]" : "justify-center text-center"
+                isGamified && !hidePoints ? "active:scale-[0.97]" : "justify-center text-center active:scale-[0.97]"
               } ${
                 isSelected
                   ? activeColor
@@ -436,7 +486,9 @@ export const renderQuestionInputWidget = (
                     : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
               }`}
             >
-              {isGamified ? (
+              {hidePoints ? (
+                <span className="truncate">{opt.labelMl || opt.label}</span>
+              ) : isGamified ? (
                 <>
                   <span className="truncate">{opt.labelMl || opt.label}</span>
                   <PointRewardChip
@@ -480,6 +532,8 @@ export const renderQuestionInputWidget = (
               type="button"
               onClick={(e) => {
                 onChange(g.points);
+                options?.onCompletionChange?.(true);
+                options?.onAutoAdvanceReady?.(360);
                 firePointTap(e, g.points, !isSelected && g.points > 0 ? g.points : 0, gIdx === 0 && !isSelected);
               }}
               className={`flex-1 min-w-[54px] min-h-[44px] px-2 py-1 rounded-xl text-xs font-bold transition border cursor-pointer text-center flex flex-col items-center justify-center gap-0.5 ${
@@ -493,10 +547,12 @@ export const renderQuestionInputWidget = (
               }`}
             >
               <div className="truncate max-w-full font-black">{g.labelMl || g.label}</div>
-              {isGamified ? (
-                <PointRewardChip points={g.points} selected={isSelected} compact themeDark={themeDark} />
-              ) : (
-                <div className="text-[10px] opacity-80 font-mono tabular-nums">{g.points}p</div>
+              {!hidePoints && (
+                isGamified ? (
+                  <PointRewardChip points={g.points} selected={isSelected} compact themeDark={themeDark} />
+                ) : (
+                  <div className="text-[10px] opacity-80 font-mono tabular-nums">{g.points}p</div>
+                )
               )}
             </button>
           );
@@ -517,6 +573,8 @@ export const renderQuestionInputWidget = (
           onClick={(e) => {
             const v = Math.max(0, numVal - step);
             onChange(v);
+            options?.onCompletionChange?.(true);
+            options?.onCancelAutoAdvance?.();
             firePointTap(e, v, 0);
           }}
           className="min-w-[44px] min-h-[44px] rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-sm font-black transition cursor-pointer flex items-center justify-center"
@@ -534,7 +592,15 @@ export const renderQuestionInputWidget = (
           onChange={(e) => {
             const v = Math.min(max, Math.max(0, parseInt(e.target.value, 10) || 0));
             onChange(v);
+            options?.onCompletionChange?.(e.target.value.trim().length > 0);
+            options?.onCancelAutoAdvance?.();
             firePointTap(e, v);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && hasVal) {
+              options?.onCompletionChange?.(true);
+              options?.onAutoAdvanceReady?.(280);
+            }
           }}
           className={`w-20 min-h-[44px] text-center font-mono font-bold text-sm rounded-xl border tabular-nums ${
             themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-white border-slate-200 text-slate-900"
@@ -545,6 +611,8 @@ export const renderQuestionInputWidget = (
           onClick={(e) => {
             const v = Math.min(max, numVal + step);
             onChange(v);
+            options?.onCompletionChange?.(true);
+            options?.onCancelAutoAdvance?.();
             firePointTap(e, v, v > numVal ? v - numVal : 0);
           }}
           className={`min-w-[44px] min-h-[44px] rounded-xl text-sm font-black transition cursor-pointer flex items-center justify-center ${
@@ -555,10 +623,12 @@ export const renderQuestionInputWidget = (
         >
           +{step > 1 ? step : ""}
         </button>
-        {isGamified ? (
-          <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
-        ) : (
-          <span className="text-xs text-slate-500 font-mono tabular-nums">/ {max} pt</span>
+        {!hidePoints && (
+          isGamified ? (
+            <PointRewardChip points={numVal} selected={numVal > 0} themeDark={themeDark} />
+          ) : (
+            <span className="text-xs text-slate-500 font-mono tabular-nums">/ {max} pt</span>
+          )
         )}
       </div>
       {presets.length > 0 && (
@@ -572,6 +642,8 @@ export const renderQuestionInputWidget = (
                 type="button"
                 onClick={(e) => {
                   onChange(clamped);
+                  options?.onCompletionChange?.(true);
+                  options?.onAutoAdvanceReady?.(360);
                   firePointTap(e, clamped, !active && clamped > 0 ? clamped : 0);
                 }}
                 className={`min-h-[40px] px-3 rounded-xl text-xs font-mono font-bold border transition cursor-pointer tabular-nums flex items-center gap-1.5 ${
@@ -584,7 +656,9 @@ export const renderQuestionInputWidget = (
                       : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
                 }`}
               >
-                {isGamified ? (
+                {hidePoints ? (
+                  <span>{clamped}</span>
+                ) : isGamified ? (
                   <PointRewardChip points={clamped} selected={active} compact themeDark={themeDark} />
                 ) : (
                   <span>{clamped} pt</span>
@@ -604,6 +678,11 @@ interface NamazMultiWaqtWidgetProps {
   onChange: (val: number) => void;
   themeDark: boolean;
   uiStyle?: TarbiyahUiStyle;
+  hidePoints?: boolean;
+  initialCompleted?: boolean;
+  onCompletionChange?: (isComplete: boolean) => void;
+  onAutoAdvanceReady?: (delayMs?: number) => void;
+  onCancelAutoAdvance?: () => void;
   onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
 }
 
@@ -613,6 +692,11 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
   onChange,
   themeDark,
   uiStyle = "classic",
+  hidePoints = false,
+  initialCompleted = false,
+  onCompletionChange,
+  onAutoAdvanceReady,
+  onCancelAutoAdvance,
   onFeedback,
 }) => {
   const isGamified = uiStyle === "gamified";
@@ -716,11 +800,34 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     }
   }, [currentVal]);
 
+  const computeIsComplete = (
+    stMap: Record<string, string>,
+    simpleChoiceMap: Record<string, "yes" | "no" | undefined>
+  ) => {
+    const allFardSelected = prayers.every((p) => Boolean(stMap[p.id]));
+    const allSimpleSunnathSelected =
+      !isSimpleSunnath ||
+      prayers.every((p) => !p.simpleSunnathEnabled || Boolean(simpleChoiceMap[p.id]));
+    return allFardSelected && allSimpleSunnathSelected;
+  };
+
+  const hasOptionalCheckboxes = (isRawatib && !isSimpleSunnath) || extraItems.length > 0;
+  const fardDoneCount = prayers.filter((p) => Boolean(statuses[p.id])).length;
+  const simpleSunnathRequiredCount = isSimpleSunnath
+    ? prayers.filter((p) => p.simpleSunnathEnabled).length
+    : 0;
+  const simpleSunnathDoneCount = isSimpleSunnath
+    ? prayers.filter((p) => p.simpleSunnathEnabled && Boolean(simpleSunnathChoice[p.id])).length
+    : 0;
+  const isNowCompleteLocally = computeIsComplete(statuses, simpleSunnathChoice);
+  const showAllDoneBadge = isNowCompleteLocally || (initialCompleted && currentVal !== undefined && fardDoneCount === 0);
+
   const computeAndEmit = (
     stMap: Record<string, string>,
     simpleChoiceMap: Record<string, "yes" | "no" | undefined>,
     rwMap: Record<string, boolean>,
-    exMap: Record<string, boolean>
+    exMap: Record<string, boolean>,
+    wasCheckboxClick: boolean = false
   ) => {
     let sum = 0;
     Object.values(stMap).forEach((st) => {
@@ -750,7 +857,15 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
         });
       });
     }
+    const completeNow = computeIsComplete(stMap, simpleChoiceMap);
+    onCompletionChange?.(completeNow);
     onChange(Number(sum.toFixed(2)));
+    if (completeNow) {
+      // Wait slightly longer when optional checkbox rawatib/extras are present so user can finish checking them
+      onAutoAdvanceReady?.(hasOptionalCheckboxes ? (wasCheckboxClick ? 900 : 1400) : 420);
+    } else {
+      onCancelAutoAdvance?.();
+    }
   };
 
   const handleStatusChange = (
@@ -762,7 +877,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     const prevSt = statuses[prayerId];
     const nextSt = { ...statuses, [prayerId]: status };
     setStatuses(nextSt);
-    computeAndEmit(nextSt, simpleSunnathChoice, rawatibMap, extraMap);
+    computeAndEmit(nextSt, simpleSunnathChoice, rawatibMap, extraMap, false);
     if (onFeedback) {
       const coords = extractEventCoords(e);
       const earned = prevSt !== status && btnPt > 0 ? btnPt : 0;
@@ -778,7 +893,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     const prevChoice = simpleSunnathChoice[prayerId];
     const nextChoice = { ...simpleSunnathChoice, [prayerId]: choice };
     setSimpleSunnathChoice(nextChoice);
-    computeAndEmit(statuses, nextChoice, rawatibMap, extraMap);
+    computeAndEmit(statuses, nextChoice, rawatibMap, extraMap, false);
     if (onFeedback) {
       const coords = extractEventCoords(e);
       const earned = choice === "yes" && prevChoice !== "yes" && rawPt > 0 ? rawPt : 0;
@@ -790,7 +905,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     const turningOn = !rawatibMap[slotId];
     const nextRw = { ...rawatibMap, [slotId]: turningOn };
     setRawatibMap(nextRw);
-    computeAndEmit(statuses, simpleSunnathChoice, nextRw, extraMap);
+    computeAndEmit(statuses, simpleSunnathChoice, nextRw, extraMap, true);
     if (onFeedback) {
       const coords = extractEventCoords(e);
       onFeedback({ ...coords, delta: turningOn && rawPt > 0 ? rawPt : 0 });
@@ -807,7 +922,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     const turningOn = !extraMap[key];
     const nextEx = { ...extraMap, [key]: turningOn };
     setExtraMap(nextEx);
-    computeAndEmit(statuses, simpleSunnathChoice, rawatibMap, nextEx);
+    computeAndEmit(statuses, simpleSunnathChoice, rawatibMap, nextEx, true);
     if (onFeedback) {
       const coords = extractEventCoords(e);
       onFeedback({ ...coords, delta: turningOn && itemPts > 0 ? itemPts : 0 });
@@ -817,7 +932,18 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
   return (
     <div className="space-y-3 pt-1">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-        <span>ഓരോ വക്ത് നിസ്കാരവും രേഖപ്പെടുത്തുക:</span>
+        <span>5 വക്ത് നിസ്കാരവും നിർബന്ധമായും രേഖപ്പെടുത്തുക:</span>
+        <span
+          className={`font-mono tabular-nums text-[11px] font-extrabold ${
+            showAllDoneBadge ? "text-emerald-700" : "text-amber-700"
+          }`}
+        >
+          {showAllDoneBadge
+            ? "5/5 പൂർത്തി ✓"
+            : isSimpleSunnath
+            ? `ഫർള് ${fardDoneCount}/5 · സുന്നത്ത് ${simpleSunnathDoneCount}/${simpleSunnathRequiredCount}`
+            : `${fardDoneCount}/5 വക്ത്`}
+        </span>
       </div>
 
       <div className="space-y-2">
@@ -834,6 +960,12 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-900">{p.name}</span>
+                  {curSt && (
+                    <span className="text-[10px] font-bold text-emerald-700 flex items-center gap-0.5">
+                      <Check className="w-3 h-3" />
+                      <span>രേഖപ്പെടുത്തി</span>
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {[
@@ -848,7 +980,9 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                         key={btn.id}
                         type="button"
                         onClick={(e) => handleStatusChange(p.id, btn.id, Number(btn.pt) || 0, e)}
-                        className={`min-h-[40px] px-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-between gap-1 ${
+                        className={`min-h-[40px] px-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                          hidePoints ? "justify-center" : "justify-between"
+                        } ${
                           isGamified ? "active:scale-[0.96]" : ""
                         } ${
                           active
@@ -861,16 +995,18 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                         }`}
                       >
                         <span className="truncate">{btn.label}</span>
-                        {isGamified ? (
-                          <PointRewardChip
-                            points={btn.pt}
-                            selected={active}
-                            tone={btn.id === "missed" ? "rose" : "emerald"}
-                            compact
-                            themeDark={themeDark}
-                          />
-                        ) : (
-                          <span className="font-mono tabular-nums">({btn.pt}pt)</span>
+                        {!hidePoints && (
+                          isGamified ? (
+                            <PointRewardChip
+                              points={btn.pt}
+                              selected={active}
+                              tone={btn.id === "missed" ? "rose" : "emerald"}
+                              compact
+                              themeDark={themeDark}
+                            />
+                          ) : (
+                            <span className="font-mono tabular-nums">({btn.pt}pt)</span>
+                          )
                         )}
                       </button>
                     );
@@ -885,7 +1021,9 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                     <button
                       type="button"
                       onClick={(e) => handleSimpleSunnathSelect(p.id, "yes", e)}
-                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-between gap-1 ${
+                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                        hidePoints ? "justify-center" : "justify-between"
+                      } ${
                         isGamified ? "active:scale-[0.96]" : ""
                       } ${
                         simpleSunnathChoice[p.id] === "yes"
@@ -896,21 +1034,25 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                       }`}
                     >
                       <span>നിസ്കരിച്ചു</span>
-                      {isGamified ? (
-                        <PointRewardChip
-                          points={rawPt}
-                          selected={simpleSunnathChoice[p.id] === "yes"}
-                          compact
-                          themeDark={themeDark}
-                        />
-                      ) : (
-                        <span className="font-mono tabular-nums">(+{rawPt}pt)</span>
+                      {!hidePoints && (
+                        isGamified ? (
+                          <PointRewardChip
+                            points={rawPt}
+                            selected={simpleSunnathChoice[p.id] === "yes"}
+                            compact
+                            themeDark={themeDark}
+                          />
+                        ) : (
+                          <span className="font-mono tabular-nums">(+{rawPt}pt)</span>
+                        )
                       )}
                     </button>
                     <button
                       type="button"
                       onClick={(e) => handleSimpleSunnathSelect(p.id, "no", e)}
-                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-between gap-1 ${
+                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                        hidePoints ? "justify-center" : "justify-between"
+                      } ${
                         isGamified ? "active:scale-[0.96]" : ""
                       } ${
                         simpleSunnathChoice[p.id] === "no"
@@ -921,16 +1063,18 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                       }`}
                     >
                       <span>ഇല്ല</span>
-                      {isGamified ? (
-                        <PointRewardChip
-                          points={0}
-                          selected={simpleSunnathChoice[p.id] === "no"}
-                          tone="rose"
-                          compact
-                          themeDark={themeDark}
-                        />
-                      ) : (
-                        <span className="font-mono tabular-nums">(0pt)</span>
+                      {!hidePoints && (
+                        isGamified ? (
+                          <PointRewardChip
+                            points={0}
+                            selected={simpleSunnathChoice[p.id] === "no"}
+                            tone="rose"
+                            compact
+                            themeDark={themeDark}
+                          />
+                        ) : (
+                          <span className="font-mono tabular-nums">(0pt)</span>
+                        )
                       )}
                     </button>
                   </div>
@@ -968,7 +1112,9 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                             {checked && <Check className="w-3 h-3" />}
                           </span>
                           <span>{rw.label}</span>
-                          <PointRewardChip points={rawPt} selected={checked} compact themeDark={themeDark} />
+                          {!hidePoints && (
+                            <PointRewardChip points={rawPt} selected={checked} compact themeDark={themeDark} />
+                          )}
                         </button>
                       );
                     }
@@ -980,7 +1126,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                           onChange={(e) => handleRawatibToggle(rw.id, e)}
                           className="w-3.5 h-3.5 accent-emerald-600"
                         />
-                        <span>{rw.label} (+{rawPt}pt)</span>
+                        <span>{hidePoints ? rw.label : `${rw.label} (+${rawPt}pt)`}</span>
                       </label>
                     );
                   })}
@@ -1018,12 +1164,14 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                             {checked && <Check className="w-3 h-3" />}
                           </span>
                           <span>{it.labelMl}</span>
-                          <PointRewardChip
-                            points={Number(it.points) || 0}
-                            selected={checked}
-                            compact
-                            themeDark={themeDark}
-                          />
+                          {!hidePoints && (
+                            <PointRewardChip
+                              points={Number(it.points) || 0}
+                              selected={checked}
+                              compact
+                              themeDark={themeDark}
+                            />
+                          )}
                         </button>
                       );
                     }
@@ -1035,7 +1183,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                           onChange={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
                           className="w-3.5 h-3.5 accent-emerald-600"
                         />
-                        <span>{it.labelMl} (+{it.points}pt)</span>
+                        <span>{hidePoints ? it.labelMl : `${it.labelMl} (+${it.points}pt)`}</span>
                       </label>
                     );
                   })}
@@ -1047,7 +1195,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
       </div>
     </div>
   );
-}
+};
 
 interface TarbiyahBonusToggleProps {
   question: TarbiyahQuestion;
@@ -1056,6 +1204,7 @@ interface TarbiyahBonusToggleProps {
   disabled?: boolean;
   themeDark?: boolean;
   uiStyle?: TarbiyahUiStyle;
+  hidePoints?: boolean;
   onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
 }
 
@@ -1066,6 +1215,7 @@ export const TarbiyahBonusToggle: React.FC<TarbiyahBonusToggleProps> = ({
   disabled,
   themeDark = false,
   uiStyle = "classic",
+  hidePoints = false,
   onFeedback,
 }) => {
   if (!question.bonusConfig?.enabled || !(Number(question.bonusConfig.points) > 0)) return null;
@@ -1097,7 +1247,15 @@ export const TarbiyahBonusToggle: React.FC<TarbiyahBonusToggleProps> = ({
         <Sparkles className="w-4 h-4 shrink-0" />
         <span>{question.bonusConfig.labelMl || "ബോണസ് പ്രവർത്തനം"}</span>
       </span>
-      {isGamified ? (
+      {hidePoints ? (
+        <span
+          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+            checked ? "bg-white/20 border-white/50 text-white" : "border-amber-300 bg-white/80"
+          }`}
+        >
+          {checked && <Check className="w-3.5 h-3.5" />}
+        </span>
+      ) : isGamified ? (
         <PointRewardChip points={bonusPts} selected={checked} themeDark={themeDark} />
       ) : (
         <span className="font-mono tabular-nums shrink-0">+{bonusPts} pt</span>
