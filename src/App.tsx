@@ -706,7 +706,7 @@ export default function App() {
       setDemoSandboxActive(false);
       setIsDemoMode(false);
     }
-    navigateToView("landing");
+    navigateToView("parent");
     showAppToast("ലോഗൗട്ട് ചെയ്തു.");
   }, [isDemoMode, navigateToView, showAppToast]);
 
