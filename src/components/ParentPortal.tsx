@@ -93,6 +93,7 @@ import {
   evaluateParentCategorySubmitLock,
   computeTarbiyahHomePrioritySummary,
   resolveParentCadenceUrgentCountdown,
+  resolveParentCadenceNextOpening,
   partitionQuestionsByPendingPriority,
   buildParentProgramDayCalendar,
   computeQuestionBaseMaxPoints,
@@ -445,6 +446,21 @@ export default function ParentPortal({
   const [tarbiyahParticles, setTarbiyahParticles] = useState<TarbiyahFloatingParticle[]>([]);
   const particleIdRef = useRef<number>(1);
   const [timerRefreshTick, setTimerRefreshTick] = useState<number>(0);
+  const [submissionReceipt, setSubmissionReceipt] = useState<{
+    studentName: string;
+    classLevel: string;
+    cycleTitle: string;
+    cadenceLabelMl: string;
+    periodLabelMl: string;
+    evaluatorName: string;
+    submittedAtIso: string;
+    earnedPoints: number;
+    maxPoints: number;
+    syncStatus: "synced" | "offline_queued";
+    nextOpeningTargetIso?: string | null;
+    nextOpeningLabelMl?: string;
+    items: { titleMl: string; score: number; max: number; bonusEarned: number }[];
+  } | null>(null);
 
   // Modals & Confirm
   const [confirmOptions, setConfirmOptions] = useState<ConfirmDialogOptions | null>(null);
@@ -904,6 +920,58 @@ export default function ParentPortal({
     const cls = normalizeHubClass(activeChild.student.classLevel);
     const stuId = activeChild.student.id;
 
+    const triggerReceiptAndFinishWrite = (
+      finalRec: StudentTarbiyahRecord,
+      isSynced: boolean
+    ) => {
+      const summaryEval = computeTarbiyahHomePrioritySummary(
+        targetCycle as Partial<TarbiyahCycle>,
+        finalRec,
+        stuId,
+        Date.now()
+      );
+      const nextSlot = summaryEval.upcomingSlots[0];
+      const parentQs = (targetCycle.questions || []).filter(isTarbiyahParentQuestion);
+      const catQs = parentQs.filter((q) => getQuestionCadenceBucket(q) === submitCadence);
+      let catEarned = 0;
+      let catMax = 0;
+      const itemLines = catQs.map((q) => {
+        const baseMax = computeQuestionBaseMaxPoints(q);
+        const bonusMax = computeQuestionBonusMaxPoints(q);
+        const bEarned = q.bonusConfig?.enabled && tarBonusChecked[q.id] ? bonusMax : 0;
+        const sEarned = tarScores[q.id] ?? 0;
+        catMax += baseMax + bonusMax;
+        catEarned += sEarned + bEarned;
+        return {
+          titleMl: q.titleMl || q.title,
+          score: sEarned,
+          max: baseMax,
+          bonusEarned: bEarned,
+        };
+      });
+
+      setSubmissionReceipt({
+        studentName: activeChild.student.name,
+        classLevel: cls,
+        cycleTitle: targetCycle.title || "തർബിയ്യത്ത്",
+        cadenceLabelMl: getCadenceShortMl(submitCadence),
+        periodLabelMl: activeTargetPeriodKeyOverride ? formatYmdWithWeekdayMl(activeTargetPeriodKeyOverride) : "ഇന്നത്തെ ദിനം",
+        evaluatorName: finalRec.parentEvaluatorName || "രക്ഷിതാവ്",
+        submittedAtIso: new Date().toISOString(),
+        earnedPoints: Number(catEarned.toFixed(1)),
+        maxPoints: Number(catMax.toFixed(1)),
+        syncStatus: isSynced ? "synced" : "offline_queued",
+        nextOpeningTargetIso: nextSlot?.targetIso || null,
+        nextOpeningLabelMl: nextSlot?.titleMl || "അടുത്ത സ്ലോട്ട്",
+        items: itemLines,
+      });
+
+      triggerCelebration();
+      playTarbiyahVictoryFanfare();
+      setIsTarbiyahFocusMode(false);
+      setActiveTargetPeriodKeyOverride("");
+    };
+
     try {
       if (dataSourceMode === "demo") {
         saveDemoParentTarbiyahSubmission(
@@ -922,10 +990,7 @@ export default function ParentPortal({
             [stuId]: buildDemoParentStudentPayload(rawStu) as unknown as ScopedStudentPayload,
           }));
         }
-        triggerCelebration();
-        playTarbiyahVictoryFanfare();
-        setIsTarbiyahFocusMode(false);
-        setActiveTargetPeriodKeyOverride("");
+        triggerReceiptAndFinishWrite(mergedRecord, true);
         showToast("🎉 അൽഹംദുലില്ലാഹ്! ഡെമോ തർബിയ്യത്ത് സമർപ്പിച്ചു.");
         return;
       }
@@ -1007,10 +1072,7 @@ export default function ParentPortal({
         if (res.ok) {
           removeParentOutboxItem(effectiveInstKey, stuId, targetCycle.id, submitCadence);
           setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
-          triggerCelebration();
-          playTarbiyahVictoryFanfare();
-          setIsTarbiyahFocusMode(false);
-          setActiveTargetPeriodKeyOverride("");
+          triggerReceiptAndFinishWrite(finalMergedRecord, true);
           showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് വിജയകരമായി സമർപ്പിച്ചു.");
           return;
         }
@@ -1025,16 +1087,12 @@ export default function ParentPortal({
           createdAt: new Date().toISOString(),
         });
         setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
-        setIsTarbiyahFocusMode(false);
-        setActiveTargetPeriodKeyOverride("");
+        triggerReceiptAndFinishWrite(finalMergedRecord, false);
         showToast("ഫോണിൽ സേവ് ചെയ്തു. ഇന്റർനെറ്റ് വരുമ്പോൾ സിങ്ക് ചെയ്യുക.", "error");
         return;
       }
 
-      triggerCelebration();
-      playTarbiyahVictoryFanfare();
-      setIsTarbiyahFocusMode(false);
-      setActiveTargetPeriodKeyOverride("");
+      triggerReceiptAndFinishWrite(finalMergedRecord, false);
       showToast("🎉 അൽഹംദുലില്ലാഹ്! തർബിയ്യത്ത് രേഖപ്പെടുത്തി.");
     } catch (err: any) {
       saveParentOutboxItem(effectiveInstKey, {
@@ -1577,6 +1635,26 @@ export default function ParentPortal({
     })
     .filter((item) => item.evalInfo.isOpenNow && !item.lockEval.isLocked);
 
+  const upcomingHomeCards = visibleTarbiyahCyclesList.flatMap((cycle) => {
+    const lockEval = evaluateParentEntryLockStatus(
+      cycle as Partial<TarbiyahCycle>,
+      activeChild.student.classLevel,
+      activeChild.student.id
+    );
+    if (lockEval.isLocked) return [];
+    const evalInfo = computeTarbiyahHomePrioritySummary(
+      cycle as Partial<TarbiyahCycle>,
+      cycle.record,
+      activeChild.student.id,
+      Date.now()
+    );
+    return evalInfo.upcomingSlots.map((slot) => ({
+      cycle,
+      slot,
+      evalInfo,
+    }));
+  });
+
   const tabs: { id: ParentPortalTab; label: string; icon: any }[] = [
     { id: "home", label: "ഹോം", icon: Home },
     { id: "tarbiyah", label: "തർബിയ്യത്ത്", icon: HeartHandshake },
@@ -1807,72 +1885,177 @@ export default function ParentPortal({
             })()}
 
             {openTarCards.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {openTarCards.map(({ cycle: openTarCycle, evalInfo }) => {
-                  const openDeadline = openTarCycle.parentDeadline || openTarCycle.endDate;
-                  const primaryCad = evalInfo.openCadences[0] || "daily";
-                  const urgentCd = resolveParentCadenceUrgentCountdown(
-                    openTarCycle as Partial<TarbiyahCycle>,
-                    primaryCad,
-                    openTarCycle.questions || [],
-                    null,
-                    openDeadline
-                  );
-                  return (
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {openTarCards.map(({ cycle: openTarCycle, evalInfo }) => {
+                    const openDeadline = openTarCycle.parentDeadline || openTarCycle.endDate;
+                    const primaryCad = evalInfo.openCadences[0] || "daily";
+                    const urgentCd = resolveParentCadenceUrgentCountdown(
+                      openTarCycle as Partial<TarbiyahCycle>,
+                      primaryCad,
+                      openTarCycle.questions || [],
+                      null,
+                      openDeadline
+                    );
+                    return (
+                      <div
+                        key={openTarCycle.id || openTarCycle.title}
+                        className="bg-emerald-50/90 border-2 border-emerald-400 rounded-2xl p-5 space-y-3 shadow-sm"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            <HeartHandshake className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 block">
+                              ഇപ്പോൾ തുറന്നത് · {getCadenceShortMl(primaryCad)}
+                            </span>
+                            <h4 className="font-extrabold text-sm text-emerald-950 truncate">
+                              {openTarCycle.title || "തർബിയ്യത്ത് വിലയിരുത്തൽ"}
+                            </h4>
+                            <p className="text-xs text-emerald-800">
+                              {evalInfo.openPendingCount > 0
+                                ? `${evalInfo.openPendingCount} ചോദ്യങ്ങൾ രേഖപ്പെടുത്താനുണ്ട്`
+                                : "തർബിയ്യത്ത് രേഖപ്പെടുത്താൻ തുറന്നിരിക്കുന്നു"}
+                            </p>
+                          </div>
+                        </div>
+
+                        {urgentCd.targetIso && (
+                          <LiveCountdownTimer
+                            refreshNonce={timerRefreshTick}
+                            target={urgentCd.targetIso}
+                            label={urgentCd.labelMl}
+                            variant="cards"
+                            tone="emerald"
+                            expiredLabel="സമയം അവസാനിച്ചു"
+                            refreshLabel="റീഫ്രഷ്"
+                            onRefresh={() => void refreshParentPortalData()}
+                          />
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (openTarCycle.id) setSelectedTarbiyahCycleId(openTarCycle.id);
+                            if (evalInfo.openCadences[0]) {
+                              setActiveParentCadenceTab(evalInfo.openCadences[0]);
+                            }
+                            setActiveTab("tarbiyah");
+                            setIsTarbiyahFocusMode(true);
+                          }}
+                          className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                        >
+                          <HeartHandshake className="w-4 h-4" />
+                          <span>ഇപ്പോൾ രേഖപ്പെടുത്തുക</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Post-submission upcoming countdown for other submitted intervals */}
+                {upcomingHomeCards.filter((u) => u.slot.isPostSubmitNext).length > 0 && (
+                  <div className="pt-1 space-y-2">
+                    <h4 className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                      അടുത്ത ഓപ്പണിംഗ് സമയം
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {upcomingHomeCards
+                        .filter((u) => u.slot.isPostSubmitNext)
+                        .map(({ cycle: upCycle, slot }) => (
+                          <div
+                            key={slot.key}
+                            className="bg-white border border-emerald-200 rounded-2xl p-4 space-y-2.5 shadow-2xs"
+                          >
+                            <div className="flex items-start gap-2">
+                              <Clock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                              <div className="min-w-0">
+                                <span className="text-[10px] font-extrabold text-emerald-700 block">
+                                  ഇന്നത്തെ എൻട്രി സമർപ്പിച്ചു ✓
+                                </span>
+                                <h5 className="font-extrabold text-xs text-slate-900 truncate">
+                                  {upCycle.title || "തർബിയ്യത്ത്"} · {slot.titleMl}
+                                </h5>
+                                <p className="text-[11px] text-slate-500">{slot.subtitleMl}</p>
+                              </div>
+                            </div>
+                            {slot.targetIso && (
+                              <LiveCountdownTimer
+                                refreshNonce={timerRefreshTick}
+                                target={slot.targetIso}
+                                label="തുറക്കാൻ ബാക്കി സമയം:"
+                                variant="compact"
+                                tone="emerald"
+                                expiredLabel="ഇപ്പോൾ തുറന്നു"
+                                refreshLabel="റീഫ്രഷ്"
+                                onRefresh={() => void refreshParentPortalData()}
+                              />
+                            )}
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : upcomingHomeCards.length > 0 ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {upcomingHomeCards.map(({ cycle: upCycle, slot }) => (
                     <div
-                      key={openTarCycle.id || openTarCycle.title}
-                      className="bg-emerald-50/90 border-2 border-emerald-400 rounded-2xl p-5 space-y-3 shadow-sm"
+                      key={slot.key || upCycle.id}
+                      className="bg-white border-2 border-emerald-300 rounded-2xl p-5 space-y-3.5 shadow-sm"
                     >
                       <div className="flex items-start gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                          <HeartHandshake className="w-5 h-5" />
+                        <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+                          <Clock className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
                           <span className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700 block">
-                            ഇപ്പോൾ തുറന്നത് · {getCadenceShortMl(primaryCad)}
+                            {slot.isPostSubmitNext ? "ഇന്നത്തെ എൻട്രി സമർപ്പിച്ചു ✓" : "തുറക്കാനിരിക്കുന്ന സ്ലോട്ട്"}
                           </span>
-                          <h4 className="font-extrabold text-sm text-emerald-950 truncate">
-                            {openTarCycle.title || "തർബിയ്യത്ത് വിലയിരുത്തൽ"}
+                          <h4 className="font-extrabold text-sm text-slate-900 truncate">
+                            {upCycle.title || "തർബിയ്യത്ത് വിലയിരുത്തൽ"}
                           </h4>
-                          <p className="text-xs text-emerald-800">
-                            {evalInfo.openPendingCount > 0
-                              ? `${evalInfo.openPendingCount} ചോദ്യങ്ങൾ രേഖപ്പെടുത്താനുണ്ട്`
-                              : "തർബിയ്യത്ത് രേഖപ്പെടുത്താൻ തുറന്നിരിക്കുന്നു"}
+                          <p className="text-xs text-slate-600 font-semibold">
+                            {slot.titleMl} · {slot.subtitleMl}
                           </p>
                         </div>
                       </div>
 
-                      {urgentCd.targetIso && (
+                      {slot.targetIso && (
                         <LiveCountdownTimer
                           refreshNonce={timerRefreshTick}
-                          target={urgentCd.targetIso}
-                          label={urgentCd.labelMl}
+                          target={slot.targetIso}
+                          label="അടുത്ത എൻട്രി തുറക്കാൻ ബാക്കി സമയം:"
                           variant="cards"
                           tone="emerald"
-                          expiredLabel="സമയം അവസാനിച്ചു"
+                          expiredLabel="ഇപ്പോൾ തുറന്നു"
                           refreshLabel="റീഫ്രഷ്"
                           onRefresh={() => void refreshParentPortalData()}
                         />
                       )}
 
+                      {slot.instructionMl && (
+                        <p className="text-xs text-slate-600 leading-relaxed font-medium">
+                          {slot.instructionMl}
+                        </p>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
-                          if (openTarCycle.id) setSelectedTarbiyahCycleId(openTarCycle.id);
-                          if (evalInfo.openCadences[0]) {
-                            setActiveParentCadenceTab(evalInfo.openCadences[0]);
-                          }
+                          if (upCycle.id) setSelectedTarbiyahCycleId(upCycle.id);
                           setActiveTab("tarbiyah");
-                          setIsTarbiyahFocusMode(true);
                         }}
-                        className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                        className="w-full min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
                       >
-                        <HeartHandshake className="w-4 h-4" />
-                        <span>ഇപ്പോൾ രേഖപ്പെടുത്തുക</span>
+                        <CalendarDays className="w-4 h-4" />
+                        <span>തർബിയ്യത്ത് കലണ്ടർ / വിവരങ്ങൾ കാണുക</span>
                       </button>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
               </div>
             ) : (
               <div className="bg-white border border-slate-200 rounded-3xl p-6 text-center space-y-2">
@@ -2035,6 +2218,14 @@ export default function ParentPortal({
             parentTarbiyahQuestions,
             null,
             tc.parentDeadline || tc.endDate
+          );
+          const nextOpeningSlot = resolveParentCadenceNextOpening(
+            tc as Partial<TarbiyahCycle>,
+            curCad,
+            parentTarbiyahQuestions,
+            rec,
+            activeChild.student.id,
+            Date.now()
           );
 
           const calendarData = buildParentProgramDayCalendar(
@@ -2289,18 +2480,69 @@ export default function ParentPortal({
                     </div>
                   ) : (
                     <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-                      {urgentCountdown.targetIso && !activeTargetPeriodKeyOverride && (
-                        <LiveCountdownTimer
-                          refreshNonce={timerRefreshTick}
-                          target={urgentCountdown.targetIso}
-                          label={urgentCountdown.labelMl}
-                          variant="compact"
-                          tone="emerald"
-                          expiredLabel="സമയം അവസാനിച്ചു"
-                          refreshLabel="റീഫ്രഷ്"
-                          onRefresh={() => void refreshParentPortalData()}
-                        />
-                      )}
+                      {/* Urgent closing countdown: show when period is open and not yet submitted */}
+                      {urgentCountdown.targetIso &&
+                        !activeTargetPeriodKeyOverride &&
+                        !catEval.isSubmittedForPeriod &&
+                        !catEval.isCategoryLocked && (
+                          <LiveCountdownTimer
+                            refreshNonce={timerRefreshTick}
+                            target={urgentCountdown.targetIso}
+                            label={urgentCountdown.labelMl}
+                            variant="compact"
+                            tone="emerald"
+                            expiredLabel="സമയം അവസാനിച്ചു"
+                            refreshLabel="റീഫ്രഷ്"
+                            onRefresh={() => void refreshParentPortalData()}
+                          />
+                        )}
+
+                      {/* Next Opening Countdown: shown after submission or before the entry window opens */}
+                      {nextOpeningSlot?.targetIso &&
+                        !activeTargetPeriodKeyOverride &&
+                        (catEval.isSubmittedForPeriod || catEval.isCategoryLocked) && (
+                          <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950">
+                              <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+                              <span>{nextOpeningSlot.titleMl}</span>
+                              <span className="text-[11px] font-bold text-emerald-700">
+                                ({nextOpeningSlot.subtitleMl})
+                              </span>
+                            </div>
+                            <LiveCountdownTimer
+                              refreshNonce={timerRefreshTick}
+                              target={nextOpeningSlot.targetIso}
+                              label="അടുത്ത എൻട്രി തുറക്കാൻ ബാക്കി സമയം:"
+                              variant="cards"
+                              tone="emerald"
+                              expiredLabel="ഇപ്പോൾ തുറന്നു"
+                              refreshLabel="റീഫ്രഷ്"
+                              onRefresh={() => void refreshParentPortalData()}
+                            />
+                            {nextOpeningSlot.instructionMl && (
+                              <p className="text-xs text-emerald-800 leading-relaxed font-medium">
+                                {nextOpeningSlot.instructionMl}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                      {/* Completed / Submitted banner for current period */}
+                      {catEval.isSubmittedForPeriod &&
+                        !catEval.hasPostSubmitUnlock &&
+                        !activeTargetPeriodKeyOverride && (
+                          <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>ഈ കാലയളവിലെ തർബിയ്യത്ത് ഇതിനകം സമർപ്പിച്ചു കഴിഞ്ഞു ✓</span>
+                            </div>
+                            {calendarData.days.length > 1 && (
+                              <span className="text-[11px] text-emerald-700 font-semibold">
+                                (വിട്ടുപോയ മുൻദിനങ്ങളുണ്ടെങ്കിൽ താഴെയുള്ള കലണ്ടർ ക്ലിക്ക് ചെയ്ത് രേഖപ്പെടുത്താം)
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                       {isPastSubmittedLockedForParent && (
                         <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950 flex items-center gap-2">
@@ -2843,6 +3085,121 @@ export default function ParentPortal({
                 </button>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* SUBMISSION RECEIPT MODAL */}
+      {submissionReceipt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setSubmissionReceipt(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full border border-slate-200 shadow-2xl overflow-hidden p-5 sm:p-6 space-y-4 max-h-[90vh] flex flex-col"
+          >
+            {/* Header */}
+            <div className="flex items-center gap-3 border-b border-slate-100 pb-3">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-extrabold text-slate-900">
+                  തർബിയ്യത്ത് സമർപ്പണ രസീത്
+                </h3>
+                <p className="text-xs text-slate-500 font-semibold truncate">
+                  {submissionReceipt.studentName} · {submissionReceipt.classLevel}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubmissionReceipt(null)}
+                className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer shrink-0"
+                aria-label="അടയ്ക്കുക"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Meta Details */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">പ്രോഗ്രാം:</span>
+                <span className="font-extrabold text-slate-900">{submissionReceipt.cycleTitle}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">കാലയളവ്:</span>
+                <span className="font-bold text-slate-800">
+                  {submissionReceipt.cadenceLabelMl} · {submissionReceipt.periodLabelMl}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">രേഖപ്പെടുത്തിയത്:</span>
+                <span className="font-bold text-slate-800">{submissionReceipt.evaluatorName}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">സ്റ്റാറ്റസ്:</span>
+                <span
+                  className={`font-extrabold ${
+                    submissionReceipt.syncStatus === "synced"
+                      ? "text-emerald-700"
+                      : "text-amber-700"
+                  }`}
+                >
+                  {submissionReceipt.syncStatus === "synced"
+                    ? "സെർവറിലേക്ക് സമർപ്പിച്ചു (Synced) ✓"
+                    : "ഫോണിൽ സേവ് ചെയ്തു (Pending Sync)"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-slate-200/60">
+                <span className="text-slate-700 font-bold">ആകെ സ്കോർ:</span>
+                <span className="font-mono font-black text-sm text-emerald-700 tabular-nums">
+                  {submissionReceipt.earnedPoints} / {submissionReceipt.maxPoints} pt
+                </span>
+              </div>
+            </div>
+
+            {/* Questions Breakdown */}
+            <div className="flex-1 overflow-y-auto space-y-1.5 max-h-44 border border-slate-100 rounded-2xl p-2.5 divide-y divide-slate-100 text-xs">
+              {submissionReceipt.items.map((item, idx) => (
+                <div key={idx} className="pt-1.5 first:pt-0 flex items-center justify-between gap-2">
+                  <span className="text-slate-800 font-semibold truncate min-w-0">
+                    {idx + 1}. {item.titleMl}
+                  </span>
+                  <span className="font-mono font-bold text-emerald-700 tabular-nums shrink-0">
+                    {item.score + item.bonusEarned} / {item.max + (item.bonusEarned > 0 ? item.bonusEarned : 0)} pt
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Next Opening Preview */}
+            {submissionReceipt.nextOpeningTargetIso && (
+              <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">
+                  <Clock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>അടുത്ത എൻട്രി തുറക്കാൻ ബാക്കി സമയം:</span>
+                </div>
+                <LiveCountdownTimer
+                  target={submissionReceipt.nextOpeningTargetIso}
+                  variant="compact"
+                  tone="emerald"
+                  expiredLabel="ഇപ്പോൾ തുറന്നു"
+                />
+              </div>
+            )}
+
+            {/* Close Only Button */}
+            <button
+              type="button"
+              onClick={() => setSubmissionReceipt(null)}
+              className="w-full min-h-[46px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs"
+            >
+              <span>അടയ്ക്കുക</span>
+            </button>
           </div>
         </div>
       )}

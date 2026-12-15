@@ -2581,217 +2581,17 @@ export function computeTarbiyahHomePrioritySummary(
       openPendingCount += catEval.pendingPriority.length > 0 ? catEval.pendingPriority.length : catEval.fixedOpen.length;
     }
 
-    if (bucket === "daily" && !isOpenForAction && cycle.cadenceSchedules?.daily?.enabled !== false) {
-      const schedDaily = cycle.cadenceSchedules?.daily;
-      const dailyStartMs = parseBoundaryMs(schedDaily?.startDate || cycleStartTarget, false);
-      const dailyEndMs = parseBoundaryMs(schedDaily?.endDate || cycleEndTarget, true);
-      if (dailyStartMs !== null && nowMs < dailyStartMs) {
-        if (cycleEndMs === null || dailyStartMs <= cycleEndMs) {
-          upcomingSlots.push({
-            key: `${cycle.id || "cycle"}:daily:start`,
-            cadence: "daily",
-            targetIso: new Date(dailyStartMs).toISOString(),
-            titleMl: "വരാനിരിക്കുന്ന പ്രതിദിന സ്ലോട്ട്",
-            subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · പ്രതിദിനം`,
-            instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് പ്രതിദിന തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
-            isPostSubmitNext: false,
-          });
-        }
-      } else if (dailyEndMs === null || nowMs <= dailyEndMs) {
-        const skippedSet = new Set(schedDaily?.skippedDates || []);
-        const firstAvail = evaluateTarbiyahQuestionAvailability(cycle, catQs[0], "parent", nowMs);
-        const isSubmittedToday = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
-
-        let bestNextOpenMs: number | null = null;
-        let bestDayOffset = 1;
-        let bestWinLabel = "";
-
-        catQs.forEach((q) => {
-          const rw = resolveQuestionDailyWindow(cycle, q, "parent");
-          const sMin = parseHHmmMinutes(rw.startTime) ?? 0;
-          const qAvail = evaluateTarbiyahQuestionAvailability(cycle, q, "parent", nowMs);
-          if (qAvail.isOpen && !isSubmittedToday) return;
-
-          const startOffset =
-            isSubmittedToday || qAvail.status === "skipped" || nowIstMin >= sMin ? 1 : 0;
-
-          for (let offset = startOffset; offset <= 10; offset++) {
-            const candDt = new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + offset);
-            const candYmd = toYmd(candDt);
-            if (skippedSet.has(candYmd)) continue;
-            const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
-            const mm = String(sMin % 60).padStart(2, "0");
-            const candMs = Date.parse(`${candYmd}T${hh}:${mm}:00.000+05:30`);
-            if (candMs > nowMs && (dailyEndMs === null || candMs <= dailyEndMs)) {
-              if (bestNextOpenMs === null || candMs < bestNextOpenMs) {
-                bestNextOpenMs = candMs;
-                bestDayOffset = offset;
-                bestWinLabel =
-                  rw.startTime && rw.endTime
-                    ? `${format12HourTime(rw.startTime)} – ${format12HourTime(rw.endTime)}`
-                    : rw.startTime
-                    ? format12HourTime(rw.startTime)
-                    : "12:00 AM";
-              }
-              break;
-            }
-          }
-        });
-
-        if (bestNextOpenMs !== null) {
-          const dayText =
-            bestDayOffset === 0
-              ? "ഇന്ന്"
-              : bestDayOffset === 1
-              ? "നാളെ"
-              : formatYmdShortMl(toYmd(new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + bestDayOffset)));
-          upcomingSlots.push({
-            key: `${cycle.id || "cycle"}:daily:next`,
-            cadence: "daily",
-            targetIso: new Date(bestNextOpenMs).toISOString(),
-            titleMl: isSubmittedToday
-              ? "ഇന്നത്തെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സ്ലോട്ട്"
-              : bestDayOffset === 0
-              ? "ഇന്ന് തുറക്കാനിരിക്കുന്ന പ്രതിദിന സ്ലോട്ട്"
-              : "അടുത്ത പ്രതിദിന തർബിയ്യത്ത് സ്ലോട്ട്",
-            subtitleMl: `${dayText}${bestWinLabel ? ` · ${bestWinLabel}` : ""}`,
-            instructionMl: isSubmittedToday
-              ? "ഇന്നത്തെ തർബിയ്യത്ത് വിജയകരമായി സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുന്ന ഈ സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-              : firstAvail.status === "skipped"
-              ? "ഇന്ന് അവധി ദിവസമാണ്. അടുത്ത പ്രവൃത്തി ദിവസം ഈ സ്ലോട്ട് തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-              : "ഈ സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
-            isPostSubmitNext: isSubmittedToday,
-          });
-        }
-      }
-    }
-
-    if (bucket === "weekly" && !isOpenForAction && cycle.cadenceSchedules?.weekly?.enabled !== false) {
-      const schedWeekly = cycle.cadenceSchedules?.weekly;
-      const weeklyStartMs = parseBoundaryMs(schedWeekly?.startDate || cycleStartTarget, false);
-      const weeklyEndMs = parseBoundaryMs(schedWeekly?.endDate || cycleEndTarget, true);
-      if (weeklyStartMs !== null && nowMs < weeklyStartMs) {
-        if (cycleEndMs === null || weeklyStartMs <= cycleEndMs) {
-          upcomingSlots.push({
-            key: `${cycle.id || "cycle"}:weekly:start`,
-            cadence: "weekly",
-            targetIso: new Date(weeklyStartMs).toISOString(),
-            titleMl: "വരാനിരിക്കുന്ന ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
-            subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · ആഴ്ചതോറും`,
-            instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് ആഴ്ചതോറുമുള്ള എൻട്രി ചെയ്യുക.",
-            isPostSubmitNext: false,
-          });
-        }
-      } else if (weeklyEndMs === null || nowMs <= weeklyEndMs) {
-        const skippedWeeks = new Set(schedWeekly?.skippedWeeks || []);
-        const currentWeekKey = getLocalPeriodKey("weekly", nowIst);
-        const isSubmittedWeek = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
-
-        let nextWeeklyOpenMs: number | null = null;
-        let nextWeeklyLabel = "";
-
-        for (let dayOffset = isSubmittedWeek ? 1 : 0; dayOffset <= 21; dayOffset++) {
-          const candDt = new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + dayOffset);
-          const candYmd = toYmd(candDt);
-          const candWeekKey = resolveActiveWeeklyPeriodKey(cycle as Partial<TarbiyahCycle>, "parent", candDt.getTime());
-          const candIsoWeekKey = getLocalPeriodKey("weekly", candDt);
-          if (isSubmittedWeek && (candWeekKey === currentWeekKey || candIsoWeekKey === currentWeekKey)) {
-            continue;
-          }
-          if (skippedWeeks.has(candIsoWeekKey) || skippedWeeks.has(candWeekKey)) continue;
-
-          const effWin = resolveWeekEffectiveWindow(cycle as Partial<TarbiyahCycle>, candWeekKey, "parent");
-          const sMin = parseHHmmMinutes(effWin.startTime) ?? 0;
-
-          let matchesStartDay = false;
-          if (effWin.startYmd && effWin.endYmd) {
-            const sYmd = effWin.startYmd <= effWin.endYmd ? effWin.startYmd : effWin.endYmd;
-            const eYmd = effWin.startYmd <= effWin.endYmd ? effWin.endYmd : effWin.startYmd;
-            matchesStartDay = candYmd === sYmd || (dayOffset === 0 && candYmd >= sYmd && candYmd <= eYmd);
-          } else {
-            const cDay = candDt.getDay();
-            const inWindowDays =
-              effWin.startDay <= effWin.endDay
-                ? cDay >= effWin.startDay && cDay <= effWin.endDay
-                : cDay >= effWin.startDay || cDay <= effWin.endDay;
-            matchesStartDay = cDay === effWin.startDay || (dayOffset === 0 && inWindowDays);
-          }
-          if (!matchesStartDay) continue;
-
-          const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
-          const mm = String(sMin % 60).padStart(2, "0");
-          const candOpenMs = Date.parse(`${candYmd}T${hh}:${mm}:00.000+05:30`);
-          if (candOpenMs > nowMs && (weeklyEndMs === null || candOpenMs <= weeklyEndMs)) {
-            nextWeeklyOpenMs = candOpenMs;
-            nextWeeklyLabel = formatWeeklyWindowSummaryMl(effWin);
-            break;
-          }
-        }
-
-        if (nextWeeklyOpenMs !== null) {
-          upcomingSlots.push({
-            key: `${cycle.id || "cycle"}:weekly:next`,
-            cadence: "weekly",
-            targetIso: new Date(nextWeeklyOpenMs).toISOString(),
-            titleMl: isSubmittedWeek
-              ? "ഈ ആഴ്ചയിലെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സ്ലോട്ട്"
-              : "വരാനിരിക്കുന്ന ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
-            subtitleMl: nextWeeklyLabel || "ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
-            instructionMl: isSubmittedWeek
-              ? "ഈ ആഴ്ചയിലെ തർബിയ്യത്ത് സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-              : "ആഴ്ച സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
-            isPostSubmitNext: isSubmittedWeek,
-          });
-        }
-      }
-    }
-
-    if (isCustomIntervalBucket(bucket) && !isOpenForAction && cycle.cadenceSchedules?.[bucket]?.enabled !== false) {
-      const schedB = cycle.cadenceSchedules?.[bucket];
-      const bStartMs = parseBoundaryMs(schedB?.startDate || cycleStartTarget, false);
-      const bEndMs = parseBoundaryMs(schedB?.endDate || cycleEndTarget, true);
-      if (bStartMs !== null && nowMs < bStartMs) {
-        if (cycleEndMs === null || bStartMs <= cycleEndMs) {
-          upcomingSlots.push({
-            key: `${cycle.id || "cycle"}:${bucket}:start`,
-            cadence: bucket,
-            targetIso: new Date(bStartMs).toISOString(),
-            titleMl: `വരാനിരിക്കുന്ന ${getCadenceShortMl(bucket)} സ്ലോട്ട്`,
-            subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · ${getCadenceLabelMl(bucket)}`,
-            instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
-            isPostSubmitNext: false,
-          });
-        }
-      } else if (bEndMs === null || nowMs <= bEndMs) {
-        const skippedSet = new Set(schedB?.skippedSlots || []);
-        const currentSlotRes = resolveActiveSlotForBucket(cycle, bucket, nowMs);
-        const isSubmittedCurr = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
-        const allSlots = enumerateBucketIntervalSlots(cycle, bucket);
-
-        for (const s of allSlots) {
-          if (skippedSet.has(s.slotKey)) continue;
-          if (isSubmittedCurr && currentSlotRes.slotKey === s.slotKey) continue;
-          const sMin = parseHHmmMinutes(s.startTime) ?? 0;
-          const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
-          const mm = String(sMin % 60).padStart(2, "0");
-          const candOpenMs = Date.parse(`${s.startYmd}T${hh}:${mm}:00.000+05:30`);
-          if (candOpenMs > nowMs && (bEndMs === null || candOpenMs <= bEndMs)) {
-            upcomingSlots.push({
-              key: `${cycle.id || "cycle"}:${bucket}:${s.slotKey}`,
-              cadence: bucket,
-              targetIso: new Date(candOpenMs).toISOString(),
-              titleMl: isSubmittedCurr
-                ? `${currentSlotRes.slot?.labelMl || "ഇപ്പോഴത്തെ സ്ലോട്ട്"} സമർപ്പിച്ചു — അടുത്തത് ${s.labelMl}`
-                : `വരാനിരിക്കുന്ന സ്ലോട്ട്: ${s.labelMl}`,
-              subtitleMl: `${getCadenceLabelMl(bucket)} · ${s.rangeLabel}`,
-              instructionMl: isSubmittedCurr
-                ? "ഈ സ്ലോട്ട് സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുന്ന സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-                : "ഈ സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
-              isPostSubmitNext: isSubmittedCurr,
-            });
-            break;
-          }
-        }
+    if (!isOpenForAction) {
+      const nextOpen = resolveParentCadenceNextOpening(
+        cycle,
+        bucket,
+        parentQs,
+        rec,
+        studentId,
+        nowMs
+      );
+      if (nextOpen) {
+        upcomingSlots.push(nextOpen);
       }
     }
   });
@@ -2804,6 +2604,266 @@ export function computeTarbiyahHomePrioritySummary(
     upcomingSlots,
   };
 }
+
+export function resolveParentCadenceNextOpening(
+  cycle: (Partial<TarbiyahCycle> & {
+    parentDeadline?: string;
+    rawParentDeadline?: string;
+    parentStartDate?: string;
+    isParentWindowOpen?: boolean;
+    hasPostSubmitUnlock?: boolean;
+  }) | null | undefined,
+  bucket: TarbiyahCadenceBucketKey,
+  parentQuestions: TarbiyahQuestion[],
+  rec: Partial<StudentTarbiyahRecord> | null | undefined,
+  studentId: string,
+  nowMs: number = Date.now()
+): TarbiyahUpcomingSlotInfo | null {
+  if (!cycle) return null;
+  const sched = cycle.cadenceSchedules?.[bucket];
+  if (sched && sched.enabled === false) return null;
+
+  const cycleStartTarget = cycle.parentStartDate || cycle.startDate;
+  const cycleEndTarget = cycle.parentDeadline || (cycle as any).rawParentDeadline || cycle.endDate;
+  const cycleStartMs = parseBoundaryMs(cycleStartTarget, false);
+  const cycleEndMs = parseBoundaryMs(cycleEndTarget, true);
+  if (cycleEndMs !== null && nowMs > cycleEndMs) return null;
+
+  const isWindowClosed = cycle.isParentWindowOpen === false;
+  const catQs = (parentQuestions || []).filter(
+    (q) => q && q.enabled !== false && (q.target === "parent" || q.target === "both") && getQuestionCadenceBucket(q) === bucket
+  );
+  if (catQs.length === 0) return null;
+
+  const catEval = evaluateParentCategorySubmitLock(
+    cycle as Partial<TarbiyahCycle>,
+    parentQuestions,
+    rec,
+    studentId,
+    bucket,
+    nowMs,
+    isWindowClosed
+  );
+
+  const nowIst = getIstWallDate(nowMs);
+  const nowIstMin = nowIst.getHours() * 60 + nowIst.getMinutes();
+
+  if (bucket === "daily") {
+    const schedDaily = cycle.cadenceSchedules?.daily;
+    const dailyStartMs = parseBoundaryMs(schedDaily?.startDate || cycleStartTarget, false);
+    const dailyEndMs = parseBoundaryMs(schedDaily?.endDate || cycleEndTarget, true);
+    if (dailyStartMs !== null && nowMs < dailyStartMs) {
+      if (cycleEndMs === null || dailyStartMs <= cycleEndMs) {
+        return {
+          key: `${cycle.id || "cycle"}:daily:start`,
+          cadence: "daily",
+          targetIso: new Date(dailyStartMs).toISOString(),
+          titleMl: "വരാനിരിക്കുന്ന പ്രതിദിന സ്ലോട്ട്",
+          subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · പ്രതിദിനം`,
+          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് പ്രതിദിന തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+          isPostSubmitNext: false,
+        };
+      }
+    } else if (dailyEndMs === null || nowMs <= dailyEndMs) {
+      const skippedSet = new Set(schedDaily?.skippedDates || []);
+      const firstAvail = evaluateTarbiyahQuestionAvailability(cycle, catQs[0], "parent", nowMs);
+      const isSubmittedToday = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
+
+      let bestNextOpenMs: number | null = null;
+      let bestDayOffset = 1;
+      let bestWinLabel = "";
+
+      catQs.forEach((q) => {
+        const rw = resolveQuestionDailyWindow(cycle, q, "parent");
+        const sMin = parseHHmmMinutes(rw.startTime) ?? 0;
+        const qAvail = evaluateTarbiyahQuestionAvailability(cycle, q, "parent", nowMs);
+        if (qAvail.isOpen && !isSubmittedToday) return;
+
+        const startOffset =
+          isSubmittedToday || qAvail.status === "skipped" || nowIstMin >= sMin ? 1 : 0;
+
+        for (let offset = startOffset; offset <= 10; offset++) {
+          const candDt = new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + offset);
+          const candYmd = toYmd(candDt);
+          if (skippedSet.has(candYmd)) continue;
+          const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
+          const mm = String(sMin % 60).padStart(2, "0");
+          const candMs = Date.parse(`${candYmd}T${hh}:${mm}:00.000+05:30`);
+          if (candMs > nowMs && (dailyEndMs === null || candMs <= dailyEndMs)) {
+            if (bestNextOpenMs === null || candMs < bestNextOpenMs) {
+              bestNextOpenMs = candMs;
+              bestDayOffset = offset;
+              bestWinLabel =
+                rw.startTime && rw.endTime
+                  ? `${format12HourTime(rw.startTime)} – ${format12HourTime(rw.endTime)}`
+                  : rw.startTime
+                  ? format12HourTime(rw.startTime)
+                  : "12:00 AM";
+            }
+            break;
+          }
+        }
+      });
+
+      if (bestNextOpenMs !== null) {
+        const dayText =
+          bestDayOffset === 0
+            ? "ഇന്ന്"
+            : bestDayOffset === 1
+            ? "നാളെ"
+            : formatYmdShortMl(toYmd(new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + bestDayOffset)));
+        return {
+          key: `${cycle.id || "cycle"}:daily:next`,
+          cadence: "daily",
+          targetIso: new Date(bestNextOpenMs).toISOString(),
+          titleMl: isSubmittedToday
+            ? "ഇന്നത്തെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സ്ലോട്ട്"
+            : bestDayOffset === 0
+            ? "ഇന്ന് തുറക്കാനിരിക്കുന്ന പ്രതിദിന സ്ലോട്ട്"
+            : "അടുത്ത പ്രതിദിന തർബിയ്യത്ത് സ്ലോട്ട്",
+          subtitleMl: `${dayText}${bestWinLabel ? ` · ${bestWinLabel}` : ""}`,
+          instructionMl: isSubmittedToday
+            ? "ഇന്നത്തെ തർബിയ്യത്ത് വിജയകരമായി സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുന്ന ഈ സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
+            : firstAvail.status === "skipped"
+            ? "ഇന്ന് അവധി ദിവസമാണ്. അടുത്ത പ്രവൃത്തി ദിവസം ഈ സ്ലോട്ട് തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
+            : "ഈ സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+          isPostSubmitNext: isSubmittedToday,
+        };
+      }
+    }
+  }
+
+  if (bucket === "weekly") {
+    const schedWeekly = cycle.cadenceSchedules?.weekly;
+    const weeklyStartMs = parseBoundaryMs(schedWeekly?.startDate || cycleStartTarget, false);
+    const weeklyEndMs = parseBoundaryMs(schedWeekly?.endDate || cycleEndTarget, true);
+    if (weeklyStartMs !== null && nowMs < weeklyStartMs) {
+      if (cycleEndMs === null || weeklyStartMs <= cycleEndMs) {
+        return {
+          key: `${cycle.id || "cycle"}:weekly:start`,
+          cadence: "weekly",
+          targetIso: new Date(weeklyStartMs).toISOString(),
+          titleMl: "വരാനിരിക്കുന്ന ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
+          subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · ആഴ്ചതോറും`,
+          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് ആഴ്ചതോറുമുള്ള എൻട്രി ചെയ്യുക.",
+          isPostSubmitNext: false,
+        };
+      }
+    } else if (weeklyEndMs === null || nowMs <= weeklyEndMs) {
+      const skippedWeeks = new Set(schedWeekly?.skippedWeeks || []);
+      const currentWeekKey = getLocalPeriodKey("weekly", nowIst);
+      const isSubmittedWeek = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
+
+      let nextWeeklyOpenMs: number | null = null;
+      let nextWeeklyLabel = "";
+
+      for (let dayOffset = isSubmittedWeek ? 1 : 0; dayOffset <= 21; dayOffset++) {
+        const candDt = new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + dayOffset);
+        const candYmd = toYmd(candDt);
+        const candWeekKey = resolveActiveWeeklyPeriodKey(cycle as Partial<TarbiyahCycle>, "parent", candDt.getTime());
+        const candIsoWeekKey = getLocalPeriodKey("weekly", candDt);
+        if (isSubmittedWeek && (candWeekKey === currentWeekKey || candIsoWeekKey === currentWeekKey)) {
+          continue;
+        }
+        if (skippedWeeks.has(candIsoWeekKey) || skippedWeeks.has(candWeekKey)) continue;
+
+        const effWin = resolveWeekEffectiveWindow(cycle as Partial<TarbiyahCycle>, candWeekKey, "parent");
+        const sMin = parseHHmmMinutes(effWin.startTime) ?? 0;
+
+        let matchesStartDay = false;
+        if (effWin.startYmd && effWin.endYmd) {
+          const sYmd = effWin.startYmd <= effWin.endYmd ? effWin.startYmd : effWin.endYmd;
+          const eYmd = effWin.startYmd <= effWin.endYmd ? effWin.endYmd : effWin.startYmd;
+          matchesStartDay = candYmd === sYmd || (dayOffset === 0 && candYmd >= sYmd && candYmd <= eYmd);
+        } else {
+          const cDay = candDt.getDay();
+          const inWindowDays =
+            effWin.startDay <= effWin.endDay
+              ? cDay >= effWin.startDay && cDay <= effWin.endDay
+              : cDay >= effWin.startDay || cDay <= effWin.endDay;
+          matchesStartDay = cDay === effWin.startDay || (dayOffset === 0 && inWindowDays);
+        }
+        if (!matchesStartDay) continue;
+
+        const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
+        const mm = String(sMin % 60).padStart(2, "0");
+        const candOpenMs = Date.parse(`${candYmd}T${hh}:${mm}:00.000+05:30`);
+        if (candOpenMs > nowMs && (weeklyEndMs === null || candOpenMs <= weeklyEndMs)) {
+          nextWeeklyOpenMs = candOpenMs;
+          nextWeeklyLabel = formatWeeklyWindowSummaryMl(effWin);
+          break;
+        }
+      }
+
+      if (nextWeeklyOpenMs !== null) {
+        return {
+          key: `${cycle.id || "cycle"}:weekly:next`,
+          cadence: "weekly",
+          targetIso: new Date(nextWeeklyOpenMs).toISOString(),
+          titleMl: isSubmittedWeek
+            ? "ഈ ആഴ്ചയിലെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സ്ലോട്ട്"
+            : "വരാനിരിക്കുന്ന ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
+          subtitleMl: nextWeeklyLabel || "ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
+          instructionMl: isSubmittedWeek
+            ? "ഈ ആഴ്ചയിലെ തർബിയ്യത്ത് സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
+            : "ആഴ്ച സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+          isPostSubmitNext: isSubmittedWeek,
+        };
+      }
+    }
+  }
+
+  if (isCustomIntervalBucket(bucket)) {
+    const schedB = cycle.cadenceSchedules?.[bucket];
+    const bStartMs = parseBoundaryMs(schedB?.startDate || cycleStartTarget, false);
+    const bEndMs = parseBoundaryMs(schedB?.endDate || cycleEndTarget, true);
+    if (bStartMs !== null && nowMs < bStartMs) {
+      if (cycleEndMs === null || bStartMs <= cycleEndMs) {
+        return {
+          key: `${cycle.id || "cycle"}:${bucket}:start`,
+          cadence: bucket,
+          targetIso: new Date(bStartMs).toISOString(),
+          titleMl: `വരാനിരിക്കുന്ന ${getCadenceShortMl(bucket)} സ്ലോട്ട്`,
+          subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · ${getCadenceLabelMl(bucket)}`,
+          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+          isPostSubmitNext: false,
+        };
+      }
+    } else if (bEndMs === null || nowMs <= bEndMs) {
+      const skippedSet = new Set(schedB?.skippedSlots || []);
+      const currentSlotRes = resolveActiveSlotForBucket(cycle, bucket, nowMs);
+      const isSubmittedCurr = Boolean(catEval.isSubmittedForPeriod && !catEval.hasPostSubmitUnlock);
+      const allSlots = enumerateBucketIntervalSlots(cycle, bucket);
+
+      for (const s of allSlots) {
+        if (skippedSet.has(s.slotKey)) continue;
+        if (isSubmittedCurr && currentSlotRes.slotKey === s.slotKey) continue;
+        const sMin = parseHHmmMinutes(s.startTime) ?? 0;
+        const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
+        const mm = String(sMin % 60).padStart(2, "0");
+        const candOpenMs = Date.parse(`${s.startYmd}T${hh}:${mm}:00.000+05:30`);
+        if (candOpenMs > nowMs && (bEndMs === null || candOpenMs <= bEndMs)) {
+          return {
+            key: `${cycle.id || "cycle"}:${bucket}:${s.slotKey}`,
+            cadence: bucket,
+            targetIso: new Date(candOpenMs).toISOString(),
+            titleMl: isSubmittedCurr
+              ? `${currentSlotRes.slot?.labelMl || "ഇപ്പോഴത്തെ സ്ലോട്ട്"} സമർപ്പിച്ചു — അടുത്തത് ${s.labelMl}`
+              : `വരാനിരിക്കുന്ന സ്ലോട്ട്: ${s.labelMl}`,
+            subtitleMl: `${getCadenceLabelMl(bucket)} · ${s.rangeLabel}`,
+            instructionMl: isSubmittedCurr
+              ? "ഈ സ്ലോട്ട് സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുന്ന സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
+              : "ഈ സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+            isPostSubmitNext: isSubmittedCurr,
+          };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 
 export function formatLocalWallIso(ms: number): string {
   const d = new Date(ms);
@@ -2958,6 +3018,9 @@ export interface ParentProgramDayCell extends ProgramDaySlot {
   isFuture: boolean;
   isHoliday: boolean;
   hasParentSubmission: boolean;
+  dailyAnsweredCount: number;
+  dailyTotalCount: number;
+  hasMissingDailyQuestions: boolean;
   parentPoints: number;
   parentMaxPoints: number;
   teacherPoints: number | null;
@@ -3045,6 +3108,11 @@ export function buildParentProgramDayCalendar(
 
     const parentDayMap = rec?.periodLogs?.parent?.[slot.ymd];
     const hasParentSubmission = Boolean(parentDayMap && Object.keys(parentDayMap).length > 0);
+    const dailyAnsweredCount = parentDayMap && dailyParentQs.length > 0
+      ? dailyParentQs.filter((q) => parentDayMap[q.id] && typeof parentDayMap[q.id].score === "number").length
+      : (hasParentSubmission ? 1 : 0);
+    const hasMissingDailyQuestions = dailyParentQs.length > 0 && dailyAnsweredCount < dailyParentQs.length;
+
     const parentPoints = parentDayMap
       ? Number(
           Object.values(parentDayMap)
@@ -3076,15 +3144,15 @@ export function buildParentProgramDayCalendar(
       status = "holiday";
       holidayDays++;
     } else if (isToday) {
-      status = hasParentSubmission ? "today_completed" : "today_pending";
+      status = hasParentSubmission && !hasMissingDailyQuestions ? "today_completed" : "today_pending";
     } else if (isFuture) {
       status = "upcoming";
       upcomingCount++;
-    } else if (hasParentSubmission) {
+    } else if (hasParentSubmission && !hasMissingDailyQuestions) {
       status = "completed";
     } else {
       status = "missed";
-      missedDays++;
+      if (!hasParentSubmission) missedDays++;
     }
 
     return {
@@ -3097,6 +3165,9 @@ export function buildParentProgramDayCalendar(
       isFuture,
       isHoliday,
       hasParentSubmission,
+      dailyAnsweredCount,
+      dailyTotalCount: dailyParentQs.length,
+      hasMissingDailyQuestions,
       parentPoints,
       parentMaxPoints: dailyParentMax,
       teacherPoints,
@@ -3133,6 +3204,31 @@ export function buildParentProgramDayCalendar(
       totalCombinedPointsSoFar,
     },
   };
+}
+
+export function getUsthadMissedDaysForStudentRecord(
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  teacherQuestions: TarbiyahQuestion[],
+  rec: Partial<StudentTarbiyahRecord> | null | undefined,
+  termBounds: CycleTermDateBounds
+): string[] {
+  if (!cycle || teacherQuestions.length === 0) return [];
+  const sched = cycle.cadenceSchedules?.daily;
+  const skippedDates = new Set(sched?.skippedDates || []);
+  const baseDays = enumerateProgramDays(termBounds.startYmd, termBounds.maxEditableYmd);
+  const missedYmds: string[] = [];
+
+  baseDays.forEach((slot) => {
+    if (slot.ymd >= termBounds.todayYmd || skippedDates.has(slot.ymd)) return;
+    const teacherDayMap = rec?.periodLogs?.teacher?.[slot.ymd];
+    const answeredCount = teacherDayMap
+      ? teacherQuestions.filter((q) => teacherDayMap[q.id] && typeof teacherDayMap[q.id].score === "number").length
+      : 0;
+    if (answeredCount < teacherQuestions.length) {
+      missedYmds.push(slot.ymd);
+    }
+  });
+  return missedYmds;
 }
 
 export interface ParentDayInactiveQuestionItem {

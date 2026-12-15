@@ -136,6 +136,7 @@ import {
   formatYmdWithWeekdayMl,
   shiftYmd,
   PartitionedQuestionItem,
+  getUsthadMissedDaysForStudentRecord,
 } from "../utils/tarbiyahCadence";
 import {
   downloadElementAsPng,
@@ -3583,8 +3584,35 @@ export default function UsthadPortal({
                           </div>
                         </button>
 
-                        {isExpanded && (
-                          <div className="space-y-3 pt-1">
+                        {isExpanded && (() => {
+                          const missedDaysForStudent = getUsthadMissedDaysForStudentRecord(
+                            activeTarbiyahCycle,
+                            teacherQuestions,
+                            row.record,
+                            usthadTermBounds
+                          );
+                          return (
+                            <div className="space-y-3 pt-1">
+                              {missedDaysForStudent.length > 0 && (
+                                <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 space-y-2">
+                                  <p className="text-xs font-extrabold text-sky-950 flex items-center gap-1.5">
+                                    <CalendarDays className="w-4 h-4 text-sky-700 shrink-0" />
+                                    <span>ഈ കുട്ടിക്ക് അധ്യാപക വിലയിരുത്തൽ ബാക്കിയുള്ള {missedDaysForStudent.length} ദിവസങ്ങൾ:</span>
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {missedDaysForStudent.map((ymd) => (
+                                      <button
+                                        key={ymd}
+                                        type="button"
+                                        onClick={() => handleRequestTarbiyahDateChange(ymd)}
+                                        className="min-h-[36px] px-3 rounded-xl bg-white border border-sky-200 text-sky-900 text-xs font-mono font-extrabold hover:bg-sky-100 cursor-pointer shadow-2xs"
+                                      >
+                                        {formatYmdWithWeekdayMl(ymd)}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             {partitioned.pendingPriority.length > 0 && (
                               <div className="space-y-2">
                                 <p className="text-[11px] font-extrabold text-amber-800">
@@ -3651,8 +3679,9 @@ export default function UsthadPortal({
                               </div>
                             )}
                           </div>
-                        )}
-                      </div>
+                        );
+                      })()}
+                    </div>
                     );
                   })}
               </div>

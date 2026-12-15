@@ -349,13 +349,13 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                       : allowMissedPastEntry &&
                         selectedDay.isPast &&
                         !selectedDay.isHoliday &&
-                        !selectedDay.hasParentSubmission
-                      ? "വിട്ടുപോയ ദിനം · ഇപ്പോൾ എൻട്രി ചെയ്യാം"
+                        (!selectedDay.hasParentSubmission || (selectedDay as any).hasMissingDailyQuestions)
+                      ? "വിട്ടുപോയ ദിനം / അപൂർണ്ണമായ ദിനം · ഇപ്പോൾ എൻട്രി ചെയ്യാം"
                       : selectedDay.isFuture
                       ? "വരാനിരിക്കുന്ന ദിനം · വായിക്കാൻ മാത്രം"
                       : selectedDay.isToday
                       ? "ഇന്നത്തെ ദിനം · പ്രിവ്യൂ"
-                      : selectedDay.hasParentSubmission
+                      : selectedDay.hasParentSubmission && !(selectedDay as any).hasMissingDailyQuestions
                       ? "സമർപ്പിച്ചത് ✓ · തിരുത്താൻ കഴിയില്ല"
                       : "കഴിഞ്ഞ ദിനം · വായിക്കാൻ മാത്രം"}
                   </span>
@@ -426,7 +426,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
               {allowMissedPastEntry &&
                 selectedDay.isPast &&
                 !selectedDay.isHoliday &&
-                !selectedDay.hasParentSubmission &&
+                (!selectedDay.hasParentSubmission || (selectedDay as any).hasMissingDailyQuestions) &&
                 !(unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey) &&
                 (onEnterMissedDay || onEditUnlockedDay) && (
                   <button
