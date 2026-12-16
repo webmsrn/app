@@ -239,11 +239,9 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     setDragOffsetX(0);
   };
 
-  const scheduleAutoAdvance = (delayMs: number = 360) => {
+  const scheduleAutoAdvance = (_delayMs: number = 360) => {
+    // Disabled: Answer auto-advance is disabled per user request
     clearPendingAutoNext();
-    autoNextTimerRef.current = setTimeout(() => {
-      setCurrentIndex((prev) => Math.min(fixedOpen.length, prev + 1));
-    }, delayMs);
   };
 
   const handleCompletionUpdate = (qId: string, complete: boolean) => {
@@ -486,7 +484,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                     if (isLockedOrClosed) return;
                     handleCompletionUpdate(q.id, complete);
                   },
-                  onAutoAdvanceReady: isLockedOrClosed ? undefined : (delayMs) => scheduleAutoAdvance(delayMs),
+                  onAutoAdvanceReady: undefined,
                   onCancelAutoAdvance: clearPendingAutoNext,
                   ...(isGamifiedTerm
                     ? { uiStyle: "gamified", onFeedback: fireGamifiedWidgetFeedback }
@@ -506,30 +504,37 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 onToggle={(next) => {
                   if (isLockedOrClosed) return;
                   onToggleBonus(q, next);
-                  if (activeDone && q.answerType !== "checklist_points") {
-                    scheduleAutoAdvance(420);
-                  }
                 }}
               />
             )}
 
-            {q.answerType === "checklist_points" && !isLockedOrClosed && (
-              <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5">
-                {!activeDone && (
-                  <p className="text-[11px] font-semibold text-slate-500">
-                    ഒന്നോ അതിലധികമോ തിരഞ്ഞെടുക്കുക (അല്ലെങ്കിൽ &quot;ഇതിലൊന്നുമില്ല&quot;) — ശേഷം അടുത്തതിലേക്ക് പോകാം.
-                  </p>
-                )}
+            {!isLockedOrClosed && (
+              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
                 <button
                   type="button"
-                  disabled={!activeDone}
+                  disabled={currentIndex === 0}
+                  onClick={() => goToIndex(currentIndex - 1)}
+                  className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                >
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                  <span>മുമ്പത്തേത്</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => goToIndex(currentIndex + 1)}
-                  className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  className={`flex-1 min-h-[42px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs whitespace-nowrap ${
+                    activeDone
+                      ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                      : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                  }`}
                 >
                   <span>
                     {currentIndex === fixedOpen.length - 1
                       ? "പൂർത്തിയാക്കി · സമ്മറിയിലേക്ക് പോവുക"
-                      : "പൂർത്തിയാക്കി · അടുത്ത ചോദ്യം"}
+                      : activeDone
+                        ? "അടുത്ത ചോദ്യം"
+                        : "അടുത്തതിലേക്ക്"}
                   </span>
                   <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
@@ -822,18 +827,29 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
           onClick={() => goToIndex(0)}
           className="min-h-[44px] px-3.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
         >
-          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
           <span>ആദ്യ ചോദ്യം</span>
         </button>
       ) : (
-        <button
-          type="button"
-          onClick={() => goToIndex(fixedOpen.length)}
-          className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
-        >
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          <span>സമ്മറി</span>
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => goToIndex(fixedOpen.length)}
+            title="നേരിട്ട് സമ്മറിയിലേക്ക് പോകുക"
+            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="hidden sm:inline">സമ്മറി</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => goToIndex(currentIndex + 1)}
+            className="min-h-[44px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shadow-2xs"
+          >
+            <span>{currentIndex === fixedOpen.length - 1 ? "സമ്മറി" : "അടുത്തത്"}</span>
+            <ChevronRight className="w-4 h-4 shrink-0" />
+          </button>
+        </div>
       )}
     </div>
   );
