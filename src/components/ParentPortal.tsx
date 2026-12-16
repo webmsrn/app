@@ -1514,6 +1514,20 @@ export default function ParentPortal({
             },
           };
         });
+        setAllRawStudents((prev) =>
+          prev.map((s) =>
+            s.id === resetStudentId
+              ? {
+                  ...s,
+                  pinResetRequest: {
+                    newPin: cleanPin,
+                    requestedAt: nowIso,
+                    status: "pending",
+                  },
+                }
+              : s
+          )
+        );
         setResetConfirmStep(true);
         showToast("PIN മാറ്റാനുള്ള അപേക്ഷ ഉസ്താദിന്റെ അംഗീകാരത്തിനായി സമർപ്പിച്ചു!");
       } catch (err: any) {
@@ -1622,10 +1636,16 @@ export default function ParentPortal({
 
               {selectedStudentId && studentPinSource !== "open_access" && (() => {
                 const selectedRawStudent = allRawStudents.find((s) => s.id === selectedStudentId);
+                const hasApprovedCustomPin = Boolean(
+                  selectedRawStudent?.customPin &&
+                  selectedRawStudent.customPin !== "1234" &&
+                  selectedRawStudent.pinResetRequest?.status === "approved"
+                );
+                const isInputDobPicker = studentPinSource === "dob" && !hasApprovedCustomPin;
                 const selectedPinInfo = selectedRawStudent
                   ? getEffectiveStudentPinInfo(selectedRawStudent, studentPinSource)
                   : null;
-                const parsedEnteredDob = studentPinSource === "dob" ? parseDobParts(enteredPin) : null;
+                const parsedEnteredDob = isInputDobPicker ? parseDobParts(enteredPin) : null;
                 const dobIsoValue = parsedEnteredDob
                   ? `${parsedEnteredDob.year}-${parsedEnteredDob.month}-${parsedEnteredDob.day}`
                   : "";
@@ -1633,18 +1653,24 @@ export default function ParentPortal({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-extrabold text-slate-700">
-                        {pinMeta.shortFieldMl} / PIN
+                        {hasApprovedCustomPin
+                          ? "വ്യക്തിഗത PIN (ഉസ്താദ് അംഗീകരിച്ചത്)"
+                          : `${pinMeta.shortFieldMl} / PIN`}
                       </label>
                       <button
                         type="button"
                         onClick={() => openResetPinModal(selectedStudentId)}
-                        className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                        className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer flex items-center gap-1"
                       >
-                        PIN മറന്നോ / മാറ്റണോ?
+                        {selectedRawStudent?.pinResetRequest?.status === "pending" ? (
+                          <span className="text-amber-700 font-extrabold">PIN അപേക്ഷ കാത്തിരിക്കുന്നു</span>
+                        ) : (
+                          <span>PIN മറന്നോ / മാറ്റണോ?</span>
+                        )}
                       </button>
                     </div>
 
-                    {studentPinSource === "dob" ? (
+                    {isInputDobPicker ? (
                       <div className="space-y-1">
                         <label className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
                           <CalendarDays className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
@@ -1677,8 +1703,12 @@ export default function ParentPortal({
                             setEnteredPin(e.target.value);
                             setLoginError(null);
                           }}
-                          placeholder={pinMeta.exampleMl || "PIN നൽകുക"}
-                          className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                          placeholder={
+                            hasApprovedCustomPin
+                              ? "ഉസ്താദ് അംഗീകരിച്ച PIN നൽകുക"
+                              : pinMeta.exampleMl || "PIN നൽകുക"
+                          }
+                          className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500 font-mono"
                         />
                         <button
                           type="button"
@@ -1737,70 +1767,128 @@ export default function ParentPortal({
         </div>
 
         {/* PIN Reset Request Modal on Login screen */}
-        {isResetPinOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-            <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="text-sm font-extrabold text-slate-900">പുതിയ PIN-ന് അപേക്ഷിക്കുക</h3>
-                <button
-                  type="button"
-                  onClick={() => setIsResetPinOpen(false)}
-                  className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              {resetConfirmStep ? (
-                <div className="space-y-3 text-center py-2">
-                  <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-                  <p className="text-sm font-extrabold text-slate-900">അപേക്ഷ സമർപ്പിച്ചു!</p>
-                  <p className="text-xs text-slate-600">
-                    ക്ലാസ് ഉസ്താദ് അംഗീകരിച്ചാൽ പുതിയ PIN ഉപയോഗിച്ച് പ്രവേശിക്കാം.
-                  </p>
+        {isResetPinOpen && (() => {
+          const targetStudentForReset = allRawStudents.find((s) => s.id === resetStudentId);
+          const existingResetRequest = targetStudentForReset?.pinResetRequest;
+          return (
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+              <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900">പുതിയ PIN-ന് അപേക്ഷിക്കുക</h3>
+                    {targetStudentForReset && (
+                      <p className="text-[11px] text-slate-500 font-bold">
+                        {targetStudentForReset.name} ({targetStudentForReset.classLevel})
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setIsResetPinOpen(false)}
-                    className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
                   >
-                    അടയ്ക്കുക
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-3 text-xs">
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">പുതിയ PIN (4-8 അക്കങ്ങൾ)</label>
-                    <input
-                      type="text"
-                      value={resetNewPin}
-                      onChange={(e) => setResetNewPin(e.target.value)}
-                      placeholder="ഉദാ: 4589"
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-slate-700 mb-1">PIN വീണ്ടും നൽകുക</label>
-                    <input
-                      type="text"
-                      value={resetConfirmPin}
-                      onChange={(e) => setResetConfirmPin(e.target.value)}
-                      placeholder="വീണ്ടും നൽകുക"
-                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
-                    />
-                  </div>
-                  {resetError && <p className="text-rose-600 font-bold">{resetError}</p>}
-                  <button
-                    type="button"
-                    disabled={isResettingPin}
-                    onClick={() => void handleConfirmPinReset()}
-                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white font-extrabold cursor-pointer"
+
+                {/* Real-time status of submitted PIN reset request */}
+                {existingResetRequest && existingResetRequest.status && (
+                  <div
+                    className={`p-3 rounded-2xl border text-xs space-y-1.5 ${
+                      existingResetRequest.status === "pending"
+                        ? "bg-amber-50 border-amber-200 text-amber-950"
+                        : existingResetRequest.status === "approved"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+                        : "bg-rose-50 border-rose-200 text-rose-950"
+                    }`}
                   >
-                    {isResettingPin ? "സമർപ്പിക്കുന്നു..." : "അപേക്ഷ അയക്കുക"}
-                  </button>
-                </div>
-              )}
+                    <div className="flex items-center justify-between font-extrabold">
+                      <span className="flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                        {existingResetRequest.status === "pending"
+                          ? "അപേക്ഷ ഉസ്താദിന്റെ പരിഗണനയിലാണ്"
+                          : existingResetRequest.status === "approved"
+                          ? "പുതിയ PIN അംഗീകരിച്ചു"
+                          : "PIN അപേക്ഷ നിരസിച്ചു"}
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                          existingResetRequest.status === "pending"
+                            ? "bg-amber-200/80 text-amber-900"
+                            : existingResetRequest.status === "approved"
+                            ? "bg-emerald-200/80 text-emerald-900"
+                            : "bg-rose-200/80 text-rose-900"
+                        }`}
+                      >
+                        {existingResetRequest.status === "pending"
+                          ? "Pending"
+                          : existingResetRequest.status === "approved"
+                          ? "Approved"
+                          : "Rejected"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      {existingResetRequest.status === "pending"
+                        ? "നിങ്ങൾ ആവശ്യപ്പെട്ട പുതിയ PIN ക്ലാസ് ഉസ്താദ് അംഗീകരിക്കുന്നതോടെ ആക്റ്റീവ് ആകും. മാറ്റം വരുത്തണമെങ്കിൽ താഴെ പുതിയ PIN നൽകാം."
+                        : existingResetRequest.status === "approved"
+                        ? `നിങ്ങളുടെ പുതിയ PIN ഉസ്താദ് (${existingResetRequest.reviewedBy || "ഉസ്താദ്"}) അംഗീകരിച്ചിട്ടുണ്ട്. ഇനി മുതൽ ഈ PIN ഉപയോഗിച്ച് പ്രവേശിക്കാം (പഴയ DOB പ്രവർത്തിക്കില്ല).`
+                        : "മുൻപത്തെ PIN മാറ്റൽ അപേക്ഷ നിരസിക്കപ്പെട്ടു. പുതിയ PIN നൽകി വീണ്ടും അപേക്ഷ സമർപ്പിക്കാം."}
+                    </p>
+                  </div>
+                )}
+
+                {resetConfirmStep ? (
+                  <div className="space-y-3 text-center py-2">
+                    <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                    <p className="text-sm font-extrabold text-slate-900">അപേക്ഷ സമർപ്പിച്ചു!</p>
+                    <p className="text-xs text-slate-600">
+                      ക്ലാസ് ഉസ്താദ് അംഗീകരിച്ചാൽ പുതിയ PIN ഉപയോഗിച്ച് പ്രവേശിക്കാം.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setIsResetPinOpen(false)}
+                      className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                    >
+                      അടയ്ക്കുക
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">പുതിയ PIN (4-8 അക്കങ്ങൾ)</label>
+                      <input
+                        type="text"
+                        value={resetNewPin}
+                        onChange={(e) => setResetNewPin(e.target.value)}
+                        placeholder="ഉദാ: 4589"
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">PIN വീണ്ടും നൽകുക</label>
+                      <input
+                        type="text"
+                        value={resetConfirmPin}
+                        onChange={(e) => setResetConfirmPin(e.target.value)}
+                        placeholder="വീണ്ടും നൽകുക"
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                      />
+                    </div>
+                    {resetError && <p className="text-rose-600 font-bold">{resetError}</p>}
+                    <button
+                      type="button"
+                      disabled={isResettingPin}
+                      onClick={() => void handleConfirmPinReset()}
+                      className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white font-extrabold cursor-pointer"
+                    >
+                      {isResettingPin ? "സമർപ്പിക്കുന്നു..." : "അപേക്ഷ അയക്കുക"}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         <ConfirmModal
           isOpen={Boolean(confirmOptions)}
@@ -3401,65 +3489,129 @@ export default function ParentPortal({
       })()}
 
       {/* PIN RESET MODAL */}
-      {isResetPinOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-extrabold text-slate-900">പുതിയ PIN-ന് അപേക്ഷിക്കുക</h3>
-              <button
-                type="button"
-                onClick={() => setIsResetPinOpen(false)}
-                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {resetConfirmStep ? (
-              <div className="space-y-3 text-center py-2">
-                <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-                <p className="text-sm font-extrabold text-slate-900">അപേക്ഷ സമർപ്പിച്ചു!</p>
+      {isResetPinOpen && (() => {
+        const targetStudentForReset =
+          allRawStudents.find((s) => s.id === resetStudentId) || activeChild?.student;
+        const existingResetRequest = targetStudentForReset?.pinResetRequest;
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">പുതിയ PIN-ന് അപേക്ഷിക്കുക</h3>
+                  {targetStudentForReset && (
+                    <p className="text-[11px] text-slate-500 font-bold">
+                      {targetStudentForReset.name} ({targetStudentForReset.classLevel})
+                    </p>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsResetPinOpen(false)}
-                  className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
                 >
-                  അടയ്ക്കുക
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            ) : (
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">പുതിയ PIN</label>
-                  <input
-                    type="text"
-                    value={resetNewPin}
-                    onChange={(e) => setResetNewPin(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">വീണ്ടും നൽകുക</label>
-                  <input
-                    type="text"
-                    value={resetConfirmPin}
-                    onChange={(e) => setResetConfirmPin(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
-                  />
-                </div>
-                {resetError && <p className="text-rose-600 font-bold">{resetError}</p>}
-                <button
-                  type="button"
-                  disabled={isResettingPin}
-                  onClick={() => void handleConfirmPinReset()}
-                  className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white font-extrabold cursor-pointer"
+
+              {/* Real-time status of submitted PIN reset request */}
+              {existingResetRequest && existingResetRequest.status && (
+                <div
+                  className={`p-3 rounded-2xl border text-xs space-y-1.5 ${
+                    existingResetRequest.status === "pending"
+                      ? "bg-amber-50 border-amber-200 text-amber-950"
+                      : existingResetRequest.status === "approved"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+                      : "bg-rose-50 border-rose-200 text-rose-950"
+                  }`}
                 >
-                  {isResettingPin ? "സമർപ്പിക്കുന്നു..." : "അപേക്ഷ അയക്കുക"}
-                </button>
-              </div>
-            )}
+                  <div className="flex items-center justify-between font-extrabold">
+                    <span className="flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      {existingResetRequest.status === "pending"
+                        ? "അപേക്ഷ ഉസ്താദിന്റെ പരിഗണനയിലാണ്"
+                        : existingResetRequest.status === "approved"
+                        ? "പുതിയ PIN അംഗീകരിച്ചു"
+                        : "PIN അപേക്ഷ നിരസിച്ചു"}
+                    </span>
+                    <span
+                      className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                        existingResetRequest.status === "pending"
+                          ? "bg-amber-200/80 text-amber-900"
+                          : existingResetRequest.status === "approved"
+                          ? "bg-emerald-200/80 text-emerald-900"
+                          : "bg-rose-200/80 text-rose-900"
+                      }`}
+                    >
+                      {existingResetRequest.status === "pending"
+                        ? "Pending"
+                        : existingResetRequest.status === "approved"
+                        ? "Approved"
+                        : "Rejected"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed opacity-90">
+                    {existingResetRequest.status === "pending"
+                      ? "നിങ്ങൾ ആവശ്യപ്പെട്ട പുതിയ PIN ക്ലാസ് ഉസ്താദ് അംഗീകരിക്കുന്നതോടെ ആക്റ്റീവ് ആകും. മാറ്റം വരുത്തണമെങ്കിൽ താഴെ പുതിയ PIN നൽകാം."
+                      : existingResetRequest.status === "approved"
+                      ? `നിങ്ങളുടെ പുതിയ PIN ഉസ്താദ് (${existingResetRequest.reviewedBy || "ഉസ്താദ്"}) അംഗീകരിച്ചിട്ടുണ്ട്. ഇനി മുതൽ ഈ PIN ഉപയോഗിച്ച് പ്രവേശിക്കാം (പഴയ DOB പ്രവർത്തിക്കില്ല).`
+                      : "മുൻപത്തെ PIN മാറ്റൽ അപേക്ഷ നിരസിക്കപ്പെട്ടു. പുതിയ PIN നൽകി വീണ്ടും അപേക്ഷ സമർപ്പിക്കാം."}
+                  </p>
+                </div>
+              )}
+
+              {resetConfirmStep ? (
+                <div className="space-y-3 text-center py-2">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                  <p className="text-sm font-extrabold text-slate-900">അപേക്ഷ സമർപ്പിച്ചു!</p>
+                  <p className="text-xs text-slate-600">
+                    ക്ലാസ് ഉസ്താദ് അംഗീകരിച്ചാൽ പുതിയ PIN ഉപയോഗിച്ച് പ്രവേശിക്കാം.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIsResetPinOpen(false)}
+                    className="w-full min-h-[42px] rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer"
+                  >
+                    അടയ്ക്കുക
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">പുതിയ PIN (4-8 അക്കങ്ങൾ)</label>
+                    <input
+                      type="text"
+                      value={resetNewPin}
+                      onChange={(e) => setResetNewPin(e.target.value)}
+                      placeholder="ഉദാ: 4589"
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">വീണ്ടും നൽകുക</label>
+                    <input
+                      type="text"
+                      value={resetConfirmPin}
+                      onChange={(e) => setResetConfirmPin(e.target.value)}
+                      placeholder="വീണ്ടും നൽകുക"
+                      className="w-full min-h-[44px] px-3 rounded-xl border border-slate-200 bg-slate-50 font-mono"
+                    />
+                  </div>
+                  {resetError && <p className="text-rose-600 font-bold">{resetError}</p>}
+                  <button
+                    type="button"
+                    disabled={isResettingPin}
+                    onClick={() => void handleConfirmPinReset()}
+                    className="w-full min-h-[44px] rounded-xl bg-emerald-600 text-white font-extrabold cursor-pointer"
+                  >
+                    {isResettingPin ? "സമർപ്പിക്കുന്നു..." : "അപേക്ഷ അയക്കുക"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SUBMISSION RECEIPT MODAL */}
       {submissionReceipt && (

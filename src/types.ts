@@ -1154,13 +1154,13 @@ export function verifyStrictStudentPin(
     studentCustomPin !== "1234" &&
     student.pinResetRequest?.status === "approved"
   ) {
-    if (doesDobMatch(studentCustomPin, rawEntered)) return true;
-    if (
+    // Once a new PIN is approved by Usthad, ONLY this approved custom PIN is valid.
+    // The previous password (DOB) is strictly and permanently disabled for security.
+    return (
       rawEntered.toLowerCase() === studentCustomPin.toLowerCase() ||
-      Boolean(cleanEnteredDigits && cleanEnteredDigits === studentCustomPin.replace(/\D/g, ""))
-    ) {
-      return true;
-    }
+      Boolean(cleanEnteredDigits && cleanEnteredDigits === studentCustomPin.replace(/\D/g, "")) ||
+      doesDobMatch(studentCustomPin, rawEntered)
+    );
   }
 
   if (pinSource === "custom_pin") {
