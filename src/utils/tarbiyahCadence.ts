@@ -1,5 +1,8 @@
 import {
   computeTarbiyahNamazBreakdown,
+  computeTarbiyahQuestionMaxPoints,
+  isTarbiyahParentQuestion,
+  isTarbiyahTeacherQuestion,
   type StudentTarbiyahRecord,
   type TarbiyahCadenceBucketKey,
   type TarbiyahCycle,
@@ -344,7 +347,7 @@ export interface ProgramWeekSlot {
   rangeLabel: string;
 }
 
-function formatYmdShortMl(ymd: string): string {
+export function formatYmdShortMl(ymd: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
   if (!m) return ymd;
   const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
@@ -1260,6 +1263,172 @@ export function computeStudentPublishBreakdown(
     unPublishedDeltaScore: Math.max(0, liveTotalScore - latest.totalScore),
     unPublishedDeltaMaxScore: Math.max(0, liveMaxTotalScore - latest.maxTotalScore),
     lastPublishedAt: latest.publishedAt,
+  };
+}
+
+export interface TarbiyahPeriodScoreBreakdown {
+  parentPoints: number;
+  teacherPoints: number;
+  bonusPoints: number;
+  totalScore: number;
+  maxTotalScore: number;
+  percentage: number;
+}
+
+export function computeStudentPeriodMarksBetweenDates(
+  rec: StudentTarbiyahRecord | undefined,
+  questions: TarbiyahQuestion[],
+  cycle: TarbiyahCycle,
+  fromYmd: string,
+  toYmd: string,
+  fallbackPrevSnap?: {
+    parentPoints?: number;
+    teacherPoints?: number;
+    bonusPoints?: number;
+    totalScore?: number;
+    maxTotalScore?: number;
+  }
+): TarbiyahPeriodScoreBreakdown {
+  if (!rec) {
+    return {
+      parentPoints: 0,
+      teacherPoints: 0,
+      bonusPoints: 0,
+      totalScore: 0,
+      maxTotalScore: 0,
+      percentage: 0,
+    };
+  }
+
+  const enabledTeacherQs = questions.filter(isTarbiyahTeacherQuestion);
+  const enabledParentQs = questions.filter(isTarbiyahParentQuestion);
+
+  const cleanFrom = String(fromYmd || "").trim();
+  const cleanTo = String(toYmd || "").trim();
+
+  const programDays = enumerateProgramDays(cycle.startDate, cycle.endDate);
+  const activeDaysInWindow = programDays.filter((d) => {
+    if (cleanFrom && d.ymd < cleanFrom) return false;
+    if (cleanTo && d.ymd > cleanTo) return false;
+    const skipped = cycle.cadenceSchedules?.daily?.skippedDates;
+    if (Array.isArray(skipped) && skipped.includes(d.ymd)) return false;
+    return true;
+  });
+
+  const parentLogs = rec.periodLogs?.parent || {};
+  const teacherLogs = rec.periodLogs?.teacher || {};
+
+  let parentBaseSum = 0;
+  let parentBonusSum = 0;
+  let teacherBaseSum = 0;
+  let teacherBonusSum = 0;
+
+  let maxParentPoints = 0;
+  let maxTeacherPoints = 0;
+
+  let hasAnyDailyLogsInWindow = false;
+
+  activeDaysInWindow.forEach((d) => {
+    const ymd = d.ymd;
+    const pDayLog = parentLogs[ymd] || {};
+    const tDayLog = teacherLogs[ymd] || {};
+
+    enabledParentQs.forEach((q) => {
+      const qCad = getQuestionCadence(q);
+      if (qCad === "daily") {
+        const baseMax = computeTarbiyahQuestionMaxPoints(q);
+        const bonMax = q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0;
+        maxParentPoints += baseMax + bonMax;
+        if (pDayLog[q.id]) {
+          hasAnyDailyLogsInWindow = true;
+          parentBaseSum += Number(pDayLog[q.id].score) || 0;
+          parentBonusSum += Number(pDayLog[q.id].bonusScore) || 0;
+        }
+      }
+    });
+
+    enabledTeacherQs.forEach((q) => {
+      const qCad = getQuestionCadence(q);
+      if (qCad === "daily") {
+        const baseMax = computeTarbiyahQuestionMaxPoints(q);
+        const bonMax = q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0;
+        maxTeacherPoints += baseMax + bonMax;
+        if (tDayLog[q.id]) {
+          hasAnyDailyLogsInWindow = true;
+          teacherBaseSum += Number(tDayLog[q.id].score) || 0;
+          teacherBonusSum += Number(tDayLog[q.id].bonusScore) || 0;
+        }
+      }
+    });
+  });
+
+  // If daily period logs exist in this exact date window, use the exact sum from logs:
+  if (hasAnyDailyLogsInWindow) {
+    const totalParentPoints = parentBaseSum + parentBonusSum;
+    const totalTeacherPoints = teacherBaseSum + teacherBonusSum;
+    const bonusPoints = parentBonusSum + teacherBonusSum;
+    const totalScore = totalParentPoints + totalTeacherPoints;
+    const maxTotalScore = Math.max(1, maxParentPoints + maxTeacherPoints);
+    const percentage = Math.round((totalScore / maxTotalScore) * 100);
+    return {
+      parentPoints: totalParentPoints,
+      teacherPoints: totalTeacherPoints,
+      bonusPoints,
+      totalScore,
+      maxTotalScore,
+      percentage,
+    };
+  }
+
+  // Fallback: If sequential checkpoint with delta from previous checkpoint snapshot:
+  const cumParent = rec.totalParentPoints || 0;
+  const cumTeacher = rec.totalTeacherPoints || 0;
+  const cumBonus = rec.bonusPointsTotal || 0;
+  const cumTotal = rec.totalScore || 0;
+  const cumMaxTotal = rec.maxTotalScore || 1;
+
+  const deltaParent = Math.max(0, cumParent - (fallbackPrevSnap?.parentPoints || 0));
+  const deltaTeacher = Math.max(0, cumTeacher - (fallbackPrevSnap?.teacherPoints || 0));
+  const deltaBonus = Math.max(0, cumBonus - (fallbackPrevSnap?.bonusPoints || 0));
+  const deltaTotal = Math.max(0, cumTotal - (fallbackPrevSnap?.totalScore || 0));
+  const deltaMaxTotal = Math.max(1, cumMaxTotal - (fallbackPrevSnap?.maxTotalScore || 0));
+  const pct = Math.round((deltaTotal / deltaMaxTotal) * 100);
+
+  return {
+    parentPoints: deltaParent,
+    teacherPoints: deltaTeacher,
+    bonusPoints: deltaBonus,
+    totalScore: deltaTotal,
+    maxTotalScore: deltaMaxTotal,
+    percentage: pct,
+  };
+}
+
+export function applyDateLockCutoffToCycle(
+  cycle: TarbiyahCycle,
+  untilYmd: string,
+  role: TarbiyahDateLockScope = "parent"
+): TarbiyahCycle {
+  if (!cycle || !/^\d{4}-\d{2}-\d{2}$/.test(untilYmd)) return cycle;
+  const prevDaily = cycle.cadenceSchedules?.daily || {};
+  const nextLocked: Record<string, TarbiyahDateLockScope> = { ...(prevDaily.lockedDates || {}) };
+  const programDays = enumerateProgramDays(cycle.startDate, cycle.endDate);
+  programDays.forEach((d) => {
+    if (d.ymd <= untilYmd) {
+      nextLocked[d.ymd] = role;
+    }
+  });
+  return {
+    ...cycle,
+    cadenceSchedules: {
+      ...(cycle.cadenceSchedules || {}),
+      daily: {
+        ...prevDaily,
+        lockedDates: nextLocked,
+        dateLockCutoff: { untilYmd, role },
+      },
+    },
+    updatedAt: new Date().toISOString(),
   };
 }
 

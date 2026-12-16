@@ -1466,6 +1466,8 @@ export interface TarbiyahPublishCheckpoint {
   publishedAt: string;
   fromDate?: string;
   toDate?: string;
+  isDateLocked?: boolean;
+  dateLockRole?: "parent" | "teacher" | "both";
   studentTotals: Record<
     string,
     {
