@@ -430,8 +430,8 @@ export function parseDobParts(rawDob?: string | number | null): ParsedDobParts |
     }
   }
 
-  // 1. YYYY-MM-DD or YYYY/MM/DD (HTML <input type="date" /> format)
-  const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  // 1. YYYY-MM-DD or YYYY/MM/DD (HTML <input type="date" /> format or ISO timestamp)
+  const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (isoMatch) {
     const year = isoMatch[1];
     const m = parseInt(isoMatch[2], 10);
@@ -442,7 +442,7 @@ export function parseDobParts(rawDob?: string | number | null): ParsedDobParts |
   }
 
   // 2. DD-MM-YYYY or DD/MM/YYYY or D/M/YYYY (Indian / Samastha CSV standard)
-  const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})/);
   if (dmyMatch) {
     const p1 = parseInt(dmyMatch[1], 10);
     const p2 = parseInt(dmyMatch[2], 10);
