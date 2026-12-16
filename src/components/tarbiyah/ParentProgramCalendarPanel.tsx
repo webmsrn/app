@@ -578,6 +578,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                             hidePoints,
                             initialCompleted: item.parentSubmitted,
                             selectedChecklist: item.parentSelectedChecklist,
+                            initialNamazDetail: item.parentNamazDetail,
                           }
                         )}
                         {item.question.answerType !== "namaz_options" && (

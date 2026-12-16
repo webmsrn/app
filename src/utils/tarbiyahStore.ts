@@ -293,6 +293,9 @@ export function mergeTarbiyahStudentRecords(
     ...(pSrc.parentChecklistSelections
       ? { parentChecklistSelections: pSrc.parentChecklistSelections }
       : {}),
+    ...(pSrc.parentNamazDetails
+      ? { parentNamazDetails: pSrc.parentNamazDetails }
+      : {}),
     parentVerified: Boolean(pSrc.parentVerified),
     parentEvaluatedAt: pSrc.parentEvaluatedAt,
     termEvaluatedAt: pSrc.termEvaluatedAt,
@@ -303,6 +306,9 @@ export function mergeTarbiyahStudentRecords(
     ...(Object.keys(nextTeacherBonus).length > 0 ? { teacherBonusScores: nextTeacherBonus } : {}),
     ...(tSrc.teacherChecklistSelections
       ? { teacherChecklistSelections: tSrc.teacherChecklistSelections }
+      : {}),
+    ...(tSrc.teacherNamazDetails
+      ? { teacherNamazDetails: tSrc.teacherNamazDetails }
       : {}),
     teacherEvaluatedAt: tSrc.teacherEvaluatedAt,
     teacherEvaluatorName: tSrc.teacherEvaluatorName,

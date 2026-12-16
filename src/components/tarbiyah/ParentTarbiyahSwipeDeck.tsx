@@ -18,6 +18,7 @@ import type {
   TarbiyahCadenceBucketKey,
   TarbiyahCycle,
   TarbiyahQuestion,
+  TarbiyahNamazDetailRecord,
 } from "../../types";
 import {
   computeQuestionBaseMaxPoints,
@@ -47,6 +48,7 @@ interface ParentTarbiyahSwipeDeckProps {
   tarScores: Record<string, number>;
   tarBonusChecked: Record<string, boolean>;
   tarChecklistSelections?: Record<string, string[]>;
+  tarNamazDetails?: Record<string, TarbiyahNamazDetailRecord>;
   questionCompletion?: Record<string, boolean>;
   onQuestionCompletionChange?: (qId: string, isComplete: boolean) => void;
   tarParentName: string;
@@ -62,6 +64,7 @@ interface ParentTarbiyahSwipeDeckProps {
   activeSlotLabelMl?: string;
   onChangeScore: (q: TarbiyahQuestion, val: number) => void;
   onChecklistChange?: (q: TarbiyahQuestion, selectedKeys: string[], totalScore: number) => void;
+  onNamazDetailChange?: (q: TarbiyahQuestion, detail: TarbiyahNamazDetailRecord) => void;
   onToggleBonus: (q: TarbiyahQuestion, next: boolean) => void;
   onSubmitCategory: () => void;
   fireGamifiedWidgetFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
@@ -96,6 +99,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   tarScores,
   tarBonusChecked,
   tarChecklistSelections,
+  tarNamazDetails,
   questionCompletion,
   onQuestionCompletionChange,
   tarParentName,
@@ -111,6 +115,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   activeSlotLabelMl,
   onChangeScore,
   onChecklistChange,
+  onNamazDetailChange,
   onToggleBonus,
   onSubmitCategory,
   fireGamifiedWidgetFeedback,
@@ -468,6 +473,11 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   hidePoints,
                   initialCompleted: activeDone,
                   selectedChecklist: tarChecklistSelections?.[q.id],
+                  initialNamazDetail: tarNamazDetails?.[q.id],
+                  onNamazDetailChange: (detail) => {
+                    if (isLockedOrClosed) return;
+                    onNamazDetailChange?.(q, detail);
+                  },
                   onChecklistChange: (keys, total) => {
                     if (isLockedOrClosed) return;
                     onChecklistChange?.(q, keys, total);

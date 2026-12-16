@@ -5,6 +5,7 @@ import {
   type TarbiyahCycle,
   type TarbiyahDateLockScope,
   type TarbiyahPeriodLogEntry,
+  type TarbiyahNamazDetailRecord,
   type TarbiyahPublishCheckpoint,
   type TarbiyahQuestion,
   type TarbiyahQuestionCadence,
@@ -893,6 +894,7 @@ export function mergeSidePeriodSubmission(params: {
   periodBaseScores: Record<string, number>;
   periodBonusChecked: Record<string, boolean>;
   periodChecklistSelections?: Record<string, string[]>;
+  periodNamazDetails?: Record<string, TarbiyahNamazDetailRecord>;
   studentMeta: {
     studentId: string;
     studentName: string;
@@ -917,6 +919,7 @@ export function mergeSidePeriodSubmission(params: {
     periodBaseScores,
     periodBonusChecked,
     periodChecklistSelections,
+    periodNamazDetails,
     studentMeta,
     evaluatorName,
     cadenceFilter,
@@ -945,6 +948,9 @@ export function mergeSidePeriodSubmission(params: {
   const nextChecklistSelections: Record<string, string[]> = {
     ...(side === "parent" ? existingRec?.parentChecklistSelections : existingRec?.teacherChecklistSelections),
   };
+  const nextNamazDetails: Record<string, TarbiyahNamazDetailRecord> = {
+    ...(side === "parent" ? existingRec?.parentNamazDetails : existingRec?.teacherNamazDetails),
+  };
 
   let touchedParentTerm = false;
 
@@ -965,6 +971,7 @@ export function mergeSidePeriodSubmission(params: {
     const bonusPts =
       q.bonusConfig?.enabled && periodBonusChecked[q.id] ? Number(q.bonusConfig.points) || 0 : 0;
     const incomingChecklist = periodChecklistSelections?.[q.id];
+    const incomingNamazDetail = periodNamazDetails?.[q.id];
 
     if (isPeriodicBucket(bucket)) {
       const cleanOverridePk = typeof targetPeriodKeyOverride === "string" ? targetPeriodKeyOverride.trim() : "";
@@ -973,14 +980,16 @@ export function mergeSidePeriodSubmission(params: {
           ? cleanOverridePk
           : resolveActivePeriodKeyForQuestion(params.cycle, q, side, safeNowMs);
       const prevEntry = nextSidePeriodLogs[pk]?.[q.id];
-      if (hasIncomingScore || periodBonusChecked[q.id] !== undefined || incomingChecklist !== undefined) {
+      if (hasIncomingScore || periodBonusChecked[q.id] !== undefined || incomingChecklist !== undefined || incomingNamazDetail !== undefined) {
         const resolvedChecklist = incomingChecklist !== undefined ? incomingChecklist : prevEntry?.selectedChecklist;
+        const resolvedNamazDetail = incomingNamazDetail !== undefined ? incomingNamazDetail : prevEntry?.namazDetail;
         nextSidePeriodLogs[pk] = {
           ...(nextSidePeriodLogs[pk] || {}),
           [q.id]: {
             score: hasIncomingScore ? baseScore : (Number(prevEntry?.score) || 0),
             bonusScore: periodBonusChecked[q.id] !== undefined ? bonusPts : (Number(prevEntry?.bonusScore) || 0),
             ...(resolvedChecklist ? { selectedChecklist: resolvedChecklist } : {}),
+            ...(resolvedNamazDetail ? { namazDetail: resolvedNamazDetail } : {}),
             updatedAt: nowIso,
           },
         };
@@ -1015,6 +1024,9 @@ export function mergeSidePeriodSubmission(params: {
       }
       if (incomingChecklist !== undefined) {
         nextChecklistSelections[q.id] = incomingChecklist;
+      }
+      if (incomingNamazDetail !== undefined) {
+        nextNamazDetails[q.id] = incomingNamazDetail;
       }
     }
   });
@@ -1115,6 +1127,11 @@ export function mergeSidePeriodSubmission(params: {
       ? side === "parent"
         ? { parentChecklistSelections: nextChecklistSelections }
         : { teacherChecklistSelections: nextChecklistSelections }
+      : {}),
+    ...(Object.keys(nextNamazDetails).length > 0
+      ? side === "parent"
+        ? { parentNamazDetails: nextNamazDetails }
+        : { teacherNamazDetails: nextNamazDetails }
       : {}),
     periodLogs: {
       ...(parentPeriodLogs ? { parent: parentPeriodLogs } : {}),
@@ -3701,6 +3718,7 @@ export interface ParentDayInactiveQuestionItem {
   parentSubmitted: boolean;
   parentScore: number | null;
   parentSelectedChecklist?: string[];
+  parentNamazDetail?: TarbiyahNamazDetailRecord;
   parentMax: number;
   bonusChecked: boolean;
   teacherScore: number | null;
@@ -3817,6 +3835,7 @@ export function buildParentDayInactivePreviewQuestions(
     let parentSubmitted = false;
     let parentScore: number | null = null;
     let parentSelectedChecklist: string[] | undefined = undefined;
+    let parentNamazDetail: TarbiyahNamazDetailRecord | undefined = undefined;
     let bonusChecked = false;
 
     if (isPeriodicBucket(bucket)) {
@@ -3825,6 +3844,7 @@ export function buildParentDayInactivePreviewQuestions(
         parentSubmitted = true;
         parentScore = Number(((Number(pEntry.score) || 0) + (Number(pEntry.bonusScore) || 0)).toFixed(2));
         parentSelectedChecklist = Array.isArray(pEntry.selectedChecklist) ? pEntry.selectedChecklist : undefined;
+        parentNamazDetail = pEntry.namazDetail;
         bonusChecked = (Number(pEntry.bonusScore) || 0) > 0;
       }
     } else if (typeof rec?.parentScores?.[q.id] === "number") {
@@ -3834,6 +3854,7 @@ export function buildParentDayInactivePreviewQuestions(
       parentSelectedChecklist = Array.isArray(rec?.parentChecklistSelections?.[q.id])
         ? rec.parentChecklistSelections[q.id]
         : undefined;
+      parentNamazDetail = rec?.parentNamazDetails?.[q.id];
       bonusChecked = bVal > 0;
     }
 
@@ -3860,6 +3881,7 @@ export function buildParentDayInactivePreviewQuestions(
       parentSubmitted,
       parentScore,
       parentSelectedChecklist,
+      parentNamazDetail,
       parentMax,
       bonusChecked,
       teacherScore,

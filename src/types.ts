@@ -1543,15 +1543,18 @@ export interface TarbiyahNamazConfig {
   extraWaqtItems?: TarbiyahNamazExtraItem[];
 }
 
+export interface TarbiyahNamazDetailRecord {
+  statuses?: Record<string, string>;
+  simpleSunnathChoice?: Record<string, "yes" | "no" | undefined>;
+  rawatibMap?: Record<string, boolean>;
+  extraMap?: Record<string, boolean>;
+}
+
 export interface TarbiyahPeriodLogEntry {
   score: number;
   bonusScore?: number;
   selectedChecklist?: string[];
-  namazDetail?: Record<string, {
-    fardStatus?: string; // "jamaath" | "adaa" | "qaza" | "missed" | "yes" | "partial" | "no"
-    rawatib?: Record<string, boolean>; // slotId -> boolean
-    earnedPts?: number;
-  }>;
+  namazDetail?: TarbiyahNamazDetailRecord;
   updatedAt: string;
 }
 
@@ -1624,6 +1627,7 @@ export interface StudentTarbiyahRecord {
   parentScores: Record<string, number>;
   parentBonusScores?: Record<string, number>;
   parentChecklistSelections?: Record<string, string[]>;
+  parentNamazDetails?: Record<string, TarbiyahNamazDetailRecord>;
   parentEvaluatedAt?: string;
   termEvaluatedAt?: string;
   parentVerified: boolean;
@@ -1633,6 +1637,7 @@ export interface StudentTarbiyahRecord {
   teacherScores: Record<string, number>;
   teacherBonusScores?: Record<string, number>;
   teacherChecklistSelections?: Record<string, string[]>;
+  teacherNamazDetails?: Record<string, TarbiyahNamazDetailRecord>;
   teacherEvaluatedAt?: string;
   teacherEvaluatorName?: string;
 

@@ -52,6 +52,7 @@ import {
   computeTarbiyahQuestionMaxPoints,
   evaluateTarbiyahPortalVisibility,
   evaluateTarbiyahResultPublished,
+  TarbiyahNamazDetailRecord,
 } from "../types";
 import {
   HUB_KEYS,
@@ -629,6 +630,7 @@ export default function ParentPortal({
   const [tarScores, setTarScores] = useState<Record<string, number>>({});
   const [tarBonusChecked, setTarBonusChecked] = useState<Record<string, boolean>>({});
   const [tarChecklistSelections, setTarChecklistSelections] = useState<Record<string, string[]>>({});
+  const [tarNamazDetails, setTarNamazDetails] = useState<Record<string, TarbiyahNamazDetailRecord>>({});
   const [tarQuestionCompletion, setTarQuestionCompletion] = useState<Record<string, boolean>>({});
   const [directSubmitValidation, setDirectSubmitValidation] = useState<{
     missingItems: Array<{ qId: string; idx: number; titleMl: string; hasAnyScore: boolean }>;
@@ -951,6 +953,7 @@ export default function ParentPortal({
       const nextScores: Record<string, number> = {};
       const nextBonus: Record<string, boolean> = {};
       const nextChecklist: Record<string, string[]> = {};
+      const nextNamaz: Record<string, TarbiyahNamazDetailRecord> = {};
 
       const evalMs =
         overridePk && /^\d{4}-\d{2}-\d{2}$/.test(overridePk)
@@ -975,6 +978,9 @@ export default function ParentPortal({
             if (Array.isArray(entry.selectedChecklist)) {
               nextChecklist[q.id] = entry.selectedChecklist;
             }
+            if (entry.namazDetail) {
+              nextNamaz[q.id] = entry.namazDetail;
+            }
           }
         } else {
           if (typeof rec?.parentScores?.[q.id] === "number") {
@@ -986,12 +992,16 @@ export default function ParentPortal({
           if (Array.isArray(rec?.parentChecklistSelections?.[q.id])) {
             nextChecklist[q.id] = rec.parentChecklistSelections[q.id];
           }
+          if (rec?.parentNamazDetails?.[q.id]) {
+            nextNamaz[q.id] = rec.parentNamazDetails[q.id];
+          }
         }
       });
 
       setTarScores(nextScores);
       setTarBonusChecked(nextBonus);
       setTarChecklistSelections(nextChecklist);
+      setTarNamazDetails(nextNamaz);
       setTarQuestionCompletion({});
       setDirectSubmitValidation(null);
       setTarParentName(rec?.parentEvaluatorName || fatherName || "രക്ഷിതാവ്");
@@ -1118,6 +1128,7 @@ export default function ParentPortal({
     setTarScores({});
     setTarBonusChecked({});
     setTarChecklistSelections({});
+    setTarNamazDetails({});
     setTarQuestionCompletion({});
     setTarDeclaration(false);
     setActiveTab("home");
@@ -1151,7 +1162,8 @@ export default function ParentPortal({
     mergedRecord: StudentTarbiyahRecord,
     demoScores?: Record<string, number>,
     demoBonus?: Record<string, boolean>,
-    demoChecklist?: Record<string, string[]>
+    demoChecklist?: Record<string, string[]>,
+    demoNamazDetails?: Record<string, TarbiyahNamazDetailRecord>
   ) => {
     if (!activeChild || !targetCycle.id) return;
     setTarSubmitting(true);
@@ -1267,7 +1279,8 @@ export default function ParentPortal({
           demoBonus || {},
           undefined,
           activeTargetPeriodKeyOverride || undefined,
-          demoChecklist
+          demoChecklist,
+          demoNamazDetails
         );
         const rawStu = allRawStudents.find((s) => s.id === stuId);
         if (rawStu) {
@@ -1487,6 +1500,7 @@ export default function ParentPortal({
     const scopedScores: Record<string, number> = {};
     const scopedBonus: Record<string, boolean> = {};
     const scopedChecklist: Record<string, string[]> = {};
+    const scopedNamaz: Record<string, TarbiyahNamazDetailRecord> = {};
     const submittedQuestionsList: TarbiyahQuestion[] = [];
 
     editableItems.forEach((item) => {
@@ -1497,6 +1511,9 @@ export default function ParentPortal({
       if (tarBonusChecked[q.id]) scopedBonus[q.id] = true;
       if (q.answerType === "checklist_points" && Array.isArray(tarChecklistSelections[q.id])) {
         scopedChecklist[q.id] = tarChecklistSelections[q.id];
+      }
+      if (q.answerType === "namaz_options" && tarNamazDetails[q.id]) {
+        scopedNamaz[q.id] = tarNamazDetails[q.id];
       }
     });
 
@@ -1512,6 +1529,7 @@ export default function ParentPortal({
       periodBaseScores: scopedScores,
       periodBonusChecked: scopedBonus,
       periodChecklistSelections: scopedChecklist,
+      periodNamazDetails: scopedNamaz,
       studentMeta: {
         studentId: activeChild.student.id,
         studentName: activeChild.student.name,
@@ -1554,7 +1572,8 @@ export default function ParentPortal({
             finalRecord,
             scopedScores,
             scopedBonus,
-            scopedChecklist
+            scopedChecklist,
+            scopedNamaz
           );
         },
       });
@@ -1565,7 +1584,8 @@ export default function ParentPortal({
         finalRecord,
         scopedScores,
         scopedBonus,
-        scopedChecklist
+        scopedChecklist,
+        scopedNamaz
       );
     }
   };
@@ -3103,6 +3123,11 @@ export default function ParentPortal({
                                     hidePoints,
                                     initialCompleted: Boolean(submittedCurrent),
                                     selectedChecklist: tarChecklistSelections[q.id],
+                                    initialNamazDetail: tarNamazDetails[q.id],
+                                    onNamazDetailChange: (detail) => {
+                                      if (qDisabled) return;
+                                      setTarNamazDetails((prev) => ({ ...prev, [q.id]: detail }));
+                                    },
                                     onChecklistChange: (keys, totalScore) => {
                                       if (qDisabled) return;
                                       setTarChecklistSelections((prev) => ({ ...prev, [q.id]: keys }));
@@ -3326,7 +3351,12 @@ export default function ParentPortal({
                   tarScores={tarScores}
                   tarBonusChecked={tarBonusChecked}
                   tarChecklistSelections={tarChecklistSelections}
+                  tarNamazDetails={tarNamazDetails}
                   questionCompletion={tarQuestionCompletion}
+                  onNamazDetailChange={(q, detail) => {
+                    if (!editableByQId[q.id]) return;
+                    setTarNamazDetails((prev) => ({ ...prev, [q.id]: detail }));
+                  }}
                   onQuestionCompletionChange={(qId, ok) =>
                     setTarQuestionCompletion((prev) => ({ ...prev, [qId]: ok }))
                   }

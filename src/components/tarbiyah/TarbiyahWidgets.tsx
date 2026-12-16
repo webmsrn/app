@@ -1,6 +1,11 @@
 import React from "react";
 import { Check, Sparkles, Star } from "lucide-react";
-import { TarbiyahMcqOption, TarbiyahQuestion, TarbiyahUiStyle } from "../../types";
+import {
+  TarbiyahMcqOption,
+  TarbiyahNamazDetailRecord,
+  TarbiyahQuestion,
+  TarbiyahUiStyle,
+} from "../../types";
 
 export interface TarbiyahWidgetFeedbackMeta {
   x?: number;
@@ -16,6 +21,8 @@ export interface TarbiyahWidgetOptions {
   hidePoints?: boolean;
   initialCompleted?: boolean;
   selectedChecklist?: string[];
+  initialNamazDetail?: TarbiyahNamazDetailRecord;
+  onNamazDetailChange?: (detail: TarbiyahNamazDetailRecord) => void;
   onChecklistChange?: (selectedKeys: string[], totalScore: number) => void;
   onCompletionChange?: (isComplete: boolean) => void;
   onAutoAdvanceReady?: (delayMs?: number) => void;
@@ -290,6 +297,8 @@ export const renderQuestionInputWidget = (
         uiStyle={options?.uiStyle}
         hidePoints={hidePoints}
         initialCompleted={options?.initialCompleted}
+        initialNamazDetail={options?.initialNamazDetail}
+        onNamazDetailChange={options?.onNamazDetailChange}
         onCompletionChange={options?.onCompletionChange}
         onAutoAdvanceReady={options?.onAutoAdvanceReady}
         onCancelAutoAdvance={options?.onCancelAutoAdvance}
@@ -702,6 +711,8 @@ interface NamazMultiWaqtWidgetProps {
   uiStyle?: TarbiyahUiStyle;
   hidePoints?: boolean;
   initialCompleted?: boolean;
+  initialNamazDetail?: TarbiyahNamazDetailRecord;
+  onNamazDetailChange?: (detail: TarbiyahNamazDetailRecord) => void;
   onCompletionChange?: (isComplete: boolean) => void;
   onAutoAdvanceReady?: (delayMs?: number) => void;
   onCancelAutoAdvance?: () => void;
@@ -716,6 +727,8 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
   uiStyle = "classic",
   hidePoints = false,
   initialCompleted = false,
+  initialNamazDetail,
+  onNamazDetailChange,
   onCompletionChange,
   onAutoAdvanceReady,
   onCancelAutoAdvance,
@@ -808,19 +821,32 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     },
   ];
 
-  const [statuses, setStatuses] = React.useState<Record<string, string>>({});
-  const [simpleSunnathChoice, setSimpleSunnathChoice] = React.useState<Record<string, "yes" | "no" | undefined>>({});
-  const [rawatibMap, setRawatibMap] = React.useState<Record<string, boolean>>({});
-  const [extraMap, setExtraMap] = React.useState<Record<string, boolean>>({});
+  const [statuses, setStatuses] = React.useState<Record<string, string>>(initialNamazDetail?.statuses || {});
+  const [simpleSunnathChoice, setSimpleSunnathChoice] = React.useState<Record<string, "yes" | "no" | undefined>>(
+    initialNamazDetail?.simpleSunnathChoice || {}
+  );
+  const [rawatibMap, setRawatibMap] = React.useState<Record<string, boolean>>(initialNamazDetail?.rawatibMap || {});
+  const [extraMap, setExtraMap] = React.useState<Record<string, boolean>>(initialNamazDetail?.extraMap || {});
+
+  const initialDetailJson = React.useMemo(
+    () => (initialNamazDetail ? JSON.stringify(initialNamazDetail) : ""),
+    [initialNamazDetail]
+  );
 
   React.useEffect(() => {
-    if (currentVal === undefined) {
+    if (initialNamazDetail) {
+      setStatuses(initialNamazDetail.statuses || {});
+      setSimpleSunnathChoice(initialNamazDetail.simpleSunnathChoice || {});
+      setRawatibMap(initialNamazDetail.rawatibMap || {});
+      setExtraMap(initialNamazDetail.extraMap || {});
+    } else if (currentVal === undefined) {
       setStatuses({});
       setSimpleSunnathChoice({});
       setRawatibMap({});
       setExtraMap({});
     }
-  }, [currentVal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialDetailJson, currentVal]);
 
   const computeIsComplete = (
     stMap: Record<string, string>,
@@ -880,6 +906,12 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
       });
     }
     const completeNow = computeIsComplete(stMap, simpleChoiceMap);
+    onNamazDetailChange?.({
+      statuses: stMap,
+      simpleSunnathChoice: simpleChoiceMap,
+      rawatibMap: rwMap,
+      extraMap: exMap,
+    });
     onCompletionChange?.(completeNow);
     onChange(Number(sum.toFixed(2)));
     if (completeNow) {

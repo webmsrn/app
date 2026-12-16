@@ -21,6 +21,7 @@ import {
   isTarbiyahParentQuestion,
   TarbiyahQuestionCadence,
   TarbiyahCadenceBucketKey,
+  TarbiyahNamazDetailRecord,
   getLocalTodayYmd,
 } from "../types";
 import { isDeadlineExpired } from "./deadlineTime";
@@ -2437,7 +2438,8 @@ export function saveDemoParentTarbiyahSubmission(
   bonusCheckedMap: Record<string, boolean> = {},
   cadenceFilter?: TarbiyahCadenceBucketKey | TarbiyahQuestionCadence,
   targetPeriodKey?: string,
-  checklistSelections?: Record<string, string[]>
+  checklistSelections?: Record<string, string[]>,
+  namazDetails?: Record<string, TarbiyahNamazDetailRecord>
 ): { success: boolean; error?: string; record?: StudentTarbiyahRecord } {
   const students = readLiveDemoStudents();
   const studentObj = students.find((s) => s.id === studentId);
@@ -2530,6 +2532,7 @@ export function saveDemoParentTarbiyahSubmission(
     periodBaseScores: parentScores,
     periodBonusChecked: bonusCheckedMap,
     periodChecklistSelections: checklistSelections,
+    periodNamazDetails: namazDetails,
     cadenceFilter,
     targetPeriodKeyOverride: cleanTargetPk || undefined,
     studentMeta: {
