@@ -839,11 +839,13 @@ export function getEffectiveStudentPinInfo(
   }
 
   // pinSource === "dob" (default)
-  const dobParsed = parseDobParts(student.dob);
-  if (dobParsed && dobFormatted) {
+  const sDob = (student.dob || "").trim();
+  if (sDob) {
+    const dobParsed = parseDobParts(sDob);
+    const val = dobParsed && dobFormatted ? dobFormatted : sDob;
     return {
-      pinValue: dobFormatted,
-      pin: dobFormatted,
+      pinValue: val,
+      pin: val,
       isCustom: false,
       isFallback: false,
       missingPrimaryField: false,

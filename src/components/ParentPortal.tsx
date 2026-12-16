@@ -1647,11 +1647,11 @@ export default function ParentPortal({
                       </button>
                     </div>
 
-                    {studentPinSource === "dob" && (
+                    {studentPinSource === "dob" ? (
                       <div className="space-y-1">
                         <label className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
                           <CalendarDays className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                          <span>കലണ്ടറിൽ നിന്ന് ജനനത്തീയതി തിരഞ്ഞെടുക്കുക</span>
+                          <span>ജനനത്തീയതി (DOB) തിരഞ്ഞെടുക്കുക</span>
                         </label>
                         <input
                           type="date"
@@ -1671,31 +1671,27 @@ export default function ParentPortal({
                           className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-mono font-bold outline-none focus:border-emerald-500"
                         />
                       </div>
+                    ) : (
+                      <div className="relative">
+                        <input
+                          type={showPinText ? "text" : "password"}
+                          value={enteredPin}
+                          onChange={(e) => {
+                            setEnteredPin(e.target.value);
+                            setLoginError(null);
+                          }}
+                          placeholder={pinMeta.exampleMl || "PIN നൽകുക"}
+                          className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPinText((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
+                        >
+                          {showPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
                     )}
-
-                    <div className="relative">
-                      <input
-                        type={showPinText ? "text" : "password"}
-                        value={enteredPin}
-                        onChange={(e) => {
-                          setEnteredPin(e.target.value);
-                          setLoginError(null);
-                        }}
-                        placeholder={
-                          studentPinSource === "dob"
-                            ? "അല്ലെങ്കിൽ ടൈപ്പ് ചെയ്യുക (DD/MM/YYYY അല്ലെങ്കിൽ DDMMYYYY)"
-                            : pinMeta.exampleMl || "PIN നൽകുക"
-                        }
-                        className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPinText((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
-                      >
-                        {showPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
 
                     {selectedPinInfo?.missingPrimaryField && (
                       <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
