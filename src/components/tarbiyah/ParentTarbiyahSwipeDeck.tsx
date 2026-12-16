@@ -138,6 +138,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   }, []);
 
   const isQuestionComplete = (item: PartitionedQuestionItem): boolean => {
+    if (!item.avail.isOpen) return false;
     const { q, submittedCurrent } = item;
     if (typeof tarScores[q.id] !== "number") return false;
     if (isExplicitCompleteQuestion(q)) {
@@ -162,13 +163,15 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     setShowSubmitValidation(false);
     const firstIncomplete = fixedOpen.findIndex(
       (item) =>
-        typeof tarScores[item.q.id] !== "number" ||
-        (isExplicitCompleteQuestion(item.q) &&
-          !item.submittedCurrent &&
-          questionCompletion?.[item.q.id] !== true &&
-          !(item.q.answerType === "checklist_points" && (tarChecklistSelections?.[item.q.id]?.length || 0) > 0))
+        item.avail.isOpen &&
+        (typeof tarScores[item.q.id] !== "number" ||
+          (isExplicitCompleteQuestion(item.q) &&
+            !item.submittedCurrent &&
+            questionCompletion?.[item.q.id] !== true &&
+            !(item.q.answerType === "checklist_points" && (tarChecklistSelections?.[item.q.id]?.length || 0) > 0)))
     );
-    setCurrentIndex(firstIncomplete >= 0 ? firstIncomplete : 0);
+    const firstOpen = fixedOpen.findIndex((item) => item.avail.isOpen);
+    setCurrentIndex(firstIncomplete >= 0 ? firstIncomplete : firstOpen >= 0 ? firstOpen : 0);
     setDragOffsetX(0);
   }, [resetKey, fixedOpen, tarScores, questionCompletion, tarChecklistSelections]);
 
@@ -183,7 +186,9 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
 
   const totalSteps = fixedOpen.length + 1; // +1 for Final Summary & Submit card
   const isSummaryCard = currentIndex >= fixedOpen.length;
-  const answeredCount = fixedOpen.filter((item) => isQuestionComplete(item)).length;
+  const openItems = fixedOpen.filter((item) => item.avail.isOpen);
+  const openCount = openItems.length;
+  const answeredCount = openItems.filter((item) => isQuestionComplete(item)).length;
   const progressPct = Math.round((Math.min(currentIndex + 1, totalSteps) / totalSteps) * 100);
 
   const missingQuestions = fixedOpen
@@ -193,7 +198,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
       hasAnyScore: typeof tarScores[item.q.id] === "number",
       isComplete: isQuestionComplete(item),
     }))
-    .filter((x) => !x.isComplete);
+    .filter((x) => x.item.avail.isOpen && !x.isComplete);
 
   const goToIndex = (nextIdx: number) => {
     clearPendingAutoNext();
@@ -263,8 +268,9 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
       {fixedOpen.map((item, idx) => {
         const isCur = currentIndex === idx;
-        const isDone = isQuestionComplete(item);
-        const isPartial = !isDone && typeof tarScores[item.q.id] === "number";
+        const isClosed = !item.avail.isOpen;
+        const isDone = !isClosed && isQuestionComplete(item);
+        const isPartial = !isClosed && !isDone && typeof tarScores[item.q.id] === "number";
         return (
           <button
             key={item.q.id}
@@ -273,6 +279,8 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             className={`min-h-[36px] min-w-[36px] px-2 rounded-lg text-[11px] font-mono font-extrabold border transition cursor-pointer flex items-center justify-center gap-1 shrink-0 ${
               isCur
                 ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                : isClosed
+                ? "bg-amber-50/80 text-amber-700 border-amber-200 hover:bg-amber-100"
                 : isDone
                 ? "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
                 : isPartial
@@ -281,7 +289,11 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             }`}
             title={item.q.titleMl}
           >
-            {isDone && !isCur ? <Check className="w-3 h-3 text-emerald-700" /> : null}
+            {isClosed && !isCur ? (
+              <Lock className="w-3 h-3 text-amber-600" />
+            ) : isDone && !isCur ? (
+              <Check className="w-3 h-3 text-emerald-700" />
+            ) : null}
             <span>{idx + 1}</span>
           </button>
         );
@@ -314,6 +326,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     >
       {activeItem ? (() => {
         const { q, bucket, avail, submittedCurrent } = activeItem;
+        const isLockedOrClosed = !avail.isOpen;
         const rawVal = tarScores[q.id];
         const curBaseVal = rawVal ?? 0;
         const bonusMax = computeQuestionBonusMaxPoints(q);
@@ -328,7 +341,9 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
           <div
             key={`${resetKey}_${q.id}`}
             className={`p-4 sm:p-5 rounded-2xl border space-y-3.5 shadow-2xs transition ${
-              !submittedCurrent
+              isLockedOrClosed
+                ? "bg-slate-50 border-slate-200"
+                : !submittedCurrent
                 ? isGamifiedTerm
                   ? "bg-gradient-to-br from-emerald-50/75 via-white to-amber-50/45 border-emerald-300"
                   : "bg-white border-emerald-300"
@@ -381,11 +396,19 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               )}
             </div>
 
-            <div>
+            {isLockedOrClosed && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-start gap-2">
+                <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>{avail.reasonMl || "ഈ ചോദ്യം ഇപ്പോൾ തുറന്നിട്ടില്ല."}</span>
+              </div>
+            )}
+
+            <div className={isLockedOrClosed ? "pointer-events-none opacity-55" : ""}>
               {renderQuestionInputWidget(
                 q,
                 rawVal,
                 (val) => {
+                  if (isLockedOrClosed) return;
                   onChangeScore(q, val);
                 },
                 false,
@@ -394,9 +417,15 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   hidePoints,
                   initialCompleted: activeDone,
                   selectedChecklist: tarChecklistSelections?.[q.id],
-                  onChecklistChange: (keys, total) => onChecklistChange?.(q, keys, total),
-                  onCompletionChange: (complete) => handleCompletionUpdate(q.id, complete),
-                  onAutoAdvanceReady: (delayMs) => scheduleAutoAdvance(delayMs),
+                  onChecklistChange: (keys, total) => {
+                    if (isLockedOrClosed) return;
+                    onChecklistChange?.(q, keys, total);
+                  },
+                  onCompletionChange: (complete) => {
+                    if (isLockedOrClosed) return;
+                    handleCompletionUpdate(q.id, complete);
+                  },
+                  onAutoAdvanceReady: isLockedOrClosed ? undefined : (delayMs) => scheduleAutoAdvance(delayMs),
                   onCancelAutoAdvance: clearPendingAutoNext,
                   ...(isGamifiedTerm
                     ? { uiStyle: "gamified", onFeedback: fireGamifiedWidgetFeedback }
@@ -409,10 +438,12 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               <TarbiyahBonusToggle
                 question={q}
                 checked={Boolean(tarBonusChecked[q.id])}
+                disabled={isLockedOrClosed}
                 uiStyle={isGamifiedTerm ? "gamified" : "classic"}
                 hidePoints={hidePoints}
                 onFeedback={isGamifiedTerm ? fireGamifiedWidgetFeedback : undefined}
                 onToggle={(next) => {
+                  if (isLockedOrClosed) return;
                   onToggleBonus(q, next);
                   if (activeDone && q.answerType !== "checklist_points") {
                     scheduleAutoAdvance(420);
@@ -421,7 +452,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               />
             )}
 
-            {q.answerType === "checklist_points" && (
+            {q.answerType === "checklist_points" && !isLockedOrClosed && (
               <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5">
                 {!activeDone && (
                   <p className="text-[11px] font-semibold text-slate-500">
@@ -465,7 +496,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 </span>
               )}
               <span className="text-[11px] font-bold text-slate-500">
-                {answeredCount}/{fixedOpen.length} പൂർത്തിയായി
+                {answeredCount}/{openCount} പൂർത്തിയായി
               </span>
             </div>
           </div>
@@ -486,9 +517,10 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
           {/* Interactive Summary Rows (tap to jump back and edit) */}
           <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
             {fixedOpen.map((item, idx) => {
-              const { q } = item;
-              const isDone = isQuestionComplete(item);
-              const isPartial = !isDone && typeof tarScores[q.id] === "number";
+              const { q, avail } = item;
+              const isClosed = !avail.isOpen;
+              const isDone = !isClosed && isQuestionComplete(item);
+              const isPartial = !isClosed && !isDone && typeof tarScores[q.id] === "number";
               const baseVal = tarScores[q.id] ?? 0;
               const bonusMax = computeQuestionBonusMaxPoints(q);
               const bonusVal = q.bonusConfig?.enabled && tarBonusChecked[q.id] ? bonusMax : 0;
@@ -500,29 +532,46 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   onClick={() => goToIndex(idx)}
                   style={{ "--stagger-i": idx } as React.CSSProperties}
                   className={`w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer animate-stagger-item interactive-card ${
-                    !isDone ? "bg-rose-50/55 hover:bg-rose-50" : "hover:bg-slate-50"
+                    isClosed
+                      ? "bg-slate-50 hover:bg-slate-100"
+                      : !isDone
+                      ? "bg-rose-50/55 hover:bg-rose-50"
+                      : "hover:bg-slate-50"
                   }`}
                 >
                   <div className="min-w-0">
                     <span className="text-xs font-bold text-slate-800 block truncate">
                       {idx + 1}. {q.titleMl}
                     </span>
-                    {bonusVal > 0 && (
-                      <span className="text-[10px] font-bold text-amber-700 block">
-                        + {q.bonusConfig?.labelMl}
-                        {!hidePoints ? ` (+${bonusVal})` : ""}
+                    {isClosed ? (
+                      <span className="text-[10px] font-bold text-amber-700 flex items-center gap-1 mt-0.5">
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{avail.reasonMl || "ഇപ്പോൾ തുറന്നിട്ടില്ല"}</span>
                       </span>
-                    )}
-                    {!isDone && (
-                      <span className="text-[10px] font-extrabold text-rose-700 block">
-                        {isPartial
-                          ? "ഭാഗികം (എല്ലാ വക്തുകളും പൂർത്തിയാക്കുക) · തിരുത്താൻ തൊടുക →"
-                          : "രേഖപ്പെടുത്തിയില്ല · ഉത്തരം നൽകാൻ തൊടുക →"}
-                      </span>
+                    ) : (
+                      <>
+                        {bonusVal > 0 && (
+                          <span className="text-[10px] font-bold text-amber-700 block">
+                            + {q.bonusConfig?.labelMl}
+                            {!hidePoints ? ` (+${bonusVal})` : ""}
+                          </span>
+                        )}
+                        {!isDone && (
+                          <span className="text-[10px] font-extrabold text-rose-700 block">
+                            {isPartial
+                              ? "ഭാഗികം (എല്ലാ വക്തുകളും പൂർത്തിയാക്കുക) · തിരുത്താൻ തൊടുക →"
+                              : "രേഖപ്പെടുത്തിയില്ല · ഉത്തരം നൽകാൻ തൊടുക →"}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                    {!hidePoints ? (
+                    {isClosed ? (
+                      <span className="text-[11px] font-sans font-extrabold text-amber-700">
+                        {avail.windowLabelMl || "അടച്ചത്"}
+                      </span>
+                    ) : !hidePoints ? (
                       <span
                         className={`text-xs font-extrabold ${
                           isDone ? "text-emerald-700" : isPartial ? "text-amber-700" : "text-rose-600"
@@ -618,28 +667,35 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={tarSubmitting}
-            onClick={() => {
-              if (missingQuestions.length > 0 || !tarDeclaration) {
-                setShowSubmitValidation(true);
-                return;
-              }
-              setShowSubmitValidation(false);
-              onSubmitCategory();
-            }}
-            className={`w-full min-h-[48px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-65 text-white font-extrabold rounded-2xl text-sm flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs ${
-              tarSubmitting ? "btn-saving-active" : ""
-            }`}
-          >
-            <SavingButtonContent
-              isSaving={tarSubmitting}
-              savingLabel="സേവ് ചെയ്ത് സമർപ്പിക്കുന്നു..."
-              idleLabel="Submit & Lock"
-              icon={<Lock className="w-4 h-4 shrink-0" />}
-            />
-          </button>
+          {openCount === 0 ? (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-center gap-2">
+              <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>നിലവിൽ സമർപ്പിക്കാൻ തുറന്ന ചോദ്യങ്ങളൊന്നുമില്ല.</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={tarSubmitting}
+              onClick={() => {
+                if (missingQuestions.length > 0 || !tarDeclaration) {
+                  setShowSubmitValidation(true);
+                  return;
+                }
+                setShowSubmitValidation(false);
+                onSubmitCategory();
+              }}
+              className={`w-full min-h-[48px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-65 text-white font-extrabold rounded-2xl text-sm flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs ${
+                tarSubmitting ? "btn-saving-active" : ""
+              }`}
+            >
+              <SavingButtonContent
+                isSaving={tarSubmitting}
+                savingLabel="സേവ് ചെയ്ത് സമർപ്പിക്കുന്നു..."
+                idleLabel="Submit & Lock"
+                icon={<Lock className="w-4 h-4 shrink-0" />}
+              />
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -790,7 +846,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 : `ചോദ്യം ${currentIndex + 1} / ${fixedOpen.length}`}
             </span>
             <span className="text-[11px] text-slate-500 font-semibold ml-2">
-              {answeredCount}/{fixedOpen.length} പൂർത്തി
+              {answeredCount}/{openCount} പൂർത്തി
             </span>
           </div>
 

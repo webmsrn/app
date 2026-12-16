@@ -1325,10 +1325,21 @@ export default function ParentPortal({
     }
     setDirectSubmitValidation(null);
 
+    const openItemsCount = orderedItems.filter((item) => item.avail.isOpen).length;
+    if (openItemsCount === 0) {
+      showToast("ഈ വിഭാഗത്തിൽ നിലവിൽ തുറന്ന ചോദ്യങ്ങളൊന്നുമില്ല.", "error");
+      return;
+    }
+
+    const closedQIdSet = new Set(
+      orderedItems.filter((item) => !item.avail.isOpen).map((item) => item.q.id)
+    );
+
     const scopedScores: Record<string, number> = {};
     const scopedBonus: Record<string, boolean> = {};
     const scopedChecklist: Record<string, string[]> = {};
     catQs.forEach((q) => {
+      if (closedQIdSet.has(q.id)) return;
       if (
         isBackdatedDaily &&
         !hasPostUnlockForOverride &&
@@ -2893,7 +2904,11 @@ export default function ParentPortal({
                         </div>
                       )}
 
-                      {effectiveFixedOpen.length > 0 && !isPastSubmittedLockedForParent && !parentDateLock.isLocked && (
+                      {(() => {
+                        const hasAnyOpenQuestion = effectiveFixedOpen.some((item) => item.avail.isOpen);
+                        return (
+                          <>
+                      {effectiveFixedOpen.length > 0 && hasAnyOpenQuestion && !isPastSubmittedLockedForParent && !parentDateLock.isLocked && (
                         <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <div>
@@ -2953,6 +2968,12 @@ export default function ParentPortal({
                                   </span>
                                 )}
                               </div>
+                              {!avail.isOpen && (
+                                <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+                                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span>{avail.reasonMl || "ഈ ചോദ്യം ഇപ്പോൾ തുറന്നിട്ടില്ല."}</span>
+                                </p>
+                              )}
                               <div className={qDisabled ? "pointer-events-none opacity-60" : ""}>
                                 {renderQuestionInputWidget(
                                   q,
@@ -3040,6 +3061,7 @@ export default function ParentPortal({
                       {!(
                         parentDateLock.isLocked ||
                         isPastSubmittedLockedForParent ||
+                        !hasAnyOpenQuestion ||
                         (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride)
                       ) && (
                         <div className="pt-3 border-t border-slate-200 space-y-3">
@@ -3143,6 +3165,9 @@ export default function ParentPortal({
                           </button>
                         </div>
                       )}
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

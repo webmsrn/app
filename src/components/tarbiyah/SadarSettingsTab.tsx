@@ -864,6 +864,13 @@ export default function SadarSettingsTab({
           </div>
         )}
 
+        {/* Standalone Date Lock Cutoff Controls when term has no Daily questions */}
+        {!cadenceFlags.hasAnyDaily && programDays.length > 0 && (
+          <div className={`p-3.5 rounded-2xl border ${inputCls}`}>
+            {renderDateLockCutoffBar()}
+          </div>
+        )}
+
         {/* Weekly Cadence + Role Defaults + Dated Week Cards (only if Weekly questions exist) */}
         {cadenceFlags.hasWeekly && (() => {
           const parentDef = getRoleWeeklyDefaultWindow(cycle, "parent");

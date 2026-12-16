@@ -259,6 +259,24 @@ export function computeTarbiyahCycleDiffs(
     }
   }
 
+  const bLockedMap = bDaily?.lockedDates || {};
+  const nLockedMap = nDaily?.lockedDates || {};
+  const bLockedKeys = Object.keys(bLockedMap).filter((k) => Boolean(bLockedMap[k])).sort();
+  const nLockedKeys = Object.keys(nLockedMap).filter((k) => Boolean(nLockedMap[k])).sort();
+  const lockedChanged =
+    bLockedKeys.length !== nLockedKeys.length ||
+    nLockedKeys.some((k, i) => k !== bLockedKeys[i] || bLockedMap[k] !== nLockedMap[k]) ||
+    JSON.stringify(bDaily?.dateLockCutoff || null) !== JSON.stringify(nDaily?.dateLockCutoff || null);
+  if (lockedChanged) {
+    diffs.push({
+      key: "lockedDates",
+      labelMl: "തീയതി ലോക്ക് നിയന്ത്രണം",
+      oldValueMl: bLockedKeys.length > 0 ? `${bLockedKeys.length} ദിവസം ലോക്ക്` : "ലോക്ക് ഇല്ല",
+      newValueMl: nLockedKeys.length > 0 ? `${nLockedKeys.length} ദിവസം ലോക്ക്` : "എല്ലാം തുറന്നത്",
+      category: "schedule",
+    });
+  }
+
   const bWeekly = baseline.cadenceSchedules?.weekly;
   const nWeekly = next.cadenceSchedules?.weekly;
   if (hasWeekly || bWeekly?.enabled !== nWeekly?.enabled) {
