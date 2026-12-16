@@ -1784,7 +1784,10 @@ export function evaluateTarbiyahCadenceAvailability(
         targetCountdown: effectiveStart,
         startDate: effectiveStart,
         endDate: effectiveEnd,
-        reasonMl: `${shortMl} എൻട്രി ടേം ആരംഭ തീയതിക്ക് മുമ്പാണ്.`,
+        reasonMl:
+          effSide === "parent"
+            ? "ഈ ചോദ്യം ആരംഭ തീയതിക്ക് മുമ്പാണ്."
+            : `${shortMl} എൻട്രി ടേം ആരംഭ തീയതിക്ക് മുമ്പാണ്.`,
         windowLabelMl: effectiveStart || "ഉടൻ തുറക്കും",
       };
     }
@@ -1796,7 +1799,10 @@ export function evaluateTarbiyahCadenceAvailability(
         status: "expired",
         startDate: effectiveStart,
         endDate: effectiveEnd,
-        reasonMl: `${shortMl} എൻട്രി ടേം കാലാവധിക്ക് ശേഷമാണ്.`,
+        reasonMl:
+          effSide === "parent"
+            ? "ഈ ചോദ്യത്തിന്റെ സമയപരിധി അവസാനിച്ചു."
+            : `${shortMl} എൻട്രി ടേം കാലാവധിക്ക് ശേഷമാണ്.`,
         windowLabelMl: "സമയം അവസാനിച്ചു",
       };
     }
@@ -1811,7 +1817,10 @@ export function evaluateTarbiyahCadenceAvailability(
         targetCountdown: effectiveStart,
         startDate: effectiveStart,
         endDate: effectiveEnd,
-        reasonMl: `${shortMl} എൻട്രി നിശ്ചിത സമയത്ത് മാത്രമേ തുറക്കൂ.`,
+        reasonMl:
+          effSide === "parent"
+            ? "ഈ ചോദ്യം നിശ്ചിത സമയത്ത് മാത്രമേ തുറക്കൂ."
+            : `${shortMl} എൻട്രി നിശ്ചിത സമയത്ത് മാത്രമേ തുറക്കൂ.`,
         windowLabelMl: effectiveStart || "ഉടൻ തുറക്കും",
       };
     }
@@ -1825,7 +1834,10 @@ export function evaluateTarbiyahCadenceAvailability(
         status: "expired",
         startDate: effectiveStart,
         endDate: effectiveEnd,
-        reasonMl: `${shortMl} എൻട്രി സമയപരിധി അവസാനിച്ചു.`,
+        reasonMl:
+          effSide === "parent"
+            ? "ഈ ചോദ്യത്തിന്റെ സമയപരിധി അവസാനിച്ചു."
+            : `${shortMl} എൻട്രി സമയപരിധി അവസാനിച്ചു.`,
         windowLabelMl: "സമയം അവസാനിച്ചു",
       };
     }
@@ -1945,9 +1957,9 @@ export function evaluateTarbiyahCadenceAvailability(
           bucket,
           isOpen: true,
           status: "open",
-          targetCountdown: effectiveEnd,
-          startDate: effectiveStart,
-          endDate: effectiveEnd,
+          targetCountdown: resolvedEndBoundary,
+          startDate: resolvedStartBoundary,
+          endDate: resolvedEndBoundary,
           reasonMl: `ദിവസേന ${rangeLabel} വരെ തുറന്നിരിക്കുന്നു`,
           windowLabelMl: rangeLabel,
         };
@@ -1995,7 +2007,10 @@ export function evaluateTarbiyahCadenceAvailability(
             status: "outside_weekly_days",
             startDate: effectiveStart,
             endDate: effectiveEnd,
-            reasonMl: `രക്ഷിതാവിന് ആഴ്ചതോറും ${windowLabel} ദിവസങ്ങളിലാണ് Weekly ചോദ്യങ്ങൾ ബാധകം.`,
+            reasonMl:
+              effSide === "parent"
+                ? `രക്ഷിതാവിന് ${windowLabel} ദിവസങ്ങളിലാണ് ഈ ചോദ്യം ബാധകം.`
+                : `രക്ഷിതാവിന് ആഴ്ചതോറും ${windowLabel} ദിവസങ്ങളിലാണ് Weekly ചോദ്യങ്ങൾ ബാധകം.`,
             windowLabelMl: windowLabel,
           };
         }
@@ -2004,9 +2019,9 @@ export function evaluateTarbiyahCadenceAvailability(
           bucket,
           isOpen: true,
           status: "open",
-          startDate: effectiveStart,
-          endDate: effectiveEnd,
-          reasonMl: `ആഴ്ച വിൻഡോ: ${windowLabel}`,
+          startDate: resolvedStartBoundary,
+          endDate: resolvedEndBoundary,
+          reasonMl: `തുറന്ന സമയം: ${windowLabel}`,
           windowLabelMl: windowLabel,
         };
       }
@@ -2020,7 +2035,10 @@ export function evaluateTarbiyahCadenceAvailability(
           status: "outside_weekly_days",
           startDate: effectiveStart,
           endDate: effectiveEnd,
-          reasonMl: `${effSide === "teacher" ? "ഉസ്താദിന്" : "രക്ഷിതാവിന്"} ആഴ്ചതോറും ${windowLabel} സമയത്ത് മാത്രമേ Weekly ചോദ്യങ്ങൾ തുറക്കൂ.`,
+          reasonMl:
+            effSide === "parent"
+              ? `രക്ഷിതാവിന് ${windowLabel} സമയത്ത് മാത്രമേ ഈ ചോദ്യം തുറക്കൂ.`
+              : `${effSide === "teacher" ? "ഉസ്താദിന്" : "രക്ഷിതാവിന്"} ആഴ്ചതോറും ${windowLabel} സമയത്ത് മാത്രമേ Weekly ചോദ്യങ്ങൾ തുറക്കൂ.`,
           windowLabelMl: windowLabel,
         };
       }
@@ -2030,10 +2048,10 @@ export function evaluateTarbiyahCadenceAvailability(
         bucket,
         isOpen: true,
         status: "open",
-        targetCountdown: effectiveEnd,
-        startDate: effectiveStart,
-        endDate: effectiveEnd,
-        reasonMl: `ആഴ്ച വിൻഡോ: ${windowLabel}`,
+        targetCountdown: resolvedEndBoundary,
+        startDate: resolvedStartBoundary,
+        endDate: resolvedEndBoundary,
+        reasonMl: `തുറന്ന സമയം: ${windowLabel}`,
         windowLabelMl: windowLabel,
       };
     }
@@ -2063,8 +2081,11 @@ export function evaluateTarbiyahCadenceAvailability(
         status: "outside_weekly_days",
         startDate: effectiveStart,
         endDate: effectiveEnd,
-        reasonMl: `${isBackdated ? "ഈ തീയതി" : "ഇന്ന്"} ${shortMl} വിഭാഗത്തിന് സജീവ സ്ലോട്ട് തീയതികളിൽ പെടുന്നില്ല.`,
-        windowLabelMl: "സ്ലോട്ട് തീയതിക്ക് പുറത്ത്",
+        reasonMl:
+          effSide === "parent"
+            ? `${isBackdated ? "ഈ തീയതി" : "ഇന്ന്"} ഈ ചോദ്യത്തിന്റെ സജീവ തീയതികളിൽ പെടുന്നില്ല.`
+            : `${isBackdated ? "ഈ തീയതി" : "ഇന്ന്"} ${shortMl} വിഭാഗത്തിന് സജീവ സ്ലോട്ട് തീയതികളിൽ പെടുന്നില്ല.`,
+        windowLabelMl: "തീയതിക്ക് പുറത്ത്",
       };
     }
     const slot = resolvedSlot.slot;
@@ -2520,8 +2541,12 @@ export function evaluateParentCategorySubmitLock(
       (Number.isNaN(targetSubMs) || unlockedAtMs > targetSubMs)
   );
 
-  // For past dates, only allow missed/unsubmitted entry (or explicitly unlocked dates)
-  const allowPreDeadlineEdit = !isBackdatedDaily && Boolean(cycle?.allowParentEditBeforeDeadline) && !isWindowLocked;
+  // For past daily dates, only allow missed/unsubmitted entry (or explicitly unlocked dates).
+  // Multi-day / non-daily questions stay editable until their active window/deadline closes.
+  const allowPreDeadlineEdit =
+    !isBackdatedDaily &&
+    !isWindowLocked &&
+    (bucket !== "daily" || Boolean(cycle?.allowParentEditBeforeDeadline));
   const isCategoryLocked = Boolean(
     isSubmittedForPeriod && !hasPostSubmitUnlock && !allowPreDeadlineEdit
   );
@@ -2891,9 +2916,9 @@ export function resolveParentCadenceNextOpening(
           key: `${cycle.id || "cycle"}:daily:start`,
           cadence: "daily",
           targetIso: new Date(dailyStartMs).toISOString(),
-          titleMl: "വരാനിരിക്കുന്ന പ്രതിദിന സ്ലോട്ട്",
-          subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · പ്രതിദിനം`,
-          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് പ്രതിദിന തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+          titleMl: "വരാനിരിക്കുന്ന തർബിയ്യത്ത് സമയം",
+          subtitleMl: cycle.title || "തർബിയ്യത്ത്",
+          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
           isPostSubmitNext: false,
         };
       }
@@ -2950,16 +2975,16 @@ export function resolveParentCadenceNextOpening(
           cadence: "daily",
           targetIso: new Date(bestNextOpenMs).toISOString(),
           titleMl: isSubmittedToday
-            ? "ഇന്നത്തെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സ്ലോട്ട്"
+            ? "ഇന്നത്തെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സമയം"
             : bestDayOffset === 0
-            ? "ഇന്ന് തുറക്കാനിരിക്കുന്ന പ്രതിദിന സ്ലോട്ട്"
-            : "അടുത്ത പ്രതിദിന തർബിയ്യത്ത് സ്ലോട്ട്",
+            ? "ഇന്ന് തുറക്കാനിരിക്കുന്ന എൻട്രി"
+            : "അടുത്ത തർബിയ്യത്ത് എൻട്രി",
           subtitleMl: `${dayText}${bestWinLabel ? ` · ${bestWinLabel}` : ""}`,
           instructionMl: isSubmittedToday
-            ? "ഇന്നത്തെ തർബിയ്യത്ത് വിജയകരമായി സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുന്ന ഈ സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
+            ? "ഇന്നത്തെ തർബിയ്യത്ത് വിജയകരമായി സമർപ്പിച്ചു. അടുത്ത എൻട്രി തുറക്കുന്ന ഈ സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് രേഖപ്പെടുത്തുക."
             : firstAvail.status === "skipped"
-            ? "ഇന്ന് അവധി ദിവസമാണ്. അടുത്ത പ്രവൃത്തി ദിവസം ഈ സ്ലോട്ട് തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-            : "ഈ സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+            ? "ഇന്ന് അവധി ദിവസമാണ്. അടുത്ത പ്രവൃത്തി ദിവസം എൻട്രി തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് രേഖപ്പെടുത്തുക."
+            : "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
           isPostSubmitNext: isSubmittedToday,
         };
       }
@@ -2976,9 +3001,9 @@ export function resolveParentCadenceNextOpening(
           key: `${cycle.id || "cycle"}:weekly:start`,
           cadence: "weekly",
           targetIso: new Date(weeklyStartMs).toISOString(),
-          titleMl: "വരാനിരിക്കുന്ന ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
-          subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · ആഴ്ചതോറും`,
-          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് ആഴ്ചതോറുമുള്ള എൻട്രി ചെയ്യുക.",
+          titleMl: "വരാനിരിക്കുന്ന തർബിയ്യത്ത് എൻട്രി",
+          subtitleMl: cycle.title || "തർബിയ്യത്ത്",
+          instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക.",
           isPostSubmitNext: false,
         };
       }
@@ -3034,12 +3059,12 @@ export function resolveParentCadenceNextOpening(
           cadence: "weekly",
           targetIso: new Date(nextWeeklyOpenMs).toISOString(),
           titleMl: isSubmittedWeek
-            ? "ഈ ആഴ്ചയിലെ എൻട്രി സമർപ്പിച്ചു — അടുത്ത സ്ലോട്ട്"
-            : "വരാനിരിക്കുന്ന ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
-          subtitleMl: nextWeeklyLabel || "ആഴ്ചതോറുമുള്ള സ്ലോട്ട്",
+            ? "എൻട്രി സമർപ്പിച്ചു — അടുത്ത സമയം"
+            : "വരാനിരിക്കുന്ന തർബിയ്യത്ത് എൻട്രി",
+          subtitleMl: nextWeeklyLabel || "നിശ്ചിത സമയം",
           instructionMl: isSubmittedWeek
-            ? "ഈ ആഴ്ചയിലെ തർബിയ്യത്ത് സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-            : "ആഴ്ച സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+            ? "എൻട്രി സമർപ്പിച്ചു. അടുത്ത സമയം തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് രേഖപ്പെടുത്തുക."
+            : "നിശ്ചിത സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
           isPostSubmitNext: isSubmittedWeek,
         };
       }
@@ -3056,8 +3081,8 @@ export function resolveParentCadenceNextOpening(
           key: `${cycle.id || "cycle"}:${bucket}:start`,
           cadence: bucket,
           targetIso: new Date(bStartMs).toISOString(),
-          titleMl: `വരാനിരിക്കുന്ന ${getCadenceShortMl(bucket)} സ്ലോട്ട്`,
-          subtitleMl: `${cycle.title || "തർബിയ്യത്ത്"} · ${getCadenceLabelMl(bucket)}`,
+          titleMl: "വരാനിരിക്കുന്ന തർബിയ്യത്ത് എൻട്രി",
+          subtitleMl: cycle.title || "തർബിയ്യത്ത്",
           instructionMl: "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
           isPostSubmitNext: false,
         };
@@ -3073,7 +3098,7 @@ export function resolveParentCadenceNextOpening(
         if (isSubmittedCurr && currentSlotRes.slotKey === s.slotKey) continue;
         const sMin = parseHHmmMinutes(s.startTime) ?? 0;
         const hh = String(Math.floor(sMin / 60)).padStart(2, "0");
-        const mm = String(sMin % 60).padStart(2, "0");
+        const mm = String(Math.floor(sMin % 60)).padStart(2, "0");
         const candOpenMs = Date.parse(`${s.startYmd}T${hh}:${mm}:00.000+05:30`);
         if (candOpenMs > nowMs && (bEndMs === null || candOpenMs <= bEndMs)) {
           return {
@@ -3081,12 +3106,12 @@ export function resolveParentCadenceNextOpening(
             cadence: bucket,
             targetIso: new Date(candOpenMs).toISOString(),
             titleMl: isSubmittedCurr
-              ? `${currentSlotRes.slot?.labelMl || "ഇപ്പോഴത്തെ സ്ലോട്ട്"} സമർപ്പിച്ചു — അടുത്തത് ${s.labelMl}`
-              : `വരാനിരിക്കുന്ന സ്ലോട്ട്: ${s.labelMl}`,
-            subtitleMl: `${getCadenceLabelMl(bucket)} · ${s.rangeLabel}`,
+              ? "എൻട്രി സമർപ്പിച്ചു — അടുത്ത സമയം"
+              : "വരാനിരിക്കുന്ന തർബിയ്യത്ത് എൻട്രി",
+            subtitleMl: s.rangeLabel,
             instructionMl: isSubmittedCurr
-              ? "ഈ സ്ലോട്ട് സമർപ്പിച്ചു. അടുത്ത സ്ലോട്ട് തുറക്കുന്ന സമയത്ത് വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
-              : "ഈ സ്ലോട്ട് തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
+              ? "ഈ ഘട്ടം സമർപ്പിച്ചു. അടുത്ത സമയം തുറക്കുമ്പോൾ വീണ്ടും ഈ പേജിൽ വന്ന് എൻട്രി ചെയ്യുക."
+              : "ഈ സമയം തുറന്ന ഉടൻ വീണ്ടും ഈ പേജിൽ വന്ന് തർബിയ്യത്ത് എൻട്രി ചെയ്യുക.",
             isPostSubmitNext: isSubmittedCurr,
           };
         }
@@ -3204,7 +3229,7 @@ export function resolveParentCadenceUrgentCountdown(
     }
     return {
       targetIso: !Number.isNaN(candMs) ? formatLocalWallIso(candMs) : overallEndRaw || null,
-      labelMl: "ഈ ആഴ്ചത്തെ സമയം അവസാനിക്കാൻ:",
+      labelMl: "സമയം അവസാനിക്കാൻ:",
       windowInfoMl: formatWeeklyWindowSummaryMl(effWin),
       overallEndText: overallEndRaw,
     };
@@ -3221,7 +3246,7 @@ export function resolveParentCadenceUrgentCountdown(
     }
     return {
       targetIso: !Number.isNaN(candMs) ? formatLocalWallIso(candMs) : overallEndRaw || null,
-      labelMl: `${activeSlotForCat.labelMl} അവസാനിക്കാൻ:`,
+      labelMl: "സമയം അവസാനിക്കാൻ:",
       windowInfoMl: activeSlotForCat.rangeLabel,
       overallEndText: overallEndRaw,
     };
@@ -3231,6 +3256,191 @@ export function resolveParentCadenceUrgentCountdown(
     targetIso: overallEndRaw || null,
     labelMl: "അവസാനിക്കാൻ ബാക്കി:",
     windowInfoMl: overallEndRaw ? "അവസാന സമയം വരെ" : "",
+    overallEndText: overallEndRaw,
+  };
+}
+
+export function isTarbiyahQuestionMultiDayFlexible(
+  qOrBucket: Partial<TarbiyahQuestion> | TarbiyahCadenceBucketKey | null | undefined
+): boolean {
+  if (!qOrBucket) return false;
+  const bucket =
+    typeof qOrBucket === "string"
+      ? (qOrBucket as TarbiyahCadenceBucketKey)
+      : getQuestionCadenceBucket(qOrBucket);
+  return bucket !== "daily";
+}
+
+export function resolveQuestionWindowClosingMs(
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  question: Partial<TarbiyahQuestion>,
+  avail?: TarbiyahCadenceAvailability | null,
+  side: "parent" | "teacher" = "parent",
+  nowMs: number = Date.now()
+): number | null {
+  const bucket = getQuestionCadenceBucket(question);
+  const sched = cycle?.cadenceSchedules?.[bucket];
+  const overallEndRaw =
+    sched?.endDate ||
+    (side === "parent" ? (cycle as any)?.parentDeadline : (cycle as any)?.teacherDeadline) ||
+    cycle?.endDate;
+  const overallEndMs = parseBoundaryMs(overallEndRaw, true);
+
+  let candMs: number | null = null;
+  const specialWin = resolveQuestionSpecialWindow(question, side);
+  if (specialWin?.endAt) {
+    candMs = parseBoundaryMs(specialWin.endAt, true);
+  } else if (avail?.activeSlot?.endYmd) {
+    const endTime = avail.activeSlot.endTime || "23:59";
+    const [hhStr, mmStr] = endTime.split(":");
+    const parsed = Date.parse(
+      `${avail.activeSlot.endYmd}T${String(Number(hhStr) || 23).padStart(2, "0")}:${String(
+        Number(mmStr) || 59
+      ).padStart(2, "0")}:59.000+05:30`
+    );
+    if (!Number.isNaN(parsed)) candMs = parsed;
+  } else if (bucket === "weekly") {
+    const weekKey = resolveActiveWeeklyPeriodKey(cycle, side, nowMs);
+    const effWin = resolveWeekEffectiveWindow(cycle, weekKey, side);
+    let targetYmd = effWin.endYmd;
+    if (!targetYmd) {
+      const weeks = enumerateProgramWeeks(
+        sched?.startDate || cycle?.startDate,
+        sched?.endDate || cycle?.endDate
+      );
+      const nowIst = getIstWallDate(nowMs);
+      const curSlot = weeks.find((w) => w.weekKey === weekKey) || {
+        weekKey,
+        index: 1,
+        startYmd: getLocalPeriodKey("daily", nowIst),
+        endYmd: getLocalPeriodKey("daily", nowIst),
+        labelMl: "",
+        rangeLabel: "",
+      };
+      targetYmd = computeDefaultWeekDatesForSlot(curSlot, effWin.startDay, effWin.endDay).endYmd;
+    }
+    const endTime = effWin.endTime || "23:59";
+    const [hhStr, mmStr] = endTime.split(":");
+    const parsed = Date.parse(
+      `${targetYmd}T${String(Number(hhStr) || 23).padStart(2, "0")}:${String(
+        Number(mmStr) || 59
+      ).padStart(2, "0")}:59.000+05:30`
+    );
+    if (!Number.isNaN(parsed)) candMs = parsed;
+  } else if (bucket === "daily") {
+    const nowIst = getIstWallDate(nowMs);
+    const todayYmd = getLocalPeriodKey("daily", nowIst);
+    const tomorrowYmd = toYmd(new Date(nowIst.getFullYear(), nowIst.getMonth(), nowIst.getDate() + 1));
+    const rw = resolveQuestionDailyWindow(cycle, question, side);
+    if (rw.startTime && rw.endTime) {
+      const sMin = parseHHmmMinutes(rw.startTime);
+      const eMin = parseHHmmMinutes(rw.endTime);
+      if (sMin !== null && eMin !== null) {
+        const nowMin = nowIst.getHours() * 60 + nowIst.getMinutes();
+        const targetYmd = sMin > eMin && nowMin >= sMin ? tomorrowYmd : todayYmd;
+        const [hhStr, mmStr] = rw.endTime.split(":");
+        const parsed = Date.parse(
+          `${targetYmd}T${String(Number(hhStr) || 0).padStart(2, "0")}:${String(
+            Number(mmStr) || 0
+          ).padStart(2, "0")}:59.000+05:30`
+        );
+        if (!Number.isNaN(parsed)) candMs = parsed;
+      }
+    }
+    if (candMs === null) {
+      const midnightMs = Date.parse(`${todayYmd}T23:59:59.000+05:30`);
+      if (!Number.isNaN(midnightMs)) candMs = midnightMs;
+    }
+  } else if (avail?.endDate) {
+    candMs = parseBoundaryMs(avail.endDate, true);
+  }
+
+  if (candMs !== null && overallEndMs !== null && overallEndMs < candMs) {
+    return overallEndMs;
+  }
+  return candMs !== null ? candMs : overallEndMs;
+}
+
+export function formatQuestionRemainingReminderMl(
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  question: Partial<TarbiyahQuestion>,
+  avail: TarbiyahCadenceAvailability | null | undefined,
+  side: "parent" | "teacher" = "parent",
+  submittedCurrent: boolean = false,
+  nowMs: number = Date.now()
+): { textMl: string; isUrgentLastDay: boolean } | null {
+  if (!avail?.isOpen) return null;
+  if (!isTarbiyahQuestionMultiDayFlexible(question)) return null;
+
+  const closingMs = resolveQuestionWindowClosingMs(cycle, question, avail, side, nowMs);
+  if (closingMs === null) {
+    return {
+      textMl: submittedCurrent
+        ? "രേഖപ്പെടുത്തി ✓ · സമയം കഴിയുംവരെ തിരുത്താം"
+        : "ഓപ്ഷണൽ · സമയം കഴിയുംവരെ സമർപ്പിക്കാം",
+      isUrgentLastDay: false,
+    };
+  }
+  if (closingMs <= nowMs) return null;
+
+  const todayIst = getIstWallDate(nowMs);
+  const closeIst = getIstWallDate(closingMs);
+  const todayMidnight = Date.UTC(todayIst.getFullYear(), todayIst.getMonth(), todayIst.getDate());
+  const closeMidnight = Date.UTC(closeIst.getFullYear(), closeIst.getMonth(), closeIst.getDate());
+  const daysDiff = Math.round((closeMidnight - todayMidnight) / 86400000);
+
+  if (daysDiff >= 2) {
+    return {
+      textMl: submittedCurrent
+        ? `രേഖപ്പെടുത്തി ✓ · ${daysDiff} ദിവസം കൂടി തിരുത്താം`
+        : `ഓപ്ഷണൽ · ${daysDiff} ദിവസം കൂടി ബാക്കി`,
+      isUrgentLastDay: false,
+    };
+  }
+  if (daysDiff === 1) {
+    return {
+      textMl: submittedCurrent
+        ? "രേഖപ്പെടുത്തി ✓ · നാളെ വരെ തിരുത്താം"
+        : "ഓപ്ഷണൽ · നാളെ അവസാന ദിവസം (1 ദിവസം ബാക്കി)",
+      isUrgentLastDay: false,
+    };
+  }
+
+  const hoursLeft = Math.max(1, Math.ceil((closingMs - nowMs) / 3600000));
+  return {
+    textMl: submittedCurrent
+      ? `രേഖപ്പെടുത്തി ✓ · ഇന്ന് ${hoursLeft} മണിക്കൂർ കൂടി തിരുത്താം`
+      : `അവസാന ദിവസം · ${hoursLeft} മണിക്കൂർ കൂടി ബാക്കി`,
+    isUrgentLastDay: true,
+  };
+}
+
+export function resolveParentUnifiedUrgentCountdown(
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  openItems: PartitionedQuestionItem[],
+  fallbackDeadlineText?: string,
+  nowMs: number = Date.now()
+): ParentUrgentCountdownInfo {
+  const overallEndRaw = fallbackDeadlineText || (cycle as any)?.parentDeadline || cycle?.endDate;
+  const overallEndMs = parseBoundaryMs(overallEndRaw, true);
+
+  let bestEndMs: number | null = null;
+  (openItems || []).forEach((item) => {
+    if (!item.avail.isOpen) return;
+    const cMs = resolveQuestionWindowClosingMs(cycle, item.q, item.avail, "parent", nowMs);
+    if (cMs !== null && cMs > nowMs && (bestEndMs === null || cMs < bestEndMs)) {
+      bestEndMs = cMs;
+    }
+  });
+
+  if (bestEndMs !== null && overallEndMs !== null && overallEndMs < bestEndMs) {
+    bestEndMs = overallEndMs;
+  }
+
+  return {
+    targetIso: bestEndMs !== null ? formatLocalWallIso(bestEndMs) : overallEndRaw || null,
+    labelMl: "സമയം അവസാനിക്കാൻ:",
+    windowInfoMl: bestEndMs !== null ? formatBoundaryDateTimeShortMl(formatLocalWallIso(bestEndMs)) : "",
     overallEndText: overallEndRaw,
   };
 }

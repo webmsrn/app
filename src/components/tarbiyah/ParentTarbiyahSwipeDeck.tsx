@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Lock,
   Sparkles,
   Volume2,
@@ -21,8 +22,9 @@ import type {
 import {
   computeQuestionBaseMaxPoints,
   computeQuestionBonusMaxPoints,
-  getCadenceShortMl,
+  formatQuestionRemainingReminderMl,
   getLoggedPeriodCountForQuestion,
+  isTarbiyahQuestionMultiDayFlexible,
   type PartitionedQuestionItem,
 } from "../../utils/tarbiyahCadence";
 import {
@@ -41,6 +43,7 @@ interface ParentTarbiyahSwipeDeckProps {
   curCad: TarbiyahCadenceBucketKey;
   catLabelMl: string;
   fixedOpen: PartitionedQuestionItem[];
+  editableByQId?: Record<string, boolean>;
   tarScores: Record<string, number>;
   tarBonusChecked: Record<string, boolean>;
   tarChecklistSelections?: Record<string, string[]>;
@@ -89,6 +92,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   curCad,
   catLabelMl,
   fixedOpen,
+  editableByQId,
   tarScores,
   tarBonusChecked,
   tarChecklistSelections,
@@ -137,6 +141,12 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     return () => clearPendingAutoNext();
   }, []);
 
+  const isItemEditable = (item: PartitionedQuestionItem): boolean =>
+    item.avail.isOpen && (editableByQId ? editableByQId[item.q.id] !== false : true);
+
+  const isOptionalMultiDay = (item: PartitionedQuestionItem): boolean =>
+    isTarbiyahQuestionMultiDayFlexible(item.bucket);
+
   const isQuestionComplete = (item: PartitionedQuestionItem): boolean => {
     if (!item.avail.isOpen) return false;
     const { q, submittedCurrent } = item;
@@ -154,26 +164,35 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     return true;
   };
 
-  // Reset starting card cleanly when child/cycle/cadence changes
+  // Reset starting card cleanly when child/cycle/period changes
   useEffect(() => {
     if (lastResetKeyRef.current === resetKey) return;
     lastResetKeyRef.current = resetKey;
     clearPendingAutoNext();
     setLocalCompletion({});
     setShowSubmitValidation(false);
-    const firstIncomplete = fixedOpen.findIndex(
+    const firstEditableIncomplete = fixedOpen.findIndex(
       (item) =>
-        item.avail.isOpen &&
+        isItemEditable(item) &&
         (typeof tarScores[item.q.id] !== "number" ||
           (isExplicitCompleteQuestion(item.q) &&
             !item.submittedCurrent &&
             questionCompletion?.[item.q.id] !== true &&
             !(item.q.answerType === "checklist_points" && (tarChecklistSelections?.[item.q.id]?.length || 0) > 0)))
     );
+    const firstEditable = fixedOpen.findIndex((item) => isItemEditable(item));
     const firstOpen = fixedOpen.findIndex((item) => item.avail.isOpen);
-    setCurrentIndex(firstIncomplete >= 0 ? firstIncomplete : firstOpen >= 0 ? firstOpen : 0);
+    setCurrentIndex(
+      firstEditableIncomplete >= 0
+        ? firstEditableIncomplete
+        : firstEditable >= 0
+        ? firstEditable
+        : firstOpen >= 0
+        ? firstOpen
+        : 0
+    );
     setDragOffsetX(0);
-  }, [resetKey, fixedOpen, tarScores, questionCompletion, tarChecklistSelections]);
+  }, [resetKey, fixedOpen, editableByQId, tarScores, questionCompletion, tarChecklistSelections]);
 
   // Clamp index if open list shrinks
   useEffect(() => {
@@ -187,8 +206,12 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   const totalSteps = fixedOpen.length + 1; // +1 for Final Summary & Submit card
   const isSummaryCard = currentIndex >= fixedOpen.length;
   const openItems = fixedOpen.filter((item) => item.avail.isOpen);
+  const editableItems = fixedOpen.filter((item) => isItemEditable(item));
+  const editableCount = editableItems.length;
   const openCount = openItems.length;
   const answeredCount = openItems.filter((item) => isQuestionComplete(item)).length;
+  const noAnswerAtAll =
+    editableCount > 0 && editableItems.every((item) => typeof tarScores[item.q.id] !== "number");
   const progressPct = Math.round((Math.min(currentIndex + 1, totalSteps) / totalSteps) * 100);
 
   const missingQuestions = fixedOpen
@@ -198,7 +221,11 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
       hasAnyScore: typeof tarScores[item.q.id] === "number",
       isComplete: isQuestionComplete(item),
     }))
-    .filter((x) => x.item.avail.isOpen && !x.isComplete);
+    .filter((x) => {
+      if (!isItemEditable(x.item)) return false;
+      if (isOptionalMultiDay(x.item) && !x.hasAnyScore) return false;
+      return !x.isComplete;
+    });
 
   const goToIndex = (nextIdx: number) => {
     clearPendingAutoNext();
@@ -269,6 +296,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
       {fixedOpen.map((item, idx) => {
         const isCur = currentIndex === idx;
         const isClosed = !item.avail.isOpen;
+        const isSubmittedLocked = item.avail.isOpen && !isItemEditable(item);
         const isDone = !isClosed && isQuestionComplete(item);
         const isPartial = !isClosed && !isDone && typeof tarScores[item.q.id] === "number";
         return (
@@ -281,7 +309,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
                 : isClosed
                 ? "bg-amber-50/80 text-amber-700 border-amber-200 hover:bg-amber-100"
-                : isDone
+                : isSubmittedLocked || isDone
                 ? "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
                 : isPartial
                 ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
@@ -291,7 +319,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
           >
             {isClosed && !isCur ? (
               <Lock className="w-3 h-3 text-amber-600" />
-            ) : isDone && !isCur ? (
+            ) : (isSubmittedLocked || isDone) && !isCur ? (
               <Check className="w-3 h-3 text-emerald-700" />
             ) : null}
             <span>{idx + 1}</span>
@@ -326,7 +354,11 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     >
       {activeItem ? (() => {
         const { q, bucket, avail, submittedCurrent } = activeItem;
-        const isLockedOrClosed = !avail.isOpen;
+        const isEditable = isItemEditable(activeItem);
+        const isLockedOrClosed = !isEditable;
+        const reminder = isEditable
+          ? formatQuestionRemainingReminderMl(cycle, q, avail, "parent", submittedCurrent)
+          : null;
         const rawVal = tarScores[q.id];
         const curBaseVal = rawVal ?? 0;
         const bonusMax = computeQuestionBonusMaxPoints(q);
@@ -356,8 +388,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               <div className="min-w-0">
                 <span className="text-[11px] font-bold text-emerald-700 font-mono tabular-nums block">
                   {q.pinned ? "📌 പ്രധാനം · " : ""}
-                  ചോദ്യം {String(currentIndex + 1).padStart(2, "0")} · {getCadenceShortMl(bucket)}
-                  {avail.activeSlot?.labelMl ? ` · ${avail.activeSlot.labelMl}` : ""}
+                  ചോദ്യം {String(currentIndex + 1).padStart(2, "0")}
                   {submittedCurrent ? " · രേഖപ്പെടുത്തി" : ""}
                   {bucket !== "term" && loggedCount > 0
                     ? hidePoints
@@ -396,12 +427,32 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               )}
             </div>
 
-            {isLockedOrClosed && (
+            {!avail.isOpen ? (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-start gap-2">
                 <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>{avail.reasonMl || "ഈ ചോദ്യം ഇപ്പോൾ തുറന്നിട്ടില്ല."}</span>
               </div>
-            )}
+            ) : !isEditable ? (
+              <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700 flex items-start gap-2">
+                <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                <span>ഇതിനകം സമർപ്പിച്ചു ✓</span>
+              </div>
+            ) : reminder ? (
+              <div
+                className={`p-3 rounded-xl border text-xs font-bold flex items-start gap-2 ${
+                  reminder.isUrgentLastDay
+                    ? "bg-amber-50 border-amber-200 text-amber-900"
+                    : "bg-sky-50 border-sky-200 text-sky-900"
+                }`}
+              >
+                <Clock
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    reminder.isUrgentLastDay ? "text-amber-600" : "text-sky-600"
+                  }`}
+                />
+                <span>{reminder.textMl}</span>
+              </div>
+            ) : null}
 
             <div className={isLockedOrClosed ? "pointer-events-none opacity-55" : ""}>
               {renderQuestionInputWidget(
@@ -413,7 +464,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 },
                 false,
                 {
-                  widgetKey: `${studentId}_${curCad}_${q.id}`,
+                  widgetKey: `${studentId}_${curCad}_${resetKey}_${q.id}`,
                   hidePoints,
                   initialCompleted: activeDone,
                   selectedChecklist: tarChecklistSelections?.[q.id],
@@ -517,10 +568,17 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
           {/* Interactive Summary Rows (tap to jump back and edit) */}
           <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
             {fixedOpen.map((item, idx) => {
-              const { q, avail } = item;
+              const { q, avail, submittedCurrent } = item;
               const isClosed = !avail.isOpen;
+              const isEditable = isItemEditable(item);
+              const isSubmittedLocked = avail.isOpen && !isEditable;
               const isDone = !isClosed && isQuestionComplete(item);
-              const isPartial = !isClosed && !isDone && typeof tarScores[q.id] === "number";
+              const isOptMulti = isEditable && isOptionalMultiDay(item);
+              const isOptSkipped = isOptMulti && typeof tarScores[q.id] !== "number";
+              const isPartial = !isClosed && isEditable && !isDone && typeof tarScores[q.id] === "number";
+              const rowReminder = isOptMulti
+                ? formatQuestionRemainingReminderMl(cycle, q, avail, "parent", submittedCurrent)
+                : null;
               const baseVal = tarScores[q.id] ?? 0;
               const bonusMax = computeQuestionBonusMaxPoints(q);
               const bonusVal = q.bonusConfig?.enabled && tarBonusChecked[q.id] ? bonusMax : 0;
@@ -532,7 +590,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   onClick={() => goToIndex(idx)}
                   style={{ "--stagger-i": idx } as React.CSSProperties}
                   className={`w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer animate-stagger-item interactive-card ${
-                    isClosed
+                    isClosed || isSubmittedLocked || isOptSkipped
                       ? "bg-slate-50 hover:bg-slate-100"
                       : !isDone
                       ? "bg-rose-50/55 hover:bg-rose-50"
@@ -548,6 +606,11 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                         <Lock className="w-3 h-3 shrink-0" />
                         <span className="truncate">{avail.reasonMl || "ഇപ്പോൾ തുറന്നിട്ടില്ല"}</span>
                       </span>
+                    ) : isSubmittedLocked ? (
+                      <span className="text-[10px] font-bold text-slate-600 flex items-center gap-1 mt-0.5">
+                        <Lock className="w-3 h-3 shrink-0 text-slate-500" />
+                        <span>ഇതിനകം സമർപ്പിച്ചു ✓</span>
+                      </span>
                     ) : (
                       <>
                         {bonusVal > 0 && (
@@ -556,13 +619,29 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                             {!hidePoints ? ` (+${bonusVal})` : ""}
                           </span>
                         )}
-                        {!isDone && (
+                        {isOptSkipped ? (
+                          <span
+                            className={`text-[10px] font-bold block ${
+                              rowReminder?.isUrgentLastDay ? "text-amber-700" : "text-sky-700"
+                            }`}
+                          >
+                            {rowReminder?.textMl || "ഓപ്ഷണൽ · പിന്നീട് ചെയ്യാം"}
+                          </span>
+                        ) : !isDone ? (
                           <span className="text-[10px] font-extrabold text-rose-700 block">
                             {isPartial
                               ? "ഭാഗികം (എല്ലാ വക്തുകളും പൂർത്തിയാക്കുക) · തിരുത്താൻ തൊടുക →"
                               : "രേഖപ്പെടുത്തിയില്ല · ഉത്തരം നൽകാൻ തൊടുക →"}
                           </span>
-                        )}
+                        ) : rowReminder ? (
+                          <span
+                            className={`text-[10px] font-bold block ${
+                              rowReminder.isUrgentLastDay ? "text-amber-700" : "text-emerald-700"
+                            }`}
+                          >
+                            {rowReminder.textMl}
+                          </span>
+                        ) : null}
                       </>
                     )}
                   </div>
@@ -570,6 +649,14 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                     {isClosed ? (
                       <span className="text-[11px] font-sans font-extrabold text-amber-700">
                         {avail.windowLabelMl || "അടച്ചത്"}
+                      </span>
+                    ) : isSubmittedLocked ? (
+                      <span className="text-[11px] font-sans font-extrabold text-emerald-700">
+                        {!hidePoints ? `${baseVal + bonusVal}/${qMax}` : "സമർപ്പിച്ചു ✓"}
+                      </span>
+                    ) : isOptSkipped ? (
+                      <span className="text-[11px] font-sans font-extrabold text-sky-700">
+                        ഓപ്ഷണൽ
                       </span>
                     ) : !hidePoints ? (
                       <span
@@ -601,7 +688,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               checked={tarDeclaration}
               onChange={(e) => {
                 setTarDeclaration(e.target.checked);
-                if (e.target.checked && missingQuestions.length === 0) {
+                if (e.target.checked && missingQuestions.length === 0 && !noAnswerAtAll) {
                   setShowSubmitValidation(false);
                 }
               }}
@@ -613,7 +700,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
           </label>
 
           {/* Clear Inline Missing-Question Alert with Direct Jump Links */}
-          {showSubmitValidation && (missingQuestions.length > 0 || !tarDeclaration) && (
+          {showSubmitValidation && (missingQuestions.length > 0 || !tarDeclaration || noAnswerAtAll) && (
             <div
               role="alert"
               className="p-3.5 rounded-2xl bg-rose-50 border border-rose-300 space-y-2.5 text-xs"
@@ -624,6 +711,8 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   <p>
                     {missingQuestions.length > 0
                       ? `സബ്മിറ്റ് ചെയ്യുന്നതിന് മുമ്പ് താഴെ പറയുന്ന ${missingQuestions.length} ചോദ്യങ്ങൾ കൂടി പൂർത്തിയാക്കുക:`
+                      : noAnswerAtAll
+                      ? "സമർപ്പിക്കാൻ കുറഞ്ഞത് ഒരു ചോദ്യത്തിനെങ്കിലും ഉത്തരം നൽകുക."
                       : "ദയവായി സത്യപ്രതിജ്ഞ ചെക്ക്‌ബോക്സ് ടിക്ക് ചെയ്യുക."}
                   </p>
                 </div>
@@ -667,7 +756,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             </div>
           )}
 
-          {openCount === 0 ? (
+          {editableCount === 0 ? (
             <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-center gap-2">
               <Lock className="w-4 h-4 text-amber-600 shrink-0" />
               <span>നിലവിൽ സമർപ്പിക്കാൻ തുറന്ന ചോദ്യങ്ങളൊന്നുമില്ല.</span>
@@ -677,7 +766,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               type="button"
               disabled={tarSubmitting}
               onClick={() => {
-                if (missingQuestions.length > 0 || !tarDeclaration) {
+                if (missingQuestions.length > 0 || !tarDeclaration || noAnswerAtAll) {
                   setShowSubmitValidation(true);
                   return;
                 }

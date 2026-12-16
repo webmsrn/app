@@ -527,7 +527,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <span className="text-[10px] font-bold text-slate-500 block">
-                            ചോദ്യം {String(idx + 1).padStart(2, "0")} · {item.cadenceLabelMl}
+                            ചോദ്യം {String(idx + 1).padStart(2, "0")}
                             {item.isHolidayOrSkipped
                               ? " · അവധി"
                               : item.parentSubmitted

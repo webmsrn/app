@@ -2479,7 +2479,8 @@ export function saveDemoParentTarbiyahSubmission(
       studentObj.id,
       cadenceFilter,
       Date.now(),
-      lockEval.isLocked
+      lockEval.isLocked,
+      cleanTargetPk || undefined
     );
     if (!hasExplicitPastUnlock && catEval.fixedOpen.length === 0) {
       return { success: false, error: "ഈ വിഭാഗത്തിൽ നിലവിൽ തുറന്ന ചോദ്യങ്ങളില്ല." };
@@ -2503,7 +2504,8 @@ export function saveDemoParentTarbiyahSubmission(
           studentObj.id,
           cad,
           Date.now(),
-          lockEval.isLocked
+          lockEval.isLocked,
+          cleanTargetPk || undefined
         );
         return ev.fixedOpen.length > 0 && !ev.isCategoryLocked;
       });
