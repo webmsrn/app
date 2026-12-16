@@ -21,6 +21,8 @@ import {
   calculateMeeladCategory,
   deriveStudentPin,
   formatDobReadable,
+  parseDobParts,
+  getAllDobPartCandidates,
 } from "../types";
 import {
   loadSheetsConfig,
@@ -1447,25 +1449,9 @@ export async function sha256Hex(text: string): Promise<string> {
 
 export function parseDobPartsClient(dob?: string): { day: string; month: string; year: string } | null {
   if (!dob) return null;
-  const s = String(dob).trim();
-  if (!s) return null;
-  const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-  if (iso) {
-    return { year: iso[1], month: iso[2].padStart(2, "0"), day: iso[3].padStart(2, "0") };
-  }
-  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
-  if (dmy) {
-    const yr = dmy[3].length === 2 ? (parseInt(dmy[3], 10) > 50 ? `19${dmy[3]}` : `20${dmy[3]}`) : dmy[3];
-    return { day: dmy[1].padStart(2, "0"), month: dmy[2].padStart(2, "0"), year: yr };
-  }
-  const digits = s.replace(/\D/g, "");
-  if (digits.length === 8) {
-    if (parseInt(digits.slice(0, 4), 10) >= 1950 && parseInt(digits.slice(0, 4), 10) <= 2035) {
-      return { year: digits.slice(0, 4), month: digits.slice(4, 6), day: digits.slice(6, 8) };
-    }
-    return { day: digits.slice(0, 2), month: digits.slice(2, 4), year: digits.slice(4, 8) };
-  }
-  return null;
+  const p = parseDobParts(dob);
+  if (!p) return null;
+  return { day: p.day, month: p.month, year: p.year };
 }
 
 export function sanitizeAliasDocKey(raw: string): string {
@@ -1602,11 +1588,16 @@ export async function buildSanitizedPortalSnapshot(
         }
       }
 
-      const dobParts = parseDobPartsClient(s.dob);
-      if (dobParts) {
-        const canonicalDob = `${dobParts.day}/${dobParts.month}/${dobParts.year}`;
-        const hd = await sha256Hex(`pin:${instId}:${sid}:dob:${canonicalDob}`);
-        if (hd) pinHashes.dobCanonical = hd;
+      const dobCandidates = getAllDobPartCandidates(s.dob);
+      if (dobCandidates.length > 0) {
+        for (const cand of dobCandidates) {
+          const canonicalDob = `${cand.day}/${cand.month}/${cand.year}`;
+          const hd = await sha256Hex(`pin:${instId}:${sid}:dob:${canonicalDob}`);
+          if (hd && !pinHashes.dobCanonical) pinHashes.dobCanonical = hd;
+          const ymdDob = `${cand.year}-${cand.month}-${cand.day}`;
+          const hyd = await sha256Hex(`pin:${instId}:${sid}:dob:${ymdDob}`);
+          if (hyd && !pinHashes.dobCanonical) pinHashes.dobCanonical = hyd;
+        }
       } else {
         const dobDigits = String(s.dob || "").replace(/\D/g, "");
         if (dobDigits.length >= 6) {

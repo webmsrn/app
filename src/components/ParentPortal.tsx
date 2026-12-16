@@ -853,12 +853,24 @@ export default function ParentPortal({
       return;
     }
 
+    const effectiveStuDob =
+      stu.dob ||
+      (stu as any).DOB ||
+      (stu as any).dateOfBirth ||
+      (stu as any).birthDate ||
+      (stu as any)["Date of Birth"] ||
+      "";
+    const hydratedStu: Student = {
+      ...stu,
+      dob: effectiveStuDob || stu.dob,
+    };
+
     setLoginLoading(true);
     await new Promise((r) => setTimeout(r, 150));
 
     const cleanPin = enteredPin.trim();
     if (studentPinSource !== "open_access") {
-      const pinInfo = getEffectiveStudentPinInfo(stu, studentPinSource);
+      const pinInfo = getEffectiveStudentPinInfo(hydratedStu, studentPinSource);
       if (pinInfo.missingPrimaryField) {
         setLoginError(
           pinInfo.fallbackReasonMalayalam ||
@@ -872,7 +884,7 @@ export default function ParentPortal({
         setLoginLoading(false);
         return;
       }
-      const isValid = verifyStrictStudentPin(stu, cleanPin, studentPinSource);
+      const isValid = verifyStrictStudentPin(hydratedStu, cleanPin, studentPinSource);
       if (!isValid) {
         setLoginError("നൽകിയ PIN / വിവരം ശരിയല്ല. ദയവായി വീണ്ടും പരിശോധിക്കുക.");
         setLoginLoading(false);

@@ -706,31 +706,148 @@ function parseTabValuesToSnapshot(
     ...(metaMap.updatedAt ? { updatedAt: metaMap.updatedAt } : {}),
   };
 
+  // Helper for case-insensitive and flexible sheet column lookup
+  const getRowVal = (row: Record<string, string>, possibleKeys: string[]): string => {
+    for (const k of possibleKeys) {
+      if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== "") {
+        return String(row[k]).trim();
+      }
+    }
+    const cleanKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const targetKeys = possibleKeys.map(cleanKey);
+    for (const [rk, rv] of Object.entries(row)) {
+      if (targetKeys.includes(cleanKey(rk)) && rv !== undefined && rv !== null && String(rv).trim() !== "") {
+        return String(rv).trim();
+      }
+    }
+    return "";
+  };
+
   // 2. Students
   const studentRows = filterTenantRows(rowsToObjects(tabValues[SHEET_TABS.STUDENTS] || []), madrasaId);
   const students: Student[] = studentRows
-    .filter((r) => r.id && r.name)
     .map((r) => {
       const extra = safeJsonParse<Record<string, any>>(r.extraJson, {});
+      const sId =
+        getRowVal(r, ["id", "studentId", "ID", "Id", "student_id", "admissionNo", "admissionNumber", "admNo"]) ||
+        extra.id ||
+        "";
+      const sName =
+        getRowVal(r, ["name", "studentName", "Name", "student_name", "fullName", "Full Name", "Student Name"]) ||
+        extra.name ||
+        "";
+      if (!sId && !sName) return null;
+
+      const rawGender = getRowVal(r, ["gender", "Gender", "sex", "Sex"]) || extra.gender || "";
+      const gender = (rawGender === "Girl" || rawGender === "Female" ? "Female" : "Male") as "Male" | "Female";
+      const classLevel =
+        getRowVal(r, ["classLevel", "class", "Class", "standard", "Standard", "class_level", "ClassLevel"]) ||
+        extra.classLevel ||
+        "Class 1";
+      const division =
+        getRowVal(r, ["division", "Division", "div", "Div", "section", "Section"]) ||
+        extra.division ||
+        "";
+      const admissionNumber =
+        getRowVal(r, [
+          "admissionNo",
+          "admissionNumber",
+          "admNo",
+          "admission_no",
+          "Admission No",
+          "Admission Number",
+          "adNo",
+          "rollNo",
+          "Roll No",
+        ]) ||
+        extra.admissionNumber ||
+        extra.admissionNo ||
+        "";
+      const rawDob = getRowVal(r, [
+        "dob",
+        "DOB",
+        "Dob",
+        "dateOfBirth",
+        "Date of Birth",
+        "DateOfBirth",
+        "birthDate",
+        "date_of_birth",
+        "DOB (DD/MM/YYYY)",
+        "DOB(DD/MM/YYYY)",
+        "birth_date",
+      ]);
+      const finalDob = rawDob || extra.dob || extra.DOB || extra.dateOfBirth || extra.birthDate || "";
+      const fatherName =
+        getRowVal(r, [
+          "parentName",
+          "fatherName",
+          "father",
+          "guardian",
+          "Parent Name",
+          "Father Name",
+          "guardianName",
+        ]) ||
+        extra.fatherName ||
+        extra.parentName ||
+        "";
+      const phone =
+        getRowVal(r, [
+          "parentPhone",
+          "phone",
+          "mobile",
+          "whatsapp",
+          "contact",
+          "Phone",
+          "Mobile",
+          "parentMobile",
+          "Parent Phone",
+        ]) ||
+        extra.phone ||
+        extra.parentPhone ||
+        "";
+      const customPin =
+        getRowVal(r, ["customPin", "pin", "PIN", "password", "custom_pin", "Custom PIN", "accessPin"]) ||
+        extra.customPin ||
+        extra.pin ||
+        "";
+      const aadhaar =
+        getRowVal(r, [
+          "aadhaar",
+          "adhaar",
+          "adhar",
+          "uid",
+          "UID",
+          "aadhaarNo",
+          "aadhaarNumber",
+          "Aadhaar",
+        ]) ||
+        extra.aadhaar ||
+        extra.uid ||
+        "";
+      const houseTeam =
+        getRowVal(r, ["houseTeam", "house", "team", "House", "Team"]) || extra.houseTeam || "";
+      const isActive =
+        getRowVal(r, ["isActive", "status", "active"]) !== "false" && extra.isActive !== false;
+
       return {
         ...extra,
-        id: r.id,
-        name: r.name,
-        gender: (r.gender === "Girl" || r.gender === "Female" ? "Female" : "Male") as
-          | "Male"
-          | "Female",
-        classLevel: r.classLevel || "Class 1",
-        division: r.division || "",
-        admissionNumber: r.admissionNo || extra.admissionNumber || "",
-        dob: r.dob || "",
-        fatherName: r.parentName || extra.fatherName || "",
-        phone: r.parentPhone || extra.phone || "",
-        customPin: r.customPin || "",
-        houseTeam: r.houseTeam || "",
+        id: sId,
+        name: sName,
+        gender,
+        classLevel,
+        division,
+        admissionNumber,
+        dob: finalDob,
+        fatherName,
+        phone,
+        customPin,
+        aadhaar,
+        houseTeam,
         shift: extra.shift || "Morning",
-        isActive: r.isActive === "false" ? false : true,
+        isActive,
       } as unknown as Student;
-    });
+    })
+    .filter((s): s is Student => s !== null);
 
   // 3. Usthads
   const usthadRows = filterTenantRows(rowsToObjects(tabValues[SHEET_TABS.USTHADS] || []), madrasaId);
@@ -897,6 +1014,7 @@ function buildStudentRows(students: Student[], madrasaId: string): (string | num
       isActive,
       ...rest
     } = s as any;
+    const effectiveDob = dob || rest.DOB || rest.dateOfBirth || rest.birthDate || "";
     return [
       madrasaId,
       id || "",
@@ -905,7 +1023,7 @@ function buildStudentRows(students: Student[], madrasaId: string): (string | num
       classLevel || "Class 1",
       division || "",
       admissionNumber || rest.admissionNo || "",
-      dob || "",
+      effectiveDob || "",
       fatherName || rest.parentName || "",
       phone || rest.parentPhone || "",
       customPin || "",
@@ -1823,6 +1941,7 @@ function doGet(e) {
     var ss = SpreadsheetApp.openById(targetSheetId);
     ensureAllTabs(ss);
 
+    var tz = ss.getSpreadsheetTimeZone() || "Asia/Kolkata";
     var tabs = {};
     DATA_TABS.forEach(function(name) {
       var sh = ss.getSheetByName(name);
@@ -1831,15 +1950,23 @@ function doGet(e) {
         tabs[name] = [TAB_HEADERS[name] || []];
         return;
       }
+      var cleanValues = values.map(function(row) {
+        return row.map(function(cell) {
+          if (cell instanceof Date) {
+            return Utilities.formatDate(cell, tz, "yyyy-MM-dd");
+          }
+          return cell;
+        });
+      });
       if (!madrasaId) {
-        tabs[name] = values;
+        tabs[name] = cleanValues;
         return;
       }
-      var headerRow = values[0];
+      var headerRow = cleanValues[0];
       var filtered = [headerRow];
-      for (var i = 1; i < values.length; i++) {
-        if (String(values[i][0] || "").trim() === madrasaId) {
-          filtered.push(values[i]);
+      for (var i = 1; i < cleanValues.length; i++) {
+        if (String(cleanValues[i][0] || "").trim() === madrasaId) {
+          filtered.push(cleanValues[i]);
         }
       }
       tabs[name] = filtered;

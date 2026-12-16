@@ -406,7 +406,7 @@ const MONTH_NAME_MAP: Record<string, string> = {
  */
 export function parseDobParts(rawDob?: string | number | null): ParsedDobParts | null {
   if (rawDob === undefined || rawDob === null) return null;
-  const str = String(rawDob).trim();
+  const str = String(rawDob).trim().replace(/^['"]|['"]$/g, "");
   if (!str) return null;
 
   // 0. Excel serial date number (e.g. 42129 -> 2015-05-05)
@@ -423,14 +423,41 @@ export function parseDobParts(rawDob?: string | number | null): ParsedDobParts |
           return {
             day: String(d).padStart(2, "0"),
             month: String(m).padStart(2, "0"),
-            year: String(y)
+            year: String(y),
           };
         }
       }
     }
   }
 
-  // 1. YYYY-MM-DD or YYYY/MM/DD (HTML <input type="date" /> format or ISO timestamp)
+  // 0.5. ISO timestamp or date string with time/timezone (e.g. "2015-05-09T18:30:00.000Z", "2015-05-10T00:00:00.000Z")
+  // In Google Apps Script with Indian / Kerala madrasas, midnight IST is stored as previous day 18:30:00 UTC.
+  if (
+    str.includes("T") ||
+    str.includes(":") ||
+    str.includes("Z") ||
+    str.includes("GMT") ||
+    str.includes("+")
+  ) {
+    const dt = new Date(str);
+    if (!isNaN(dt.getTime())) {
+      // In IST (UTC+5:30):
+      const istMs = dt.getTime() + 5.5 * 3600000;
+      const istDate = new Date(istMs);
+      const iy = istDate.getUTCFullYear();
+      const im = istDate.getUTCMonth() + 1;
+      const id = istDate.getUTCDate();
+      if (iy >= 1950 && iy <= 2035) {
+        return {
+          day: String(id).padStart(2, "0"),
+          month: String(im).padStart(2, "0"),
+          year: String(iy),
+        };
+      }
+    }
+  }
+
+  // 1. YYYY-MM-DD or YYYY/MM/DD (HTML <input type="date" /> format)
   const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
   if (isoMatch) {
     const year = isoMatch[1];
@@ -480,7 +507,8 @@ export function parseDobParts(rawDob?: string | number | null): ParsedDobParts |
     const p1 = parseInt(dmyShortMatch[1], 10);
     const p2 = parseInt(dmyShortMatch[2], 10);
     const yShort = parseInt(dmyShortMatch[3], 10);
-    const year = yShort <= 40 ? `20${String(yShort).padStart(2, "0")}` : `19${String(yShort).padStart(2, "0")}`;
+    const year =
+      yShort <= 40 ? `20${String(yShort).padStart(2, "0")}` : `19${String(yShort).padStart(2, "0")}`;
     if (p1 >= 1 && p1 <= 31 && p2 >= 1 && p2 <= 12) {
       return { day: String(p1).padStart(2, "0"), month: String(p2).padStart(2, "0"), year };
     }
@@ -495,19 +523,160 @@ export function parseDobParts(rawDob?: string | number | null): ParsedDobParts |
       const m = parseInt(digits.slice(4, 6), 10);
       const d = parseInt(digits.slice(6, 8), 10);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        return { day: String(d).padStart(2, "0"), month: String(m).padStart(2, "0"), year: String(first4) };
+        return {
+          day: String(d).padStart(2, "0"),
+          month: String(m).padStart(2, "0"),
+          year: String(first4),
+        };
       }
     }
     if (last4 >= 1950 && last4 <= 2035) {
       const d = parseInt(digits.slice(0, 2), 10);
       const m = parseInt(digits.slice(2, 4), 10);
       if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-        return { day: String(d).padStart(2, "0"), month: String(m).padStart(2, "0"), year: String(last4) };
+        return {
+          day: String(d).padStart(2, "0"),
+          month: String(m).padStart(2, "0"),
+          year: String(last4),
+        };
       }
     }
   }
 
   return null;
+}
+
+/**
+ * Returns all plausible { day, month, year } candidate interpretations for a given date input,
+ * accounting for timezone shifts (IST, Gulf, UTC, Local), literal string matches, and month/day inversions.
+ */
+export function getAllDobPartCandidates(rawDob?: string | number | null): ParsedDobParts[] {
+  if (rawDob === undefined || rawDob === null) return [];
+  const str = String(rawDob).trim().replace(/^['"]|['"]$/g, "");
+  if (!str) return [];
+
+  const candidates: ParsedDobParts[] = [];
+  const seen = new Set<string>();
+  const add = (p: ParsedDobParts | null) => {
+    if (!p) return;
+    const k = `${p.year}-${p.month}-${p.day}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      candidates.push(p);
+    }
+  };
+
+  // Primary parsed candidate
+  add(parseDobParts(str));
+
+  // If timestamp, add IST (+5:30), Gulf (+4:00), UTC, and Local
+  if (
+    str.includes("T") ||
+    str.includes(":") ||
+    str.includes("Z") ||
+    str.includes("GMT") ||
+    str.includes("+")
+  ) {
+    const dt = new Date(str);
+    if (!isNaN(dt.getTime())) {
+      // 1. IST (UTC+5:30)
+      const ist = new Date(dt.getTime() + 5.5 * 3600000);
+      add({
+        day: String(ist.getUTCDate()).padStart(2, "0"),
+        month: String(ist.getUTCMonth() + 1).padStart(2, "0"),
+        year: String(ist.getUTCFullYear()),
+      });
+      // 2. Gulf (UTC+4:00)
+      const gst = new Date(dt.getTime() + 4 * 3600000);
+      add({
+        day: String(gst.getUTCDate()).padStart(2, "0"),
+        month: String(gst.getUTCMonth() + 1).padStart(2, "0"),
+        year: String(gst.getUTCFullYear()),
+      });
+      // 3. UTC
+      add({
+        day: String(dt.getUTCDate()).padStart(2, "0"),
+        month: String(dt.getUTCMonth() + 1).padStart(2, "0"),
+        year: String(dt.getUTCFullYear()),
+      });
+      // 4. Local
+      add({
+        day: String(dt.getDate()).padStart(2, "0"),
+        month: String(dt.getMonth() + 1).padStart(2, "0"),
+        year: String(dt.getFullYear()),
+      });
+    }
+  }
+
+  // Also check raw string regex matches without timezone
+  const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (isoMatch) {
+    const y = isoMatch[1];
+    const m = parseInt(isoMatch[2], 10);
+    const d = parseInt(isoMatch[3], 10);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      add({
+        day: String(d).padStart(2, "0"),
+        month: String(m).padStart(2, "0"),
+        year: y,
+      });
+    }
+  }
+
+  const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+  if (dmyMatch) {
+    const p1 = parseInt(dmyMatch[1], 10);
+    const p2 = parseInt(dmyMatch[2], 10);
+    let y = dmyMatch[3];
+    if (y.length === 2) {
+      const yn = parseInt(y, 10);
+      y = yn <= 40 ? `20${y}` : `19${y}`;
+    }
+    // Case 1: p1 is day, p2 is month
+    if (p1 >= 1 && p1 <= 31 && p2 >= 1 && p2 <= 12) {
+      add({
+        day: String(p1).padStart(2, "0"),
+        month: String(p2).padStart(2, "0"),
+        year: y,
+      });
+    }
+    // Case 2: p2 is day, p1 is month (swapped)
+    if (p2 >= 1 && p2 <= 31 && p1 >= 1 && p1 <= 12) {
+      add({
+        day: String(p2).padStart(2, "0"),
+        month: String(p1).padStart(2, "0"),
+        year: y,
+      });
+    }
+  }
+
+  const digits = str.replace(/\D/g, "");
+  if (digits.length === 8) {
+    // YYYYMMDD
+    const y1 = parseInt(digits.slice(0, 4), 10);
+    const m1 = parseInt(digits.slice(4, 6), 10);
+    const d1 = parseInt(digits.slice(6, 8), 10);
+    if (y1 >= 1950 && y1 <= 2035 && m1 >= 1 && m1 <= 12 && d1 >= 1 && d1 <= 31) {
+      add({
+        day: String(d1).padStart(2, "0"),
+        month: String(m1).padStart(2, "0"),
+        year: String(y1),
+      });
+    }
+    // DDMMYYYY
+    const d2 = parseInt(digits.slice(0, 2), 10);
+    const m2 = parseInt(digits.slice(2, 4), 10);
+    const y2 = parseInt(digits.slice(4, 8), 10);
+    if (y2 >= 1950 && y2 <= 2035 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31) {
+      add({
+        day: String(d2).padStart(2, "0"),
+        month: String(m2).padStart(2, "0"),
+        year: String(y2),
+      });
+    }
+  }
+
+  return candidates;
 }
 
 /**
@@ -530,31 +699,44 @@ export function toDobDateInputValue(rawDob?: string): string {
 
 /**
  * Universal DOB matcher that compares student DOB and user-entered DOB across full date formats
- * (YYYY-MM-DD from calendar picker, DD/MM/YYYY, DD-MM-YYYY, DDMMYYYY, YYYYMMDD).
+ * (YYYY-MM-DD from calendar picker, DD/MM/YYYY, DD-MM-YYYY, DDMMYYYY, YYYYMMDD, and ISO timestamps).
  */
 export function doesDobMatch(studentDob?: string, enteredInput?: string): boolean {
-  const sRaw = (studentDob || "").trim();
-  const eRaw = (enteredInput || "").trim();
+  const sRaw = (studentDob || "").trim().replace(/^['"]|['"]$/g, "");
+  const eRaw = (enteredInput || "").trim().replace(/^['"]|['"]$/g, "");
   if (!sRaw || !eRaw) return false;
 
   if (sRaw.toLowerCase() === eRaw.toLowerCase()) return true;
 
-  const sParts = parseDobParts(sRaw);
-  const eParts = parseDobParts(eRaw);
+  const sCandidates = getAllDobPartCandidates(sRaw);
+  const eCandidates = getAllDobPartCandidates(eRaw);
 
-  if (sParts && eParts) {
-    if (
-      sParts.year === eParts.year &&
-      ((sParts.month === eParts.month && sParts.day === eParts.day) ||
-        (sParts.month === eParts.day && sParts.day === eParts.month))
-    ) {
-      return true;
+  for (const sc of sCandidates) {
+    for (const ec of eCandidates) {
+      if (
+        sc.year === ec.year &&
+        ((sc.month === ec.month && sc.day === ec.day) ||
+          (sc.month === ec.day && sc.day === ec.month))
+      ) {
+        return true;
+      }
     }
   }
 
   const sDigits = sRaw.replace(/\D/g, "");
   const eDigits = eRaw.replace(/\D/g, "");
   if (sDigits && eDigits && sDigits === eDigits) return true;
+
+  for (const sc of sCandidates) {
+    const scDmy = `${sc.day}${sc.month}${sc.year}`;
+    const scYmd = `${sc.year}${sc.month}${sc.day}`;
+    if (eDigits === scDmy || eDigits === scYmd) return true;
+  }
+  for (const ec of eCandidates) {
+    const ecDmy = `${ec.day}${ec.month}${ec.year}`;
+    const ecYmd = `${ec.year}${ec.month}${ec.day}`;
+    if (sDigits === ecDmy || sDigits === ecYmd) return true;
+  }
 
   const getDobVariations = (digits: string): string[] => {
     const vars: string[] = [digits];
@@ -682,7 +864,17 @@ export function isStudentPasswordMissing(
     return !String(student.admissionNumber || student.rollNo || "").trim();
   }
   // pinSource === "dob" (requires a full parseable DOB date)
-  return !parseDobParts(student.dob);
+  const sDob = (
+    student.dob ||
+    (student as any).DOB ||
+    (student as any).dateOfBirth ||
+    (student as any).birthDate ||
+    (student as any).date_of_birth ||
+    (student as any).DateOfBirth ||
+    (student as any)["Date of Birth"] ||
+    ""
+  ).trim();
+  return !sDob || !parseDobParts(sDob);
 }
 
 /**
@@ -704,9 +896,30 @@ export function getEffectiveStudentPinInfo(
   },
   pinSource: StudentPinSourceType = "dob"
 ): EffectivePinInfo {
-  const cleanAadhaar = (student.aadhaar || "").replace(/\D/g, "");
-  const dobFormatted = formatDobReadable(student.dob);
-  const cleanAdm = String(student.admissionNumber || student.rollNo || "").trim();
+  const effectiveDob = (
+    student.dob ||
+    (student as any).DOB ||
+    (student as any).dateOfBirth ||
+    (student as any).birthDate ||
+    (student as any).date_of_birth ||
+    (student as any).DateOfBirth ||
+    (student as any)["Date of Birth"] ||
+    ""
+  ).trim();
+  const cleanAadhaar = (
+    student.aadhaar ||
+    (student as any).Aadhaar ||
+    (student as any).uid ||
+    ""
+  ).replace(/\D/g, "");
+  const dobFormatted = formatDobReadable(effectiveDob);
+  const cleanAdm = String(
+    student.admissionNumber ||
+      student.rollNo ||
+      (student as any).admNo ||
+      (student as any).admissionNo ||
+      ""
+  ).trim();
 
   if (pinSource === "open_access") {
     return {
@@ -860,7 +1073,7 @@ export function getEffectiveStudentPinInfo(
   }
 
   // pinSource === "dob" (default)
-  const sDob = (student.dob || "").trim();
+  const sDob = effectiveDob;
   if (sDob) {
     const dobParsed = parseDobParts(sDob);
     const val = dobParsed && dobFormatted ? dobFormatted : sDob;
@@ -941,13 +1154,13 @@ export function verifyStrictStudentPin(
     studentCustomPin !== "1234" &&
     student.pinResetRequest?.status === "approved"
   ) {
-    if (pinSource === "dob" && parseDobParts(studentCustomPin)) {
-      return doesDobMatch(studentCustomPin, rawEntered);
-    }
-    return (
+    if (doesDobMatch(studentCustomPin, rawEntered)) return true;
+    if (
       rawEntered.toLowerCase() === studentCustomPin.toLowerCase() ||
       Boolean(cleanEnteredDigits && cleanEnteredDigits === studentCustomPin.replace(/\D/g, ""))
-    );
+    ) {
+      return true;
+    }
   }
 
   if (pinSource === "custom_pin") {
@@ -961,7 +1174,17 @@ export function verifyStrictStudentPin(
   }
 
   if (pinSource === "dob") {
-    return Boolean(student.dob && doesDobMatch(student.dob, rawEntered));
+    const effectiveDob = (
+      student.dob ||
+      (student as any).DOB ||
+      (student as any).dateOfBirth ||
+      (student as any).birthDate ||
+      (student as any).date_of_birth ||
+      (student as any).DateOfBirth ||
+      (student as any)["Date of Birth"] ||
+      ""
+    ).trim();
+    return Boolean(effectiveDob && doesDobMatch(effectiveDob, rawEntered));
   }
 
   if (pinSource === "aadhaar_last4") {
