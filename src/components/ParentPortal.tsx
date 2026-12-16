@@ -103,6 +103,7 @@ import {
   resolveCycleTermDateBounds,
   ymdToMiddayIstMs,
   formatYmdWithWeekdayMl,
+  evaluateDateLockStatus,
   type TarbiyahAvailabilityEvalOptions,
 } from "../utils/tarbiyahCadence";
 import {
@@ -1223,6 +1224,16 @@ export default function ParentPortal({
     const isBackdatedDaily = Boolean(
       cleanOverride && /^\d{4}-\d{2}-\d{2}$/.test(cleanOverride) && cleanOverride < todayYmd
     );
+    const targetDateForLock = /^\d{4}-\d{2}-\d{2}$/.test(cleanOverride) ? cleanOverride : todayYmd;
+    const pDateLock = evaluateDateLockStatus(
+      activeTarbiyahCycle as Partial<TarbiyahCycle>,
+      targetDateForLock,
+      "parent"
+    );
+    if (pDateLock.isLocked) {
+      showToast(pDateLock.reasonMl, "error");
+      return;
+    }
     const parentQs = (activeTarbiyahCycle.questions || []).filter(isTarbiyahParentQuestion);
     const catQs = parentQs.filter((q) => getQuestionCadenceBucket(q) === submitCadence);
     const evalMs = isBackdatedDaily ? ymdToMiddayIstMs(cleanOverride) : Date.now();
@@ -2496,6 +2507,20 @@ export default function ParentPortal({
             ...lockedOrClosed,
           ];
 
+          const targetDateForParent = /^\d{4}-\d{2}-\d{2}$/.test(cleanOverride)
+            ? cleanOverride
+            : todayYmd;
+          const parentDateLock = evaluateDateLockStatus(
+            tc as Partial<TarbiyahCycle>,
+            targetDateForParent,
+            "parent"
+          );
+          const todayParentDateLock = evaluateDateLockStatus(
+            tc as Partial<TarbiyahCycle>,
+            todayYmd,
+            "parent"
+          );
+
           const isPastSubmittedLockedForParent = Boolean(
             isBackdatedTarget &&
               !catEval.hasPostSubmitUnlock &&
@@ -2544,7 +2569,7 @@ export default function ParentPortal({
             !isPublishedBySadar && tc.rawIsParentWindowOpen !== false
           );
           const missedEditableDays = allowMissedPastEntry
-            ? calendarData.days.filter((d) => d.status === "missed")
+            ? calendarData.days.filter((d) => d.status === "missed" && !d.isLockedBySadar)
             : [];
 
           return (
@@ -2852,7 +2877,14 @@ export default function ParentPortal({
                           </div>
                         )}
 
-                      {isPastSubmittedLockedForParent && (
+                      {parentDateLock.isLocked && (
+                        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-950 flex items-center gap-2">
+                          <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>{parentDateLock.reasonMl}</span>
+                        </div>
+                      )}
+
+                      {isPastSubmittedLockedForParent && !parentDateLock.isLocked && (
                         <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950 flex items-center gap-2">
                           <Lock className="w-4 h-4 text-amber-600 shrink-0" />
                           <span>
@@ -2861,7 +2893,7 @@ export default function ParentPortal({
                         </div>
                       )}
 
-                      {effectiveFixedOpen.length > 0 && !isPastSubmittedLockedForParent && (
+                      {effectiveFixedOpen.length > 0 && !isPastSubmittedLockedForParent && !parentDateLock.isLocked && (
                         <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-3">
                           <div className="flex items-center justify-between gap-2">
                             <div>
@@ -2890,7 +2922,9 @@ export default function ParentPortal({
                       {/* Direct Form Cards */}
                       <div className="space-y-3">
                         {effectiveFixedOpen.map(({ q, avail, submittedCurrent }, idx) => {
-                          const qDisabled = isBackdatedTarget
+                          const qDisabled = parentDateLock.isLocked
+                            ? true
+                            : isBackdatedTarget
                             ? !avail.isOpen || (!catEval.hasPostSubmitUnlock && submittedCurrent)
                             : !avail.isOpen || (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride);
                           const isBonusChecked = Boolean(tarBonusChecked[q.id]);
@@ -3004,6 +3038,7 @@ export default function ParentPortal({
                       </div>
 
                       {!(
+                        parentDateLock.isLocked ||
                         isPastSubmittedLockedForParent ||
                         (catEval.isCategoryLocked && !activeTargetPeriodKeyOverride)
                       ) && (
@@ -3127,7 +3162,7 @@ export default function ParentPortal({
                       showTeacherMarks={showTeacherMarks}
                       showQuestionBreakdown={showQuestionBreakdown}
                       hidePoints={hidePoints}
-                      isTodayStillOpen={!lockEval.isLocked}
+                      isTodayStillOpen={!lockEval.isLocked && !todayParentDateLock.isLocked}
                       allowMissedPastEntry={allowMissedPastEntry}
                       unlockedTargetPeriodKey={
                         tc.unlockedParentStudentIds?.[activeChild.student.id]?.targetPeriodKey
@@ -3152,7 +3187,7 @@ export default function ParentPortal({
               </div>
 
               {/* Focus Swipe Deck Overlay */}
-              {isTarbiyahFocusMode && !isPastSubmittedLockedForParent && (
+              {isTarbiyahFocusMode && !isPastSubmittedLockedForParent && !parentDateLock.isLocked && (
                 <ParentTarbiyahSwipeDeck
                   variant="focus"
                   resetKey={`${activeChild.student.id}::${tc.id || "c"}::${curCad}::${

@@ -265,6 +265,28 @@ export function cloneTarbiyahQuestions(questions: TarbiyahQuestion[]): TarbiyahQ
       };
     }
     if (hasDailyTime && dailyTime) cloned.dailyTimeBySide = dailyTime;
+    if (q.specialWindow) {
+      const sw = q.specialWindow;
+      const clonedBySide = sw.bySide
+        ? {
+            ...(sw.bySide.parent?.startAt || sw.bySide.parent?.endAt
+              ? { parent: { ...sw.bySide.parent } }
+              : {}),
+            ...(sw.bySide.teacher?.startAt || sw.bySide.teacher?.endAt
+              ? { teacher: { ...sw.bySide.teacher } }
+              : {}),
+          }
+        : undefined;
+      cloned.specialWindow = {
+        ...(sw.enabled !== undefined ? { enabled: sw.enabled } : {}),
+        ...(sw.labelMl ? { labelMl: sw.labelMl } : {}),
+        ...(sw.startAt ? { startAt: sw.startAt } : {}),
+        ...(sw.endAt ? { endAt: sw.endAt } : {}),
+        ...(clonedBySide && (clonedBySide.parent || clonedBySide.teacher)
+          ? { bySide: clonedBySide }
+          : {}),
+      };
+    }
     return cloned;
   });
 }

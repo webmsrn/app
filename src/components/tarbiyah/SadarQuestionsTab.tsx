@@ -30,6 +30,7 @@ import {
   getCadenceLabelMl,
   getCadenceShortMl,
   getQuestionCadenceBucket,
+  getRoleDailyDefaultWindow,
   isCustomIntervalBucket,
   sortQuestionsPinnedFirst,
 } from "../../utils/tarbiyahCadence";
@@ -40,6 +41,13 @@ import {
   formatNamazConfigSummaryMl,
   normalizeNamazConfigForForm,
 } from "./NamazConfigEditor";
+import {
+  QuestionSpecialFormState,
+  QuestionSpecialWindowEditor,
+  createEmptyQuestionSpecialFormState,
+  questionToSpecialFormState,
+  validateAndBuildQuestionSpecialPayloads,
+} from "./QuestionSpecialWindowEditor";
 
 interface SadarQuestionsTabProps {
   cycle: TarbiyahCycle;
@@ -74,11 +82,26 @@ export default function SadarQuestionsTab({
     createDefaultNamazConfig("five_waqt_rawatib")
   );
   const [showGuideModal, setShowGuideModal] = useState(false);
+  const defaultDailyHint = useMemo(() => {
+    const pw = getRoleDailyDefaultWindow(cycle, "parent");
+    const tw = getRoleDailyDefaultWindow(cycle, "teacher");
+    return {
+      parentStart: pw.startTime || "",
+      parentEnd: pw.endTime || "",
+      teacherStart: tw.startTime || "",
+      teacherEnd: tw.endTime || "",
+    };
+  }, [cycle]);
+
   const [bonusEnabled, setBonusEnabled] = useState(false);
   const [bonusLabelMl, setBonusLabelMl] = useState("");
   const [bonusPoints, setBonusPoints] = useState(2);
   const [pinned, setPinned] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [specialForm, setSpecialForm] = useState<QuestionSpecialFormState>(() =>
+    createEmptyQuestionSpecialFormState(defaultDailyHint)
+  );
+  const [specialFormError, setSpecialFormError] = useState<string | null>(null);
 
   const answerTypeLabel = (t: TarbiyahAnswerType): string => {
     if (t === "stars") return "നക്ഷത്രങ്ങൾ";
@@ -120,6 +143,8 @@ export default function SadarQuestionsTab({
     setBonusPoints(2);
     setPinned(false);
     setShowAdvanced(false);
+    setSpecialForm(createEmptyQuestionSpecialFormState(defaultDailyHint));
+    setSpecialFormError(null);
     setShowAddForm(false);
   };
 
@@ -169,12 +194,21 @@ export default function SadarQuestionsTab({
     setBonusLabelMl(q.bonusConfig?.labelMl || "");
     setBonusPoints(q.bonusConfig?.points || 2);
     setPinned(Boolean(q.pinned));
+    setSpecialForm(questionToSpecialFormState(q, defaultDailyHint));
+    setSpecialFormError(null);
     setShowAddForm(true);
   };
 
   const handleSaveQuestion = (e: React.FormEvent) => {
     e.preventDefault();
     if (!titleMl.trim()) return;
+
+    const specialRes = validateAndBuildQuestionSpecialPayloads(specialForm, target, cadenceBucket);
+    if (specialRes.error) {
+      setSpecialFormError(specialRes.error);
+      return;
+    }
+    setSpecialFormError(null);
 
     const sanitizedNamazConfig: TarbiyahNamazConfig | undefined =
       answerType === "namaz_options"
@@ -247,6 +281,8 @@ export default function SadarQuestionsTab({
         cadence: cadFields.cadence,
         ...(cadFields.intervalDays ? { intervalDays: cadFields.intervalDays } : {}),
         ...(prevQ?.category ? { category: prevQ.category } : {}),
+        ...(specialRes.dailyTimeBySide ? { dailyTimeBySide: specialRes.dailyTimeBySide } : {}),
+        ...(specialRes.specialWindow ? { specialWindow: specialRes.specialWindow } : {}),
         maxPoints: computedMax,
         pinned,
         ...(answerType === "stars" ? { starCount } : {}),
@@ -471,6 +507,17 @@ export default function SadarQuestionsTab({
               {getCadenceLabelMl(cadenceBucket)} ചോദ്യത്തിന് ആരംഭ തീയതി മുതൽ സ്വയം ടാസ്ക് സ്ലോട്ടുകൾ തയ്യാറാകും — ക്രമീകരണങ്ങളിൽ സ്ലോട്ടിന്റെ പേരും (Task 1, Task 2...) തീയതിയും തിരുത്താം.
             </div>
           )}
+
+          <QuestionSpecialWindowEditor
+            cadenceBucket={cadenceBucket}
+            target={target}
+            value={specialForm}
+            onChange={setSpecialForm}
+            defaultDailyTimes={defaultDailyHint}
+            errorMsg={specialFormError}
+            onClearError={() => setSpecialFormError(null)}
+            themeDark={themeDark}
+          />
 
           {answerType === "stars" && (
             <div className="grid grid-cols-2 gap-3">

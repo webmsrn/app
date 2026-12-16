@@ -173,6 +173,12 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
               <span>അവധി</span>
             </span>
           )}
+          {(summary.lockedDays ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-xs bg-rose-300 border border-rose-400 inline-block" />
+              <span>ലോക്ക്</span>
+            </span>
+          )}
         </div>
 
         <div className="space-y-4">
@@ -192,11 +198,15 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                     return <div key={`empty_${sec.monthKey}_${cIdx}`} className="min-h-[58px]" />;
                   }
                   const isSel = selectedDay?.ymd === cell.ymd;
-                  const isUnlockedDay = Boolean(unlockedTargetPeriodKey && cell.ymd === unlockedTargetPeriodKey);
+                  const isUnlockedDay = Boolean(
+                    !cell.isLockedBySadar && unlockedTargetPeriodKey && cell.ymd === unlockedTargetPeriodKey
+                  );
                   const cellTone = isUnlockedDay
                     ? "bg-emerald-50 border-emerald-500 text-emerald-950 ring-2 ring-emerald-500/70 hover:bg-emerald-100"
                     : cell.status === "completed" || cell.status === "today_completed"
                     ? "bg-emerald-50 border-emerald-300 text-emerald-950 hover:bg-emerald-100/75"
+                    : cell.status === "locked"
+                    ? "bg-rose-50/90 border-rose-300 text-rose-900 hover:bg-rose-100/70"
                     : cell.status === "today_pending"
                     ? "bg-amber-50 border-amber-400 text-amber-950 ring-1 ring-amber-400/60 hover:bg-amber-100/70"
                     : cell.status === "holiday"
@@ -217,7 +227,9 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                       type="button"
                       onClick={() => setSelectedDay(cell)}
                       title={`${cell.labelMl} · ${cell.dateLabel} (${cell.weekdayMl})${
-                        isUnlockedDay
+                        cell.isLockedBySadar
+                          ? " · സദർ ഉസ്താദ് ലോക്ക് ചെയ്തു"
+                          : isUnlockedDay
                           ? " · തിരുത്താൻ അൺലോക്ക് ചെയ്തു"
                           : allowMissedPastEntry && cell.status === "missed"
                           ? " · വിട്ടുപോയ ദിനം — തൊട്ട് എൻട്രി ചെയ്യാം"
@@ -231,6 +243,8 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                         <span className="text-[11px] font-extrabold leading-none">{cell.dayNum}</span>
                         {cell.status === "completed" || cell.status === "today_completed" ? (
                           <Check className="w-3 h-3 text-emerald-700 shrink-0" />
+                        ) : cell.status === "locked" || cell.isLockedBySadar ? (
+                          <Lock className="w-3 h-3 text-rose-700 shrink-0" />
                         ) : cell.status === "today_pending" ? (
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-600 shrink-0" />
                         ) : cell.status === "holiday" ? (
@@ -259,7 +273,9 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                       ) : (
                         <div className="w-full mt-1 leading-none">
                           <span className="text-[8.5px] font-semibold opacity-75 truncate block">
-                            {cell.isToday
+                            {cell.status === "locked"
+                              ? "ലോക്ക്"
+                              : cell.isToday
                               ? "ഇന്ന്"
                               : cell.status === "holiday"
                               ? "അവധി"
@@ -359,7 +375,9 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                 <p className="text-[11px] font-semibold text-slate-500 mt-0.5 flex items-center gap-1">
                   <Lock className="w-3 h-3 shrink-0 text-slate-400" />
                   <span>
-                    {unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey
+                    {selectedDay.isLockedBySadar
+                      ? "സദർ ഉസ്താദ് ഈ തീയതി ലോക്ക് ചെയ്തിരിക്കുന്നു · എൻട്രി അനുവദനീയമല്ല"
+                      : unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey
                       ? "തിരുത്താൻ അൺലോക്ക് ചെയ്ത ദിനം"
                       : allowMissedPastEntry &&
                         selectedDay.isPast &&
@@ -423,7 +441,17 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                 </div>
               )}
 
-              {unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey && onEditUnlockedDay && (
+              {selectedDay.isLockedBySadar && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 font-bold text-xs flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>സദർ ഉസ്താദ് ഈ തീയതി ലോക്ക് ചെയ്തിരിക്കുന്നതിനാൽ എൻട്രിയോ തിരുത്തലോ അനുവദനീയമല്ല.</span>
+                </div>
+              )}
+
+              {!selectedDay.isLockedBySadar &&
+                unlockedTargetPeriodKey &&
+                selectedDay.ymd === unlockedTargetPeriodKey &&
+                onEditUnlockedDay && (
                 <button
                   type="button"
                   onClick={() => {
@@ -441,6 +469,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
               {allowMissedPastEntry &&
                 selectedDay.isPast &&
                 !selectedDay.isHoliday &&
+                !selectedDay.isLockedBySadar &&
                 (!selectedDay.hasParentSubmission || (selectedDay as any).hasMissingDailyQuestions) &&
                 !(unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey) &&
                 (onEnterMissedDay || onEditUnlockedDay) && (
@@ -462,7 +491,11 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                   </button>
                 )}
 
-              {selectedDay.isToday && isTodayStillOpen && onJumpToTodayEntry && !(unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey) && (
+              {selectedDay.isToday &&
+                !selectedDay.isLockedBySadar &&
+                isTodayStillOpen &&
+                onJumpToTodayEntry &&
+                !(unlockedTargetPeriodKey && selectedDay.ymd === unlockedTargetPeriodKey) && (
                 <button
                   type="button"
                   onClick={() => {

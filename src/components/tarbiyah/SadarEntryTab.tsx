@@ -55,6 +55,7 @@ import {
   buildPeriodHistoryTimeline,
   evaluateSideActivePeriodCompletion,
   formatPeriodKeyMl,
+  formatQuestionSpecialSummaryMl,
   formatYmdWithWeekdayMl,
   getCadenceShortMl,
   getIstWallDate,
@@ -129,17 +130,19 @@ export default function SadarEntryTab({
     () => (isBackdatedDate ? ymdToMiddayIstMs(clampedDateYmd) : Date.now()),
     [isBackdatedDate, clampedDateYmd]
   );
-  const evalOptions = useMemo<TarbiyahAvailabilityEvalOptions | undefined>(
-    () =>
-      isBackdatedDate
-        ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: clampedDateYmd }
-        : undefined,
+  const evalOptions = useMemo<TarbiyahAvailabilityEvalOptions>(
+    () => ({
+      ignoreDateLock: true,
+      targetPeriodKeyOverride: clampedDateYmd,
+      ...(isBackdatedDate ? { backdatedBypassTimeWindow: true } : {}),
+    }),
     [isBackdatedDate, clampedDateYmd]
   );
   const isSkippedSelectedDate = useMemo(
     () => (cycle.cadenceSchedules?.daily?.skippedDates || []).includes(clampedDateYmd),
     [cycle.cadenceSchedules?.daily?.skippedDates, clampedDateYmd]
   );
+  const selectedDateLockScope = cycle.cadenceSchedules?.daily?.lockedDates?.[clampedDateYmd];
 
   const isGamifiedTerm = cycle?.uiStyle === "gamified";
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => isTarbiyahSfxMuted());
@@ -542,7 +545,7 @@ export default function SadarEntryTab({
               </button>
             )}
           </div>
-          <div className="text-xs font-bold tabular-nums">
+          <div className="text-xs font-bold tabular-nums flex flex-wrap items-center gap-2">
             {isSkippedSelectedDate ? (
               <span className="text-rose-600 dark:text-rose-400">
                 {formatYmdWithWeekdayMl(clampedDateYmd)} · അവധി / ഒഴിവാക്കിയ ദിനം
@@ -554,6 +557,20 @@ export default function SadarEntryTab({
             ) : (
               <span className="text-slate-500 dark:text-slate-400">
                 ഇന്നത്തെ ദിനം · {formatYmdWithWeekdayMl(clampedDateYmd)}
+              </span>
+            )}
+            {selectedDateLockScope && (
+              <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  ലോക്ക് (
+                  {selectedDateLockScope === "both"
+                    ? "രക്ഷിതാവും ഉസ്താദും"
+                    : selectedDateLockScope === "parent"
+                    ? "രക്ഷിതാവ്"
+                    : "ഉസ്താദ്"}
+                  ) · സദറിന് എഡിറ്റ് ചെയ്യാം
+                </span>
               </span>
             )}
           </div>
@@ -865,6 +882,14 @@ export default function SadarEntryTab({
                                               {q.descriptionMl && (
                                                 <p className="text-[11px] text-slate-500 mt-0.5">{q.descriptionMl}</p>
                                               )}
+                                              {(() => {
+                                                const spSummary = formatQuestionSpecialSummaryMl(q);
+                                                return spSummary ? (
+                                                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 mt-0.5 tabular-nums">
+                                                    {spSummary}
+                                                  </p>
+                                                ) : null;
+                                              })()}
                                             </div>
                                             <div className="text-right shrink-0 tabular-nums flex flex-col items-end gap-0.5">
                                               {isGamifiedTerm ? (

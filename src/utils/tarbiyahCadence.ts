@@ -3,6 +3,7 @@ import {
   type StudentTarbiyahRecord,
   type TarbiyahCadenceBucketKey,
   type TarbiyahCycle,
+  type TarbiyahDateLockScope,
   type TarbiyahPeriodLogEntry,
   type TarbiyahPublishCheckpoint,
   type TarbiyahQuestion,
@@ -1302,12 +1303,116 @@ export interface TarbiyahCadenceAvailability {
     | "outside_weekly_days"
     | "expired"
     | "disabled"
-    | "skipped";
+    | "skipped"
+    | "date_locked";
   targetCountdown?: string;
   startDate?: string;
   endDate?: string;
   reasonMl: string;
   windowLabelMl: string;
+}
+
+export interface TarbiyahDateLockEval {
+  isLocked: boolean;
+  scope: TarbiyahDateLockScope | null;
+  reasonMl: string;
+}
+
+export function evaluateDateLockStatus(
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  ymd: string | undefined | null,
+  side: "parent" | "teacher"
+): TarbiyahDateLockEval {
+  const cleanYmd = String(ymd || "").trim();
+  if (!cycle || !/^\d{4}-\d{2}-\d{2}$/.test(cleanYmd)) {
+    return { isLocked: false, scope: null, reasonMl: "" };
+  }
+  const scope = cycle.cadenceSchedules?.daily?.lockedDates?.[cleanYmd] || null;
+  if (!scope) {
+    return { isLocked: false, scope: null, reasonMl: "" };
+  }
+  const blocksSide = scope === "both" || scope === side;
+  if (!blocksSide) {
+    return { isLocked: false, scope, reasonMl: "" };
+  }
+  return {
+    isLocked: true,
+    scope,
+    reasonMl:
+      scope === "both"
+        ? "സദർ ഉസ്താദ് ഈ തീയതിയിലെ എൻട്രി ലോക്ക് ചെയ്തിരിക്കുന്നു."
+        : side === "parent"
+          ? "സദർ ഉസ്താദ് ഈ തീയതിയിലെ രക്ഷിതാവിന്റെ എൻട്രി ലോക്ക് ചെയ്തിരിക്കുന്നു."
+          : "സദർ ഉസ്താദ് ഈ തീയതിയിലെ ഉസ്താദിന്റെ എൻട്രി ലോക്ക് ചെയ്തിരിക്കുന്നു.",
+  };
+}
+
+export interface ResolvedQuestionSpecialWindow {
+  labelMl: string;
+  startAt?: string;
+  endAt?: string;
+}
+
+export function resolveQuestionSpecialWindow(
+  question: Partial<TarbiyahQuestion> | null | undefined,
+  side: "parent" | "teacher"
+): ResolvedQuestionSpecialWindow | null {
+  const sw = question?.specialWindow;
+  if (!sw || sw.enabled === false) return null;
+  const sideWin = sw.bySide?.[side];
+  const startAt = (sideWin?.startAt || sw.startAt || "").trim() || undefined;
+  const endAt = (sideWin?.endAt || sw.endAt || "").trim() || undefined;
+  const labelMl = (sw.labelMl || "").trim();
+  if (!startAt && !endAt && !labelMl) return null;
+  return { labelMl, startAt, endAt };
+}
+
+export function formatBoundaryDateTimeShortMl(val?: string | null): string {
+  const s = String(val || "").trim();
+  if (!s) return "";
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(s);
+  if (!m) return s;
+  const dLbl = formatYmdShortMl(`${m[1]}-${m[2]}-${m[3]}`);
+  return m[4] ? `${dLbl} ${format12HourTime(m[4])}` : dLbl;
+}
+
+export function formatQuestionSpecialSummaryMl(
+  question: Partial<TarbiyahQuestion> | null | undefined
+): string {
+  // Sadar-only schedule label & date/time summary (never render in Parent or Usthad portals)
+  const sw = question?.specialWindow;
+  if (!sw || sw.enabled === false) return "";
+  const label = (sw.labelMl || "").trim();
+  const hasParentSide = Boolean(sw.bySide?.parent?.startAt || sw.bySide?.parent?.endAt);
+  const hasTeacherSide = Boolean(sw.bySide?.teacher?.startAt || sw.bySide?.teacher?.endAt);
+  const rangeParts: string[] = [];
+
+  if (hasParentSide || hasTeacherSide) {
+    if (
+      (question?.target === "parent" || question?.target === "both") &&
+      (sw.bySide?.parent?.startAt || sw.bySide?.parent?.endAt || sw.startAt || sw.endAt)
+    ) {
+      const ps = formatBoundaryDateTimeShortMl(sw.bySide?.parent?.startAt || sw.startAt);
+      const pe = formatBoundaryDateTimeShortMl(sw.bySide?.parent?.endAt || sw.endAt);
+      if (ps || pe) rangeParts.push(`രക്ഷിതാവ്: ${ps || "..."} – ${pe || "..."}`);
+    }
+    if (
+      (question?.target === "teacher" || question?.target === "both") &&
+      (sw.bySide?.teacher?.startAt || sw.bySide?.teacher?.endAt || sw.startAt || sw.endAt)
+    ) {
+      const ts = formatBoundaryDateTimeShortMl(sw.bySide?.teacher?.startAt || sw.startAt);
+      const te = formatBoundaryDateTimeShortMl(sw.bySide?.teacher?.endAt || sw.endAt);
+      if (ts || te) rangeParts.push(`ഉസ്താദ്: ${ts || "..."} – ${te || "..."}`);
+    }
+  } else if (sw.startAt || sw.endAt) {
+    const sLbl = formatBoundaryDateTimeShortMl(sw.startAt);
+    const eLbl = formatBoundaryDateTimeShortMl(sw.endAt);
+    rangeParts.push(`${sLbl || "..."} – ${eLbl || "..."}`);
+  }
+
+  const rangeStr = rangeParts.join(" · ");
+  if (label && rangeStr) return `${label} (${rangeStr})`;
+  return label || rangeStr;
 }
 
 export function getRoleDailyDefaultWindow(
@@ -1357,19 +1462,25 @@ export function formatQuestionDailySummaryMl(
   cycle: Partial<TarbiyahCycle> | null | undefined,
   question: Partial<TarbiyahQuestion> | null | undefined
 ): string {
-  if (!question || getQuestionCadence(question) !== "daily") return "";
+  if (!question) return "";
   const parts: string[] = [];
-  if (question.target === "parent" || question.target === "both") {
-    const pw = resolveQuestionDailyWindow(cycle, question, "parent");
-    if (pw.startTime && pw.endTime) {
-      parts.push(`രക്ഷിതാവ്: ${format12HourTime(pw.startTime)}–${format12HourTime(pw.endTime)}`);
+  if (getQuestionCadence(question) === "daily") {
+    if (question.target === "parent" || question.target === "both") {
+      const pw = resolveQuestionDailyWindow(cycle, question, "parent");
+      if (pw.startTime && pw.endTime) {
+        parts.push(`രക്ഷിതാവ്: ${format12HourTime(pw.startTime)}–${format12HourTime(pw.endTime)}`);
+      }
+    }
+    if (question.target === "teacher" || question.target === "both") {
+      const tw = resolveQuestionDailyWindow(cycle, question, "teacher");
+      if (tw.startTime && tw.endTime) {
+        parts.push(`ഉസ്താദ്: ${format12HourTime(tw.startTime)}–${format12HourTime(tw.endTime)}`);
+      }
     }
   }
-  if (question.target === "teacher" || question.target === "both") {
-    const tw = resolveQuestionDailyWindow(cycle, question, "teacher");
-    if (tw.startTime && tw.endTime) {
-      parts.push(`ഉസ്താദ്: ${format12HourTime(tw.startTime)}–${format12HourTime(tw.endTime)}`);
-    }
+  const specialStr = formatQuestionSpecialSummaryMl(question);
+  if (specialStr) {
+    parts.push(specialStr);
   }
   return parts.join(" · ");
 }
@@ -1552,6 +1663,7 @@ function checkWeeklyWindowOpen(
 export interface TarbiyahAvailabilityEvalOptions {
   backdatedBypassTimeWindow?: boolean;
   targetPeriodKeyOverride?: string;
+  ignoreDateLock?: boolean;
 }
 
 export function evaluateTarbiyahCadenceAvailability(
@@ -1585,6 +1697,24 @@ export function evaluateTarbiyahCadenceAvailability(
   const todayYmd = getLocalPeriodKey("daily", nowDt);
   const currentWeekKey = getLocalPeriodKey("weekly", nowDt);
   const effSide: "parent" | "teacher" = side || "parent";
+  const evalYmd =
+    options?.targetPeriodKeyOverride && /^\d{4}-\d{2}-\d{2}$/.test(options.targetPeriodKeyOverride.trim())
+      ? options.targetPeriodKeyOverride.trim()
+      : todayYmd;
+
+  if (!options?.ignoreDateLock) {
+    const dateLock = evaluateDateLockStatus(cycle, evalYmd, effSide);
+    if (dateLock.isLocked) {
+      return {
+        cadence,
+        bucket,
+        isOpen: false,
+        status: "date_locked",
+        reasonMl: dateLock.reasonMl,
+        windowLabelMl: "സദർ ലോക്ക്",
+      };
+    }
+  }
 
   if (bucket === "daily" && Array.isArray(sched?.skippedDates) && sched.skippedDates.includes(todayYmd)) {
     return {
@@ -1698,6 +1828,76 @@ export function evaluateTarbiyahCadenceAvailability(
         reasonMl: `${shortMl} എൻട്രി സമയപരിധി അവസാനിച്ചു.`,
         windowLabelMl: "സമയം അവസാനിച്ചു",
       };
+    }
+  }
+
+  // Question-level special Start/End Date & Time check (all cadences, including Term)
+  // NOTE: Never include Sadar-only specialWin.labelMl in user-facing reasonMl / windowLabelMl.
+  const specialWin = resolveQuestionSpecialWindow(question, effSide);
+  const resolvedStartBoundary = specialWin?.startAt || effectiveStart;
+  const resolvedEndBoundary = specialWin?.endAt || effectiveEnd;
+
+  if (specialWin && (specialWin.startAt || specialWin.endAt)) {
+    if (isBackdated) {
+      const swStartYmd = extractYmdFromBoundary(specialWin.startAt);
+      const swEndYmd = extractYmdFromBoundary(specialWin.endAt);
+      if (swStartYmd && evalYmd < swStartYmd) {
+        const sDisp = formatBoundaryDateTimeShortMl(specialWin.startAt);
+        return {
+          cadence,
+          bucket,
+          isOpen: false,
+          status: "upcoming",
+          targetCountdown: specialWin.startAt,
+          startDate: resolvedStartBoundary,
+          endDate: resolvedEndBoundary,
+          reasonMl: `ഈ ചോദ്യം ${sDisp} മുതൽ മാത്രമേ തുറക്കൂ.`,
+          windowLabelMl: sDisp || "ഉടൻ തുറക്കും",
+        };
+      }
+      if (swEndYmd && evalYmd > swEndYmd) {
+        const eDisp = formatBoundaryDateTimeShortMl(specialWin.endAt);
+        return {
+          cadence,
+          bucket,
+          isOpen: false,
+          status: "expired",
+          startDate: resolvedStartBoundary,
+          endDate: resolvedEndBoundary,
+          reasonMl: `ഈ ചോദ്യത്തിന്റെ പ്രത്യേക സമയപരിധി (${eDisp}) അവസാനിച്ചു.`,
+          windowLabelMl: "സമയം അവസാനിച്ചു",
+        };
+      }
+    } else {
+      const swStartMs = parseBoundaryMs(specialWin.startAt, false);
+      if (swStartMs !== null && nowMs < swStartMs) {
+        const sDisp = formatBoundaryDateTimeShortMl(specialWin.startAt);
+        return {
+          cadence,
+          bucket,
+          isOpen: false,
+          status: "upcoming",
+          targetCountdown: specialWin.startAt,
+          startDate: resolvedStartBoundary,
+          endDate: resolvedEndBoundary,
+          reasonMl: `ഈ ചോദ്യം ${sDisp} മുതൽ മാത്രമേ തുറക്കൂ.`,
+          windowLabelMl: sDisp || "ഉടൻ തുറക്കും",
+        };
+      }
+      const swEndMs = parseBoundaryMs(specialWin.endAt, true);
+      if (swEndMs !== null && nowMs > swEndMs) {
+        const eDisp = formatBoundaryDateTimeShortMl(specialWin.endAt);
+        return {
+          cadence,
+          bucket,
+          isOpen: false,
+          status: "expired",
+          startDate: resolvedStartBoundary,
+          endDate: resolvedEndBoundary,
+          reasonMl: `ഈ ചോദ്യത്തിന്റെ പ്രത്യേക സമയപരിധി (${eDisp}) അവസാനിച്ചു.`,
+          windowLabelMl: "സമയം അവസാനിച്ചു",
+        };
+      }
     }
   }
 
@@ -1925,11 +2125,18 @@ export function evaluateTarbiyahCadenceAvailability(
     bucket,
     isOpen: true,
     status: "open",
-    targetCountdown: effectiveEnd,
-    startDate: effectiveStart,
-    endDate: effectiveEnd,
-    reasonMl: "നിലവിൽ തുറന്നിരിക്കുന്നു",
-    windowLabelMl: effectiveEnd ? "സജീവം" : "പരിധിയില്ല",
+    targetCountdown: resolvedEndBoundary,
+    startDate: resolvedStartBoundary,
+    endDate: resolvedEndBoundary,
+    reasonMl:
+      specialWin?.startAt || specialWin?.endAt
+        ? `പ്രത്യേക സമയം (${formatBoundaryDateTimeShortMl(specialWin.startAt) || "തുടക്കം"} – ${formatBoundaryDateTimeShortMl(specialWin.endAt) || "അവസാനം"})`
+        : "നിലവിൽ തുറന്നിരിക്കുന്നു",
+    windowLabelMl: specialWin?.endAt
+      ? `${formatBoundaryDateTimeShortMl(specialWin.endAt)} വരെ`
+      : resolvedEndBoundary
+        ? "സജീവം"
+        : "പരിധിയില്ല",
   };
 }
 
@@ -3033,6 +3240,7 @@ export type ParentProgramDayStatus =
   | "today_pending"
   | "completed"
   | "holiday"
+  | "locked"
   | "missed"
   | "upcoming";
 
@@ -3043,6 +3251,8 @@ export interface ParentProgramDayCell extends ProgramDaySlot {
   isPast: boolean;
   isFuture: boolean;
   isHoliday: boolean;
+  isLockedBySadar?: boolean;
+  dateLockScope?: TarbiyahDateLockScope | null;
   hasParentSubmission: boolean;
   dailyAnsweredCount: number;
   dailyTotalCount: number;
@@ -3059,6 +3269,7 @@ export interface ParentProgramCalendarSummary {
   totalDays: number;
   attendedDays: number;
   holidayDays: number;
+  lockedDays?: number;
   missedDays: number;
   upcomingCount: number;
   totalParentPointsSoFar: number;
@@ -3121,6 +3332,7 @@ export function buildParentProgramDayCalendar(
   let runningTeacher = 0;
   let attendedDays = 0;
   let holidayDays = 0;
+  let lockedDays = 0;
   let missedDays = 0;
   let upcomingCount = 0;
 
@@ -3131,6 +3343,8 @@ export function buildParentProgramDayCalendar(
     const isPast = slot.ymd < todayYmd;
     const isFuture = slot.ymd > todayYmd;
     const isHoliday = skippedDates.has(slot.ymd);
+    const dateLock = evaluateDateLockStatus(cycle, slot.ymd, "parent");
+    const isLockedBySadar = dateLock.isLocked;
 
     const parentDayMap = rec?.periodLogs?.parent?.[slot.ymd];
     const hasParentSubmission = Boolean(parentDayMap && Object.keys(parentDayMap).length > 0);
@@ -3169,6 +3383,13 @@ export function buildParentProgramDayCalendar(
     if (isHoliday) {
       status = "holiday";
       holidayDays++;
+    } else if (isLockedBySadar) {
+      lockedDays++;
+      if (hasParentSubmission && !hasMissingDailyQuestions) {
+        status = isToday ? "today_completed" : "completed";
+      } else {
+        status = "locked";
+      }
     } else if (isToday) {
       status = hasParentSubmission && !hasMissingDailyQuestions ? "today_completed" : "today_pending";
     } else if (isFuture) {
@@ -3190,6 +3411,8 @@ export function buildParentProgramDayCalendar(
       isPast,
       isFuture,
       isHoliday,
+      isLockedBySadar,
+      dateLockScope: dateLock.scope,
       hasParentSubmission,
       dailyAnsweredCount,
       dailyTotalCount: dailyParentQs.length,
@@ -3223,6 +3446,7 @@ export function buildParentProgramDayCalendar(
       totalDays: days.length,
       attendedDays,
       holidayDays,
+      lockedDays,
       missedDays,
       upcomingCount,
       totalParentPointsSoFar,
@@ -3246,6 +3470,7 @@ export function getUsthadMissedDaysForStudentRecord(
 
   baseDays.forEach((slot) => {
     if (slot.ymd >= termBounds.todayYmd || skippedDates.has(slot.ymd)) return;
+    if (evaluateDateLockStatus(cycle, slot.ymd, "teacher").isLocked) return;
     const teacherDayMap = rec?.periodLogs?.teacher?.[slot.ymd];
     const answeredCount = teacherDayMap
       ? teacherQuestions.filter((q) => teacherDayMap[q.id] && typeof teacherDayMap[q.id].score === "number").length

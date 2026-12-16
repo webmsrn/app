@@ -350,6 +350,45 @@ export function validateTarbiyahCycleDeadlines(
     }
   }
 
+  // 3b. Per-question special date/time window validation across ALL cadences (Daily, Weekly, Monthly, Term, Custom)
+  activeQs.forEach((q) => {
+    const sw = q.specialWindow;
+    if (!sw || sw.enabled === false) return;
+    const pairs: Array<{ label: string; startAt?: string; endAt?: string }> = [];
+    const hasSideOverride = Boolean(sw.bySide?.parent || sw.bySide?.teacher);
+    if (hasSideOverride) {
+      if (q.target === "parent" || q.target === "both") {
+        const ps = sw.bySide?.parent?.startAt || sw.startAt;
+        const pe = sw.bySide?.parent?.endAt || sw.endAt;
+        if (ps || pe) pairs.push({ label: "രക്ഷിതാവ്", startAt: ps, endAt: pe });
+      }
+      if (q.target === "teacher" || q.target === "both") {
+        const ts = sw.bySide?.teacher?.startAt || sw.startAt;
+        const te = sw.bySide?.teacher?.endAt || sw.endAt;
+        if (ts || te) pairs.push({ label: "ഉസ്താദ്", startAt: ts, endAt: te });
+      }
+    } else if (sw.startAt || sw.endAt) {
+      pairs.push({ label: "പ്രത്യേക സമയം", startAt: sw.startAt, endAt: sw.endAt });
+    }
+
+    pairs.forEach((p) => {
+      if (!p.startAt || !p.endAt) return;
+      const sMs = parseDeadlineTimestampMs(p.startAt);
+      const eMs = parseDeadlineTimestampMs(p.endAt);
+      if (sMs !== null && eMs !== null && eMs <= sMs) {
+        errors.push({
+          field: "questionDailyTime",
+          targetId: `tarbiyah-field-question-${q.id}`,
+          wizardStep: 2,
+          workspaceTab: "questions",
+          fieldLabelMl: `"${q.titleMl}" (${p.label})`,
+          messageMl: "ചോദ്യത്തിന്റെ പ്രത്യേക സമയത്തിൽ അവസാനിക്കുന്ന തീയതി/സമയം തുടങ്ങുന്നതിനേക്കാൾ ശേഷമായിരിക്കണം.",
+          resolutionMl: "ചോദ്യം തിരുത്തി ശരിയായ ആരംഭ/അവസാന തീയതിയും സമയവും നൽകുക.",
+        });
+      }
+    });
+  });
+
   // 4. Context-Aware Weekly Schedule & Per-Week Cards (ONLY when active Weekly questions exist)
   const weekly = cycle.cadenceSchedules?.weekly;
   if (hasWeekly && (!weekly || weekly.enabled !== false)) {

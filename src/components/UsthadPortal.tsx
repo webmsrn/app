@@ -137,6 +137,7 @@ import {
   shiftYmd,
   PartitionedQuestionItem,
   getUsthadMissedDaysForStudentRecord,
+  evaluateDateLockStatus,
 } from "../utils/tarbiyahCadence";
 import {
   downloadElementAsPng,
@@ -1335,8 +1336,12 @@ export default function UsthadPortal({
     () =>
       isBackdatedTarbiyahDate
         ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: clampedTarbiyahDateYmd }
-        : undefined,
+        : { targetPeriodKeyOverride: clampedTarbiyahDateYmd },
     [isBackdatedTarbiyahDate, clampedTarbiyahDateYmd]
+  );
+  const teacherDateLock = useMemo(
+    () => evaluateDateLockStatus(activeTarbiyahCycle || undefined, clampedTarbiyahDateYmd, "teacher"),
+    [activeTarbiyahCycle, clampedTarbiyahDateYmd]
   );
   const isSelectedDateHoliday = Boolean(
     activeTarbiyahCycle?.cadenceSchedules?.daily?.skippedDates?.includes(clampedTarbiyahDateYmd)
@@ -1749,6 +1754,10 @@ export default function UsthadPortal({
   const handleSaveClassTarbiyah = async () => {
     if (isTarbiyahTeacherLocked) {
       showToast("അധ്യാപക തർബിയ്യത്ത് എൻട്രി നിലവിൽ ലോക്ക് ചെയ്തിരിക്കുകയാണ്.", "error");
+      return;
+    }
+    if (teacherDateLock.isLocked) {
+      showToast(teacherDateLock.reasonMl, "error");
       return;
     }
     const targetCycleId = activeTarbiyahCycle?.id;
@@ -3266,7 +3275,7 @@ export default function UsthadPortal({
                   })}
                 </div>
 
-                {tarbiyahSubTab === "entry" && !isTarbiyahTeacherLocked && (
+                {tarbiyahSubTab === "entry" && !isTarbiyahTeacherLocked && !teacherDateLock.isLocked && (
                   <button
                     type="button"
                     disabled={isSavingPatch}
@@ -3368,7 +3377,31 @@ export default function UsthadPortal({
                     </div>
                   </div>
 
-                  {isBackdatedTarbiyahDate && (
+                  {teacherDateLock.isLocked ? (
+                    <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-950 font-bold">
+                      <span className="flex items-center gap-1.5">
+                        <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>
+                          <span className="font-mono tabular-nums">
+                            {formatYmdWithWeekdayMl(clampedTarbiyahDateYmd)}
+                          </span>
+                          {" · "}
+                          {teacherDateLock.reasonMl}
+                        </span>
+                      </span>
+                      {isBackdatedTarbiyahDate && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRequestTarbiyahDateChange(usthadTermBounds.maxEditableYmd)
+                          }
+                          className="min-h-[34px] px-3 rounded-xl bg-white border border-rose-200 text-rose-800 hover:bg-rose-100 text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                        >
+                          ഇന്നത്തേക്ക് മടങ്ങുക
+                        </button>
+                      )}
+                    </div>
+                  ) : isBackdatedTarbiyahDate ? (
                     <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-950 font-bold">
                       <span>
                         കഴിഞ്ഞ തീയതി എൻട്രി / തിരുത്തൽ:{" "}
@@ -3389,7 +3422,7 @@ export default function UsthadPortal({
                         ഇന്നത്തേക്ക് മടങ്ങുക
                       </button>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               )}
             </div>
@@ -3426,7 +3459,7 @@ export default function UsthadPortal({
                       qIdx?: number
                     ) => {
                       const isBonusChecked = Boolean(tarbiyahBonusDraftMap[st.id]?.[q.id]);
-                      const qDisabled = isTarbiyahTeacherLocked || !avail.isOpen;
+                      const qDisabled = isTarbiyahTeacherLocked || teacherDateLock.isLocked || !avail.isOpen;
                       const slotTag = avail.activeSlot?.labelMl ? ` · ${avail.activeSlot.labelMl}` : "";
                       const qMaxPts = computeTarbiyahQuestionMaxPoints(q);
                       const qBonusPts =

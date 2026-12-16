@@ -1555,6 +1555,29 @@ export interface TarbiyahPeriodLogEntry {
   updatedAt: string;
 }
 
+export interface TarbiyahQuestionSpecialSideWindow {
+  startAt?: string; // YYYY-MM-DDTHH:mm
+  endAt?: string;   // YYYY-MM-DDTHH:mm
+}
+
+export interface TarbiyahQuestionSpecialWindow {
+  enabled?: boolean;
+  labelMl?: string; // Visible ONLY to Sadar Usthad
+  startAt?: string; // Shared start date-time (YYYY-MM-DDTHH:mm)
+  endAt?: string;   // Shared end date-time (YYYY-MM-DDTHH:mm)
+  bySide?: {
+    parent?: TarbiyahQuestionSpecialSideWindow;
+    teacher?: TarbiyahQuestionSpecialSideWindow;
+  };
+}
+
+export type TarbiyahDateLockScope = "parent" | "teacher" | "both";
+
+export interface TarbiyahDateLockCutoff {
+  untilYmd: string; // YYYY-MM-DD inclusive
+  role: TarbiyahDateLockScope;
+}
+
 export interface TarbiyahQuestion {
   id: string;
   title: string;
@@ -1570,6 +1593,7 @@ export interface TarbiyahQuestion {
     parent?: TarbiyahDailySideWindow;
     teacher?: TarbiyahDailySideWindow;
   };
+  specialWindow?: TarbiyahQuestionSpecialWindow;
   bonusConfig?: TarbiyahBonusConfig; // Optional bonus sub-action (e.g., Tahiyyatul Masjid +2 pt)
   options?: TarbiyahMcqOption[]; // Custom options for namaz_options, mcq_points, grade_pills, yes_no
   starCount?: number; // For stars: number of stars (1-10)
@@ -1699,6 +1723,8 @@ export interface TarbiyahCadenceSchedule {
   >;
   skippedDates?: string[]; // YYYY-MM-DD holidays excluded from daily pending & max
   skippedWeeks?: string[]; // YYYY-Www weeks excluded from weekly pending & max
+  lockedDates?: Record<string, TarbiyahDateLockScope>; // YYYY-MM-DD -> blocked role(s) ("parent" | "teacher" | "both")
+  dateLockCutoff?: TarbiyahDateLockCutoff; // Bulk cutoff reference applied to lockedDates
   slotPrefixMl?: string; // Custom prefix e.g. "Task", "ആഴ്ച", "ഘട്ടം", "ദിവസം"
   slotLabels?: Record<string, string>; // periodKey -> custom display title e.g. "Task 1"
   slotOverrides?: Record<string, TarbiyahCustomSlotOverride>; // periodKey -> editable dates/times

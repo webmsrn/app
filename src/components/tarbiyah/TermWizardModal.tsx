@@ -46,7 +46,6 @@ import {
   computeProgramPeriodSummary,
   enumerateProgramDays,
   enumerateProgramWeeks,
-  format12HourTime,
   formatQuestionDailySummaryMl,
   formatWeeklyWindowSummaryMl,
   getCadenceLabelMl,
@@ -75,6 +74,13 @@ import {
 } from "./NamazConfigEditor";
 import { TarbiyahSadarNamazGuideModal } from "./TarbiyahSadarNamazGuideModal";
 import { TarbiyahUiStyleSelector } from "./TarbiyahUiStyleSelector";
+import {
+  QuestionSpecialFormState,
+  QuestionSpecialWindowEditor,
+  createEmptyQuestionSpecialFormState,
+  questionToSpecialFormState,
+  validateAndBuildQuestionSpecialPayloads,
+} from "./QuestionSpecialWindowEditor";
 
 interface TermWizardModalProps {
   isOpen: boolean;
@@ -354,11 +360,14 @@ export default function TermWizardModal({
   const [qBonusLabelMl, setQBonusLabelMl] = useState("");
   const [qBonusPoints, setQBonusPoints] = useState(2);
   const [qPinned, setQPinned] = useState(false);
-  const [qParentStartTime, setQParentStartTime] = useState<string>(parentDailyStartTime);
-  const [qParentEndTime, setQParentEndTime] = useState<string>(parentDailyEndTime);
-  const [qTeacherStartTime, setQTeacherStartTime] = useState<string>(teacherDailyStartTime);
-  const [qTeacherEndTime, setQTeacherEndTime] = useState<string>(teacherDailyEndTime);
-  const [showCustomQuestionTime, setShowCustomQuestionTime] = useState<boolean>(false);
+  const [qSpecialForm, setQSpecialForm] = useState<QuestionSpecialFormState>(() =>
+    createEmptyQuestionSpecialFormState({
+      parentStart: parentDailyStartTime,
+      parentEnd: parentDailyEndTime,
+      teacherStart: teacherDailyStartTime,
+      teacherEnd: teacherDailyEndTime,
+    })
+  );
   const [questionTimeError, setQuestionTimeError] = useState<string | null>(null);
 
   // Weekly Category Schedule (Role-Gated Defaults + Per-Week Card Overrides)
@@ -626,6 +635,8 @@ export default function TermWizardModal({
               : {}),
           ...(dailySlotPrefixMl ? { slotPrefixMl: dailySlotPrefixMl } : {}),
           ...(skippedDates.length > 0 ? { skippedDates } : {}),
+          ...(seedDaily?.lockedDates ? { lockedDates: seedDaily.lockedDates } : {}),
+          ...(seedDaily?.dateLockCutoff ? { dateLockCutoff: seedDaily.dateLockCutoff } : {}),
         },
         weekly: {
           enabled: weeklyEnabled,
@@ -851,11 +862,7 @@ export default function TermWizardModal({
     setParentDailyEndTime("");
     setTeacherDailyStartTime("");
     setTeacherDailyEndTime("");
-    setQParentStartTime("");
-    setQParentEndTime("");
-    setQTeacherStartTime("");
-    setQTeacherEndTime("");
-    setShowCustomQuestionTime(false);
+    setQSpecialForm(createEmptyQuestionSpecialFormState());
     setQuestionTimeError(null);
     setSkippedDates([]);
     setDailySlotPrefixMl("");
@@ -963,11 +970,14 @@ export default function TermWizardModal({
     setQBonusLabelMl("");
     setQBonusPoints(2);
     setQPinned(false);
-    setQParentStartTime(overrideDefaults?.pStart ?? parentDailyStartTime);
-    setQParentEndTime(overrideDefaults?.pEnd ?? parentDailyEndTime);
-    setQTeacherStartTime(overrideDefaults?.tStart ?? teacherDailyStartTime);
-    setQTeacherEndTime(overrideDefaults?.tEnd ?? teacherDailyEndTime);
-    setShowCustomQuestionTime(false);
+    setQSpecialForm(
+      createEmptyQuestionSpecialFormState({
+        parentStart: overrideDefaults?.pStart ?? parentDailyStartTime,
+        parentEnd: overrideDefaults?.pEnd ?? parentDailyEndTime,
+        teacherStart: overrideDefaults?.tStart ?? teacherDailyStartTime,
+        teacherEnd: overrideDefaults?.tEnd ?? teacherDailyEndTime,
+      })
+    );
     setQuestionTimeError(null);
   };
 
@@ -978,10 +988,13 @@ export default function TermWizardModal({
       const nextB = getQuestionCadenceBucket({ cadence: defs.cadence, intervalDays: defs.intervalDays });
       setQCadenceBucket(nextB);
       if (nextB === "daily") {
-        if (!qParentStartTime && parentDailyStartTime) setQParentStartTime(parentDailyStartTime);
-        if (!qParentEndTime && parentDailyEndTime) setQParentEndTime(parentDailyEndTime);
-        if (!qTeacherStartTime && teacherDailyStartTime) setQTeacherStartTime(teacherDailyStartTime);
-        if (!qTeacherEndTime && teacherDailyEndTime) setQTeacherEndTime(teacherDailyEndTime);
+        setQSpecialForm((prev) => ({
+          ...prev,
+          parentDailyStartTime: prev.parentDailyStartTime || parentDailyStartTime,
+          parentDailyEndTime: prev.parentDailyEndTime || parentDailyEndTime,
+          teacherDailyStartTime: prev.teacherDailyStartTime || teacherDailyStartTime,
+          teacherDailyEndTime: prev.teacherDailyEndTime || teacherDailyEndTime,
+        }));
       }
     }
     if (defs.maxPoints !== undefined) setQMaxPoints(defs.maxPoints);
@@ -999,38 +1012,10 @@ export default function TermWizardModal({
       return;
     }
 
-    const dailyTimeBySide: TarbiyahQuestion["dailyTimeBySide"] = {};
-    if (qCadenceBucket === "daily" && showCustomQuestionTime) {
-      if (qTarget === "parent" || qTarget === "both") {
-        const ps = qParentStartTime.trim();
-        const pe = qParentEndTime.trim();
-        if ((ps && !pe) || (!ps && pe)) {
-          setQuestionTimeError("രക്ഷിതാവിന്റെ പ്രത്യേക സമയത്തിൽ തുടക്കവും അവസാനവും രണ്ടും നൽകുക.");
-          return;
-        }
-        if (ps && pe && ps === pe) {
-          setQuestionTimeError("രക്ഷിതാവിന്റെ ആരംഭ സമയവും അവസാന സമയവും ഒന്നാകാൻ പാടില്ല.");
-          return;
-        }
-        if (ps && pe) {
-          dailyTimeBySide.parent = { startTime: ps, endTime: pe };
-        }
-      }
-      if (qTarget === "teacher" || qTarget === "both") {
-        const ts = qTeacherStartTime.trim();
-        const te = qTeacherEndTime.trim();
-        if ((ts && !te) || (!ts && te)) {
-          setQuestionTimeError("ഉസ്താദിന്റെ പ്രത്യേക സമയത്തിൽ തുടക്കവും അവസാനവും രണ്ടും നൽകുക.");
-          return;
-        }
-        if (ts && te && ts === te) {
-          setQuestionTimeError("ഉസ്താദിന്റെ ആരംഭ സമയവും അവസാന സമയവും ഒന്നാകാൻ പാടില്ല.");
-          return;
-        }
-        if (ts && te) {
-          dailyTimeBySide.teacher = { startTime: ts, endTime: te };
-        }
-      }
+    const specialRes = validateAndBuildQuestionSpecialPayloads(qSpecialForm, qTarget, qCadenceBucket);
+    if (specialRes.error) {
+      setQuestionTimeError(specialRes.error);
+      return;
     }
 
     setQuestionTimeError(null);
@@ -1093,7 +1078,6 @@ export default function TermWizardModal({
               ? Math.max(...effectiveQOptions.map((o) => Number(o.points) || 0), 1)
               : Math.max(1, Number(qMaxPoints) || 5);
 
-    const hasDailySideOverride = Boolean(dailyTimeBySide.parent || dailyTimeBySide.teacher);
     const prevQ = editingQId ? questions.find((x) => x.id === editingQId) : undefined;
 
     const cadFields = bucketToQuestionCadenceFields(qCadenceBucket);
@@ -1106,7 +1090,8 @@ export default function TermWizardModal({
       cadence: cadFields.cadence,
       ...(cadFields.intervalDays ? { intervalDays: cadFields.intervalDays } : {}),
       ...(prevQ?.category ? { category: prevQ.category } : {}),
-      ...(hasDailySideOverride ? { dailyTimeBySide } : {}),
+      ...(specialRes.dailyTimeBySide ? { dailyTimeBySide: specialRes.dailyTimeBySide } : {}),
+      ...(specialRes.specialWindow ? { specialWindow: specialRes.specialWindow } : {}),
       answerType: qAnswerType,
       maxPoints: computedMax,
       pinned: qPinned,
@@ -1170,12 +1155,15 @@ export default function TermWizardModal({
     setQBonusLabelMl(q.bonusConfig?.labelMl || "");
     setQBonusPoints(q.bonusConfig?.points || 2);
     setQPinned(Boolean(q.pinned));
-    setShowCustomQuestionTime(hasOverride);
+    setQSpecialForm(
+      questionToSpecialFormState(q, {
+        parentStart: pw?.startTime || parentDailyStartTime || "",
+        parentEnd: pw?.endTime || parentDailyEndTime || "",
+        teacherStart: tw?.startTime || teacherDailyStartTime || "",
+        teacherEnd: tw?.endTime || teacherDailyEndTime || "",
+      })
+    );
     setQuestionTimeError(null);
-    setQParentStartTime(pw?.startTime || parentDailyStartTime || "");
-    setQParentEndTime(pw?.endTime || parentDailyEndTime || "");
-    setQTeacherStartTime(tw?.startTime || teacherDailyStartTime || "");
-    setQTeacherEndTime(tw?.endTime || teacherDailyEndTime || "");
   };
 
   const moveQuestion = (idx: number, dir: -1 | 1) => {
@@ -1310,6 +1298,8 @@ export default function TermWizardModal({
             : {}),
         ...(dailySlotPrefixMl.trim() ? { slotPrefixMl: dailySlotPrefixMl.trim() } : {}),
         ...(cadenceRoleFlags.hasAnyDaily && skippedDates.length > 0 ? { skippedDates } : {}),
+        ...(seedDaily?.lockedDates ? { lockedDates: seedDaily.lockedDates } : {}),
+        ...(seedDaily?.dateLockCutoff ? { dateLockCutoff: seedDaily.dateLockCutoff } : {}),
       },
       weekly: {
         enabled: cadenceRoleFlags.hasWeekly ? weeklyEnabled : true,
@@ -1701,10 +1691,13 @@ export default function TermWizardModal({
                         const nextBucket = e.target.value as TarbiyahCadenceBucketKey;
                         setQCadenceBucket(nextBucket);
                         if (nextBucket === "daily") {
-                          if (!qParentStartTime && parentDailyStartTime) setQParentStartTime(parentDailyStartTime);
-                          if (!qParentEndTime && parentDailyEndTime) setQParentEndTime(parentDailyEndTime);
-                          if (!qTeacherStartTime && teacherDailyStartTime) setQTeacherStartTime(teacherDailyStartTime);
-                          if (!qTeacherEndTime && teacherDailyEndTime) setQTeacherEndTime(teacherDailyEndTime);
+                          setQSpecialForm((prev) => ({
+                            ...prev,
+                            parentDailyStartTime: prev.parentDailyStartTime || parentDailyStartTime,
+                            parentDailyEndTime: prev.parentDailyEndTime || parentDailyEndTime,
+                            teacherDailyStartTime: prev.teacherDailyStartTime || teacherDailyStartTime,
+                            teacherDailyEndTime: prev.teacherDailyEndTime || teacherDailyEndTime,
+                          }));
                         }
                       }}
                       className={`w-full min-h-[44px] px-2.5 rounded-xl border text-xs font-bold ${inputCls}`}
@@ -1735,120 +1728,22 @@ export default function TermWizardModal({
                   </div>
                 </div>
 
-                {/* Optional Daily Custom Time Override (Schedule is configured centrally in Step 3) */}
-                {qCadenceBucket === "daily" && (
-                  <div className={`p-3 rounded-xl border space-y-2.5 ${sectionBg}`}>
-                    <label className="flex items-start sm:items-center justify-between gap-2 cursor-pointer">
-                      <div className="flex items-center gap-2 text-xs font-bold">
-                        <input
-                          type="checkbox"
-                          checked={showCustomQuestionTime}
-                          onChange={(e) => {
-                            const next = e.target.checked;
-                            setShowCustomQuestionTime(next);
-                            setQuestionTimeError(null);
-                            if (next) {
-                              if (!qParentStartTime && parentDailyStartTime) setQParentStartTime(parentDailyStartTime);
-                              if (!qParentEndTime && parentDailyEndTime) setQParentEndTime(parentDailyEndTime);
-                              if (!qTeacherStartTime && teacherDailyStartTime) setQTeacherStartTime(teacherDailyStartTime);
-                              if (!qTeacherEndTime && teacherDailyEndTime) setQTeacherEndTime(teacherDailyEndTime);
-                            }
-                          }}
-                          className="w-4 h-4 accent-emerald-600 shrink-0"
-                        />
-                        <span>ഈ ചോദ്യത്തിന് മാത്രം പ്രത്യേക സമയം നൽകണോ? (ഓപ്ഷണൽ)</span>
-                      </div>
-                      <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 shrink-0">
-                        {showCustomQuestionTime ? "പ്രത്യേക സമയം" : "ഡിഫോൾട്ട് സമയം"}
-                      </span>
-                    </label>
-
-                    {!showCustomQuestionTime ? (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-6">
-                        പ്രതിദിന ഡിഫോൾട്ട് സമയം ഘട്ടം 3-ൽ ('പൂർത്തിയാക്കൽ') ക്രമീകരിക്കാം. വ്യത്യസ്ത സമയം വേണമെങ്കിൽ മാത്രം മുകളിൽ ടിക്ക് ചെയ്യുക.
-                      </p>
-                    ) : (
-                      <div className="space-y-2.5 pt-1">
-                        <div className={`grid grid-cols-1 ${qTarget === "both" ? "sm:grid-cols-2" : ""} gap-3`}>
-                          {(qTarget === "parent" || qTarget === "both") && (
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <label className="text-[11px] font-bold">രക്ഷിതാവിന്റെ സമയം</label>
-                                {parentDailyStartTime && parentDailyEndTime && (
-                                  <span className="text-[10px] text-slate-500 font-mono">
-                                    ഡിഫോൾട്ട്: {format12HourTime(parentDailyStartTime)}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <input
-                                  type="time"
-                                  value={qParentStartTime}
-                                  onChange={(e) => {
-                                    setQParentStartTime(e.target.value);
-                                    setQuestionTimeError(null);
-                                  }}
-                                  aria-label="രക്ഷിതാവിന്റെ ആരംഭ സമയം"
-                                  className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
-                                />
-                                <input
-                                  type="time"
-                                  value={qParentEndTime}
-                                  onChange={(e) => {
-                                    setQParentEndTime(e.target.value);
-                                    setQuestionTimeError(null);
-                                  }}
-                                  aria-label="രക്ഷിതാവിന്റെ അവസാന സമയം"
-                                  className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          {(qTarget === "teacher" || qTarget === "both") && (
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <label className="text-[11px] font-bold">ഉസ്താദിന്റെ സമയം</label>
-                                {teacherDailyStartTime && teacherDailyEndTime && (
-                                  <span className="text-[10px] text-slate-500 font-mono">
-                                    ഡിഫോൾട്ട്: {format12HourTime(teacherDailyStartTime)}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="grid grid-cols-2 gap-2">
-                                <input
-                                  type="time"
-                                  value={qTeacherStartTime}
-                                  onChange={(e) => {
-                                    setQTeacherStartTime(e.target.value);
-                                    setQuestionTimeError(null);
-                                  }}
-                                  aria-label="ഉസ്താദിന്റെ ആരംഭ സമയം"
-                                  className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
-                                />
-                                <input
-                                  type="time"
-                                  value={qTeacherEndTime}
-                                  onChange={(e) => {
-                                    setQTeacherEndTime(e.target.value);
-                                    setQuestionTimeError(null);
-                                  }}
-                                  aria-label="ഉസ്താദിന്റെ അവസാന സമയം"
-                                  className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        {questionTimeError && (
-                          <div className="p-2.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-[11px] font-bold text-rose-700 dark:text-rose-300">
-                            {questionTimeError}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
+                {/* Universal Question Special Date-Time & Label (ALL cadences, including Term) */}
+                <QuestionSpecialWindowEditor
+                  cadenceBucket={qCadenceBucket}
+                  target={qTarget}
+                  value={qSpecialForm}
+                  onChange={setQSpecialForm}
+                  defaultDailyTimes={{
+                    parentStart: parentDailyStartTime,
+                    parentEnd: parentDailyEndTime,
+                    teacherStart: teacherDailyStartTime,
+                    teacherEnd: teacherDailyEndTime,
+                  }}
+                  errorMsg={questionTimeError}
+                  onClearError={() => setQuestionTimeError(null)}
+                  themeDark={themeDark}
+                />
 
                 {(qCadenceBucket === "weekly" || isCustomIntervalBucket(qCadenceBucket)) && (
                   <div className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold text-emerald-700 dark:text-emerald-300 ${sectionBg}`}>
@@ -2189,8 +2084,8 @@ export default function TermWizardModal({
                               const v = e.target.value;
                               const prev = parentDailyStartTime;
                               setParentDailyStartTime(v);
-                              if (!editingQId && (!qParentStartTime || qParentStartTime === prev)) {
-                                setQParentStartTime(v);
+                              if (!editingQId && (!qSpecialForm.parentDailyStartTime || qSpecialForm.parentDailyStartTime === prev)) {
+                                setQSpecialForm((f) => ({ ...f, parentDailyStartTime: v }));
                               }
                             }}
                             className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
@@ -2202,8 +2097,8 @@ export default function TermWizardModal({
                               const v = e.target.value;
                               const prev = parentDailyEndTime;
                               setParentDailyEndTime(v);
-                              if (!editingQId && (!qParentEndTime || qParentEndTime === prev)) {
-                                setQParentEndTime(v);
+                              if (!editingQId && (!qSpecialForm.parentDailyEndTime || qSpecialForm.parentDailyEndTime === prev)) {
+                                setQSpecialForm((f) => ({ ...f, parentDailyEndTime: v }));
                               }
                             }}
                             className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
@@ -2227,8 +2122,8 @@ export default function TermWizardModal({
                               const v = e.target.value;
                               const prev = teacherDailyStartTime;
                               setTeacherDailyStartTime(v);
-                              if (!editingQId && (!qTeacherStartTime || qTeacherStartTime === prev)) {
-                                setQTeacherStartTime(v);
+                              if (!editingQId && (!qSpecialForm.teacherDailyStartTime || qSpecialForm.teacherDailyStartTime === prev)) {
+                                setQSpecialForm((f) => ({ ...f, teacherDailyStartTime: v }));
                               }
                             }}
                             className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
@@ -2240,8 +2135,8 @@ export default function TermWizardModal({
                               const v = e.target.value;
                               const prev = teacherDailyEndTime;
                               setTeacherDailyEndTime(v);
-                              if (!editingQId && (!qTeacherEndTime || qTeacherEndTime === prev)) {
-                                setQTeacherEndTime(v);
+                              if (!editingQId && (!qSpecialForm.teacherDailyEndTime || qSpecialForm.teacherDailyEndTime === prev)) {
+                                setQSpecialForm((f) => ({ ...f, teacherDailyEndTime: v }));
                               }
                             }}
                             className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
