@@ -543,7 +543,6 @@ export function doesDobMatch(studentDob?: string, enteredInput?: string): boolea
   const eParts = parseDobParts(eRaw);
 
   if (sParts && eParts) {
-    // Match exact year + month + day (or swapped day/month if CSV had MM/DD/YYYY)
     if (
       sParts.year === eParts.year &&
       ((sParts.month === eParts.month && sParts.day === eParts.day) ||
@@ -551,13 +550,35 @@ export function doesDobMatch(studentDob?: string, enteredInput?: string): boolea
     ) {
       return true;
     }
-    return false;
   }
 
   const sDigits = sRaw.replace(/\D/g, "");
   const eDigits = eRaw.replace(/\D/g, "");
-  if (sDigits.length >= 6 && eDigits.length >= 6 && sDigits === eDigits) {
-    return true;
+  if (sDigits && eDigits && sDigits === eDigits) return true;
+
+  const getDobVariations = (digits: string): string[] => {
+    const vars: string[] = [digits];
+    if (digits.length === 8) {
+      const y1 = digits.slice(0, 4);
+      const m1 = digits.slice(4, 6);
+      const d1 = digits.slice(6, 8);
+      vars.push(`${y1}${m1}${d1}`);
+      vars.push(`${d1}${m1}${y1}`);
+      const d2 = digits.slice(0, 2);
+      const m2 = digits.slice(2, 4);
+      const y2 = digits.slice(4, 8);
+      vars.push(`${y2}${m2}${d2}`);
+      vars.push(`${d2}${m2}${y2}`);
+    }
+    return vars;
+  };
+
+  const sVars = getDobVariations(sDigits);
+  const eVars = getDobVariations(eDigits);
+  for (const sv of sVars) {
+    for (const ev of eVars) {
+      if (sv === ev && sv.length >= 6) return true;
+    }
   }
 
   return false;
