@@ -73,10 +73,6 @@ export default function ParentPortalShareModal({
   const [includePinInMsg, setIncludePinInMsg] = useState<boolean>(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [copiedType, setCopiedType] = useState<"url" | "msg" | null>(null);
-  const [pendingAction, setPendingAction] = useState<null | {
-    type: "copy_url" | "copy_msg" | "whatsapp" | "download_qr";
-    label: string;
-  }>(null);
   const [isPublishingSnapshot, setIsPublishingSnapshot] = useState<boolean>(false);
 
   useEffect(() => {
@@ -93,7 +89,6 @@ export default function ParentPortalShareModal({
       setSelectedStudentId("");
       setIncludePinInMsg(false);
     }
-    setPendingAction(null);
     setCopiedType(null);
   }, [isOpen, initialScope, initialClass, initialDivision, initialStudent]);
 
@@ -241,27 +236,28 @@ export default function ParentPortalShareModal({
 
   if (!isOpen) return null;
 
-  const executeConfirmedAction = async () => {
-    if (!pendingAction) return;
+  const handleExecuteAction = async (
+    actionType: "copy_url" | "copy_msg" | "whatsapp" | "download_qr"
+  ) => {
     setIsPublishingSnapshot(true);
     try {
       if (onEnsureSnapshotPublished) {
         await onEnsureSnapshotPublished();
       }
-      if (pendingAction.type === "copy_url") {
+      if (actionType === "copy_url") {
         await navigator.clipboard.writeText(generatedUrl);
         setCopiedType("url");
         setTimeout(() => setCopiedType(null), 2500);
-      } else if (pendingAction.type === "copy_msg") {
+      } else if (actionType === "copy_msg") {
         await navigator.clipboard.writeText(whatsappMessage);
         setCopiedType("msg");
         setTimeout(() => setCopiedType(null), 2500);
-      } else if (pendingAction.type === "download_qr" && qrDataUrl) {
+      } else if (actionType === "download_qr" && qrDataUrl) {
         const a = document.createElement("a");
         a.href = qrDataUrl;
         a.download = `${(madrasaName || "madrasa").replace(/\s+/g, "_")}_parent_portal_qr.png`;
         a.click();
-      } else if (pendingAction.type === "whatsapp") {
+      } else if (actionType === "whatsapp") {
         const cleanPhone =
           scope === "student" && targetStudent?.phone
             ? targetStudent.phone.replace(/\D/g, "")
@@ -280,7 +276,6 @@ export default function ParentPortalShareModal({
       }
     } finally {
       setIsPublishingSnapshot(false);
-      setPendingAction(null);
     }
   };
 
@@ -480,17 +475,12 @@ export default function ParentPortalShareModal({
               )}
               <button
                 type="button"
-                disabled={!qrDataUrl}
-                onClick={() =>
-                  setPendingAction({
-                    type: "download_qr",
-                    label: "QR കോഡ് ചിത്രം ഡൗൺലോഡ് ചെയ്യുക",
-                  })
-                }
-                className="min-h-[36px] px-3 rounded-lg bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                disabled={!qrDataUrl || isPublishingSnapshot}
+                onClick={() => void handleExecuteAction("download_qr")}
+                className="min-h-[36px] px-3 rounded-lg bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>QR സേവ്</span>
+                <span>{isPublishingSnapshot ? "പ്രോസസ്സിംഗ്..." : "QR സേവ്"}</span>
               </button>
             </div>
 
@@ -526,55 +516,16 @@ export default function ParentPortalShareModal({
             </div>
           </div>
 
-          {/* Inline Confirmation Prompt Step */}
-          {pendingAction && (
-            <div className="p-4 rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/50 dark:border-amber-700 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1 text-xs">
-                  <p className="font-extrabold text-amber-950 dark:text-amber-200">
-                    ഷെയർ കൺഫർമേഷൻ: "{pendingAction.label}"
-                  </p>
-                  <p className="text-amber-900/90 dark:text-amber-300/90 leading-relaxed">
-                    {scope === "student" && includePinInMsg
-                      ? `മുന്നറിയിപ്പ്: ഈ സന്ദേശത്തിൽ കുട്ടിയുടെ (${targetStudent?.name}) രഹസ്യ PIN കൂടി ഉൾപ്പെടുത്തിയിട്ടുണ്ട്. ശരിയായ രക്ഷിതാവിന് തന്നെയാണ് അയക്കുന്നതെന്ന് ഉറപ്പാക്കുക.`
-                      : "പോർട്ടൽ ലിങ്ക് പബ്ലിഷ് ചെയ്ത് തിരഞ്ഞെടുത്ത വിവരങ്ങൾ ഷെയർ ചെയ്യാൻ ഉറപ്പാണോ?"}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPendingAction(null)}
-                  className="min-h-[40px] px-4 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                >
-                  റദ്ദാക്കുക
-                </button>
-                <button
-                  type="button"
-                  disabled={isPublishingSnapshot}
-                  onClick={executeConfirmedAction}
-                  className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>{isPublishingSnapshot ? "സിങ്ക് ചെയ്യുന്നു..." : "ഉറപ്പാണ്, തുടരുക"}</span>
-                </button>
-              </div>
-            </div>
-          )}
+
         </div>
 
         {/* Sticky Footer Action Buttons */}
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 shrink-0">
           <button
             type="button"
-            onClick={() =>
-              setPendingAction({
-                type: "copy_url",
-                label: "പോർട്ടൽ ലിങ്ക് മാത്രം കോപ്പി ചെയ്യുക",
-              })
-            }
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
+            disabled={isPublishingSnapshot}
+            onClick={() => void handleExecuteAction("copy_url")}
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
           >
             {copiedType === "url" ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
             <span>{copiedType === "url" ? "ലിങ്ക് കോപ്പി ചെയ്തു" : "ലിങ്ക് കോപ്പി"}</span>
@@ -582,13 +533,9 @@ export default function ParentPortalShareModal({
 
           <button
             type="button"
-            onClick={() =>
-              setPendingAction({
-                type: "copy_msg",
-                label: "പൂർണ്ണ സന്ദേശം കോപ്പി ചെയ്യുക",
-              })
-            }
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
+            disabled={isPublishingSnapshot}
+            onClick={() => void handleExecuteAction("copy_msg")}
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
           >
             {copiedType === "msg" ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
             <span>{copiedType === "msg" ? "സന്ദേശം കോപ്പി ചെയ്തു" : "സന്ദേശം കോപ്പി"}</span>
@@ -596,19 +543,12 @@ export default function ParentPortalShareModal({
 
           <button
             type="button"
-            onClick={() =>
-              setPendingAction({
-                type: "whatsapp",
-                label:
-                  scope === "student" && targetStudent?.phone
-                    ? `${targetStudent.name}-ന്റെ രക്ഷിതാവിന് വാട്സ്ആപ്പിൽ അയക്കുക`
-                    : "വാട്സ്ആപ്പിലേക്ക് ഷെയർ ചെയ്യുക",
-              })
-            }
-            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs"
+            disabled={isPublishingSnapshot}
+            onClick={() => void handleExecuteAction("whatsapp")}
+            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>WhatsApp-ൽ അയക്കുക</span>
+            <span>{isPublishingSnapshot ? "പ്രോസസ്സിംഗ്..." : "WhatsApp-ൽ അയക്കുക"}</span>
           </button>
         </div>
       </div>

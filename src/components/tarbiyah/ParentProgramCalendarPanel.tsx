@@ -544,6 +544,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                             widgetKey: `preview_${selectedDay.ymd}_${item.question.id}`,
                             hidePoints,
                             initialCompleted: item.parentSubmitted,
+                            selectedChecklist: item.parentSelectedChecklist,
                           }
                         )}
                         {item.question.answerType !== "namaz_options" && (

@@ -277,6 +277,9 @@ export function computeQuestionBaseMaxPoints(q: TarbiyahQuestion): number {
   if (q.answerType === "namaz_options") {
     return computeTarbiyahNamazBreakdown(q.namazConfig, q.options, q.maxPoints).total;
   }
+  if (q.answerType === "checklist_points" && Array.isArray(q.options) && q.options.length > 0) {
+    return q.options.reduce((s, o) => s + Math.max(0, Number(o.points) || 0), 0);
+  }
   if (
     (q.answerType === "mcq_points" || q.answerType === "grade_pills" || q.answerType === "yes_no") &&
     Array.isArray(q.options) &&
@@ -888,6 +891,7 @@ export function mergeSidePeriodSubmission(params: {
   side: "parent" | "teacher";
   periodBaseScores: Record<string, number>;
   periodBonusChecked: Record<string, boolean>;
+  periodChecklistSelections?: Record<string, string[]>;
   studentMeta: {
     studentId: string;
     studentName: string;
@@ -911,6 +915,7 @@ export function mergeSidePeriodSubmission(params: {
     side,
     periodBaseScores,
     periodBonusChecked,
+    periodChecklistSelections,
     studentMeta,
     evaluatorName,
     cadenceFilter,
@@ -936,6 +941,9 @@ export function mergeSidePeriodSubmission(params: {
   const nextBonusScores: Record<string, number> = {
     ...(side === "parent" ? existingRec?.parentBonusScores : existingRec?.teacherBonusScores),
   };
+  const nextChecklistSelections: Record<string, string[]> = {
+    ...(side === "parent" ? existingRec?.parentChecklistSelections : existingRec?.teacherChecklistSelections),
+  };
 
   let touchedParentTerm = false;
 
@@ -955,6 +963,7 @@ export function mergeSidePeriodSubmission(params: {
     const baseScore = Number(periodBaseScores[q.id] ?? 0) || 0;
     const bonusPts =
       q.bonusConfig?.enabled && periodBonusChecked[q.id] ? Number(q.bonusConfig.points) || 0 : 0;
+    const incomingChecklist = periodChecklistSelections?.[q.id];
 
     if (isPeriodicBucket(bucket)) {
       const cleanOverridePk = typeof targetPeriodKeyOverride === "string" ? targetPeriodKeyOverride.trim() : "";
@@ -962,12 +971,15 @@ export function mergeSidePeriodSubmission(params: {
         cleanOverridePk && doesPeriodKeyMatchBucket(bucket, cleanOverridePk)
           ? cleanOverridePk
           : resolveActivePeriodKeyForQuestion(params.cycle, q, side, safeNowMs);
-      if (hasIncomingScore || periodBonusChecked[q.id] !== undefined) {
+      const prevEntry = nextSidePeriodLogs[pk]?.[q.id];
+      if (hasIncomingScore || periodBonusChecked[q.id] !== undefined || incomingChecklist !== undefined) {
+        const resolvedChecklist = incomingChecklist !== undefined ? incomingChecklist : prevEntry?.selectedChecklist;
         nextSidePeriodLogs[pk] = {
           ...(nextSidePeriodLogs[pk] || {}),
           [q.id]: {
-            score: baseScore,
-            bonusScore: bonusPts,
+            score: hasIncomingScore ? baseScore : (Number(prevEntry?.score) || 0),
+            bonusScore: periodBonusChecked[q.id] !== undefined ? bonusPts : (Number(prevEntry?.bonusScore) || 0),
+            ...(resolvedChecklist ? { selectedChecklist: resolvedChecklist } : {}),
             updatedAt: nowIso,
           },
         };
@@ -999,6 +1011,9 @@ export function mergeSidePeriodSubmission(params: {
       }
       if (q.bonusConfig?.enabled && periodBonusChecked[q.id] !== undefined) {
         nextBonusScores[q.id] = bonusPts;
+      }
+      if (incomingChecklist !== undefined) {
+        nextChecklistSelections[q.id] = incomingChecklist;
       }
     }
   });
@@ -1095,6 +1110,11 @@ export function mergeSidePeriodSubmission(params: {
     parentBonusScores: finalParentBonus,
     teacherScores: finalTeacherScores,
     teacherBonusScores: finalTeacherBonus,
+    ...(Object.keys(nextChecklistSelections).length > 0
+      ? side === "parent"
+        ? { parentChecklistSelections: nextChecklistSelections }
+        : { teacherChecklistSelections: nextChecklistSelections }
+      : {}),
     periodLogs: {
       ...(parentPeriodLogs ? { parent: parentPeriodLogs } : {}),
       ...(teacherPeriodLogs ? { teacher: teacherPeriodLogs } : {}),
@@ -3245,6 +3265,7 @@ export interface ParentDayInactiveQuestionItem {
   isHolidayOrSkipped: boolean;
   parentSubmitted: boolean;
   parentScore: number | null;
+  parentSelectedChecklist?: string[];
   parentMax: number;
   bonusChecked: boolean;
   teacherScore: number | null;
@@ -3360,6 +3381,7 @@ export function buildParentDayInactivePreviewQuestions(
 
     let parentSubmitted = false;
     let parentScore: number | null = null;
+    let parentSelectedChecklist: string[] | undefined = undefined;
     let bonusChecked = false;
 
     if (isPeriodicBucket(bucket)) {
@@ -3367,12 +3389,16 @@ export function buildParentDayInactivePreviewQuestions(
       if (pEntry) {
         parentSubmitted = true;
         parentScore = Number(((Number(pEntry.score) || 0) + (Number(pEntry.bonusScore) || 0)).toFixed(2));
+        parentSelectedChecklist = Array.isArray(pEntry.selectedChecklist) ? pEntry.selectedChecklist : undefined;
         bonusChecked = (Number(pEntry.bonusScore) || 0) > 0;
       }
     } else if (typeof rec?.parentScores?.[q.id] === "number") {
       parentSubmitted = true;
       const bVal = Number(rec?.parentBonusScores?.[q.id]) || 0;
       parentScore = Number(((Number(rec.parentScores[q.id]) || 0) + bVal).toFixed(2));
+      parentSelectedChecklist = Array.isArray(rec?.parentChecklistSelections?.[q.id])
+        ? rec.parentChecklistSelections[q.id]
+        : undefined;
       bonusChecked = bVal > 0;
     }
 
@@ -3398,6 +3424,7 @@ export function buildParentDayInactivePreviewQuestions(
       isHolidayOrSkipped,
       parentSubmitted,
       parentScore,
+      parentSelectedChecklist,
       parentMax,
       bonusChecked,
       teacherScore,

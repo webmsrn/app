@@ -1,6 +1,9 @@
 import React, { useMemo, useState } from "react";
 import {
+  CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   MessageCircle,
   Unlock,
@@ -23,8 +26,13 @@ import {
 } from "../../utils/tarbiyahEngine";
 import {
   ALL_TARBIYAH_CADENCE_BUCKETS,
+  TarbiyahAvailabilityEvalOptions,
+  formatYmdWithWeekdayMl,
   hasPendingQuestionsInActivePeriod,
   isCustomIntervalBucket,
+  resolveCycleTermDateBounds,
+  shiftYmd,
+  ymdToMiddayIstMs,
 } from "../../utils/tarbiyahCadence";
 import { buildParentPortalUrl } from "../../utils/centralHubSync";
 
@@ -51,10 +59,34 @@ export default function SadarRemindersStaffTab({
   onJumpToEntry,
   themeDark = false,
 }: SadarRemindersStaffTabProps) {
-  const matrix = useMemo(() => computeClassProgressMatrix(cycle, students), [cycle, students]);
+  const termBounds = useMemo(() => resolveCycleTermDateBounds(cycle, "teacher"), [cycle]);
+  const [selectedDateYmd, setSelectedDateYmd] = useState<string>(() => termBounds.maxEditableYmd);
+  const clampedDateYmd = useMemo(() => {
+    let d = selectedDateYmd || termBounds.maxEditableYmd;
+    if (d < termBounds.startYmd) d = termBounds.startYmd;
+    if (d > termBounds.maxEditableYmd) d = termBounds.maxEditableYmd;
+    return d;
+  }, [selectedDateYmd, termBounds.startYmd, termBounds.maxEditableYmd]);
+  const isBackdatedDate = clampedDateYmd < termBounds.maxEditableYmd;
+  const evalMs = useMemo(
+    () => (isBackdatedDate ? ymdToMiddayIstMs(clampedDateYmd) : Date.now()),
+    [isBackdatedDate, clampedDateYmd]
+  );
+  const evalOptions = useMemo<TarbiyahAvailabilityEvalOptions | undefined>(
+    () =>
+      isBackdatedDate
+        ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: clampedDateYmd }
+        : undefined,
+    [isBackdatedDate, clampedDateYmd]
+  );
+
+  const matrix = useMemo(
+    () => computeClassProgressMatrix(cycle, students, evalMs, evalOptions),
+    [cycle, students, evalMs, evalOptions]
+  );
   const staffRows = useMemo(
-    () => computeStaffEffortLeaderboard(cycle, students, usthads),
-    [cycle, students, usthads]
+    () => computeStaffEffortLeaderboard(cycle, students, usthads, evalMs, evalOptions),
+    [cycle, students, usthads, evalMs, evalOptions]
   );
 
   const [modalRow, setModalRow] = useState<ClassDivisionProgressRow | null>(null);
@@ -72,8 +104,22 @@ export default function SadarRemindersStaffTab({
     active.forEach((st) => {
       const cls = normalizeTarbiyahClassName(st.classLevel);
       const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
-      const pInfo = hasPendingQuestionsInActivePeriod(cycle.questions, rec, "parent", cycle);
-      const tInfo = hasPendingQuestionsInActivePeriod(cycle.questions, rec, "teacher", cycle);
+      const pInfo = hasPendingQuestionsInActivePeriod(
+        cycle.questions,
+        rec,
+        "parent",
+        cycle,
+        evalMs,
+        evalOptions
+      );
+      const tInfo = hasPendingQuestionsInActivePeriod(
+        cycle.questions,
+        rec,
+        "teacher",
+        cycle,
+        evalMs,
+        evalOptions
+      );
       if ((pInfo.pendingByCadence.daily || 0) > 0) parent.daily++;
       if ((pInfo.pendingByCadence.weekly || 0) > 0) parent.weekly++;
       if (customBuckets.some((b) => (pInfo.pendingByCadence[b] || 0) > 0)) parent.custom++;
@@ -84,7 +130,7 @@ export default function SadarRemindersStaffTab({
       if ((tInfo.pendingByCadence.term || 0) > 0) teacher.term++;
     });
     return { parent, teacher };
-  }, [cycle, students]);
+  }, [cycle, students, evalMs, evalOptions]);
 
   const totals = useMemo(() => {
     return matrix.reduce(
@@ -144,6 +190,68 @@ export default function SadarRemindersStaffTab({
 
   return (
     <div className="space-y-4">
+      {/* Date Switcher Bar */}
+      <div className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2.5 ${surfaceCls}`}>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-bold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1 mr-1">
+            <CalendarDays className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>തീയതി:</span>
+          </span>
+          <button
+            type="button"
+            disabled={clampedDateYmd <= termBounds.startYmd}
+            onClick={() => setSelectedDateYmd(shiftYmd(clampedDateYmd, -1))}
+            className={`min-h-[40px] min-w-[40px] px-2 rounded-xl border disabled:opacity-40 flex items-center justify-center cursor-pointer transition ${
+              themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-800"
+            }`}
+            title="മുൻ ദിവസം"
+            aria-label="മുൻ ദിവസം"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <input
+            type="date"
+            value={clampedDateYmd}
+            min={termBounds.startYmd}
+            max={termBounds.maxEditableYmd}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (/^\d{4}-\d{2}-\d{2}$/.test(v)) setSelectedDateYmd(v);
+            }}
+            aria-label="റിമൈൻഡർ തീയതി തിരഞ്ഞെടുക്കുക"
+            className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-extrabold outline-none focus:border-emerald-500 tabular-nums ${
+              themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-900"
+            }`}
+          />
+          <button
+            type="button"
+            disabled={clampedDateYmd >= termBounds.maxEditableYmd}
+            onClick={() => setSelectedDateYmd(shiftYmd(clampedDateYmd, 1))}
+            className={`min-h-[40px] min-w-[40px] px-2 rounded-xl border disabled:opacity-40 flex items-center justify-center cursor-pointer transition ${
+              themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-800"
+            }`}
+            title="അടുത്ത ദിവസം"
+            aria-label="അടുത്ത ദിവസം"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          {isBackdatedDate && (
+            <button
+              type="button"
+              onClick={() => setSelectedDateYmd(termBounds.maxEditableYmd)}
+              className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer transition"
+            >
+              ഇന്ന്
+            </button>
+          )}
+        </div>
+        <p className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
+          {isBackdatedDate
+            ? `തിരഞ്ഞെടുത്ത തീയതി (${formatYmdWithWeekdayMl(clampedDateYmd)}) — മുൻ ദിവസത്തെ വിവരങ്ങൾ`
+            : `ഇന്നത്തെ തീയതി (${formatYmdWithWeekdayMl(clampedDateYmd)}) + നിലവിലെ ആഴ്ച/മാസ പിരീഡ്`}
+        </p>
+      </div>
+
       {/* Top Overview Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
@@ -208,7 +316,9 @@ export default function SadarRemindersStaffTab({
           <div>
             <h3 className="text-base font-black">ക്ലാസ്സ് & ഡിവിഷൻ പുരോഗതി</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              നിലവിലെ പിരീഡിൽ ബാക്കിയുള്ള രക്ഷിതാക്കൾക്കും ഉസ്താദുമാർക്കും 1-ടാപ്പിൽ ഓർമ്മപ്പെടുത്തൽ അയയ്ക്കാം (അവധി/സ്കിപ്പ് ഒഴികെ).
+              {isBackdatedDate
+                ? `${formatYmdWithWeekdayMl(clampedDateYmd)} തീയതിയിലെ ബാക്കിയുള്ള രക്ഷിതാക്കളെയും ഉസ്താദുമാരെയും കാണിക്കുന്നു (അവധി/സ്കിപ്പ് ഒഴികെ).`
+                : "നിലവിലെ പിരീഡിൽ ബാക്കിയുള്ള രക്ഷിതാക്കൾക്കും ഉസ്താദുമാർക്കും 1-ടാപ്പിൽ ഓർമ്മപ്പെടുത്തൽ അയയ്ക്കാം (അവധി/സ്കിപ്പ് ഒഴികെ)."}
             </p>
           </div>
         </div>

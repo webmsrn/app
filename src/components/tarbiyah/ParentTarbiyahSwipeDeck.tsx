@@ -43,6 +43,7 @@ interface ParentTarbiyahSwipeDeckProps {
   fixedOpen: PartitionedQuestionItem[];
   tarScores: Record<string, number>;
   tarBonusChecked: Record<string, boolean>;
+  tarChecklistSelections?: Record<string, string[]>;
   questionCompletion?: Record<string, boolean>;
   onQuestionCompletionChange?: (qId: string, isComplete: boolean) => void;
   tarParentName: string;
@@ -57,6 +58,7 @@ interface ParentTarbiyahSwipeDeckProps {
   tarSubmitting: boolean;
   activeSlotLabelMl?: string;
   onChangeScore: (q: TarbiyahQuestion, val: number) => void;
+  onChecklistChange?: (q: TarbiyahQuestion, selectedKeys: string[], totalScore: number) => void;
   onToggleBonus: (q: TarbiyahQuestion, next: boolean) => void;
   onSubmitCategory: () => void;
   fireGamifiedWidgetFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
@@ -74,6 +76,10 @@ function isMultiPartNamazQuestion(q: TarbiyahQuestion): boolean {
   return mode !== "simple";
 }
 
+function isExplicitCompleteQuestion(q: TarbiyahQuestion): boolean {
+  return isMultiPartNamazQuestion(q) || q.answerType === "checklist_points";
+}
+
 export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = ({
   resetKey,
   studentId,
@@ -85,6 +91,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   fixedOpen,
   tarScores,
   tarBonusChecked,
+  tarChecklistSelections,
   questionCompletion,
   onQuestionCompletionChange,
   tarParentName,
@@ -99,6 +106,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   tarSubmitting,
   activeSlotLabelMl,
   onChangeScore,
+  onChecklistChange,
   onToggleBonus,
   onSubmitCategory,
   fireGamifiedWidgetFeedback,
@@ -132,11 +140,14 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   const isQuestionComplete = (item: PartitionedQuestionItem): boolean => {
     const { q, submittedCurrent } = item;
     if (typeof tarScores[q.id] !== "number") return false;
-    if (isMultiPartNamazQuestion(q)) {
+    if (isExplicitCompleteQuestion(q)) {
       const extVal = questionCompletion?.[q.id];
       if (typeof extVal === "boolean") return extVal;
       const locVal = localCompletion[q.id];
       if (typeof locVal === "boolean") return locVal;
+      if (q.answerType === "checklist_points" && (tarChecklistSelections?.[q.id]?.length || 0) > 0) {
+        return true;
+      }
       return Boolean(submittedCurrent);
     }
     return true;
@@ -152,11 +163,14 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
     const firstIncomplete = fixedOpen.findIndex(
       (item) =>
         typeof tarScores[item.q.id] !== "number" ||
-        (isMultiPartNamazQuestion(item.q) && !item.submittedCurrent && questionCompletion?.[item.q.id] !== true)
+        (isExplicitCompleteQuestion(item.q) &&
+          !item.submittedCurrent &&
+          questionCompletion?.[item.q.id] !== true &&
+          !(item.q.answerType === "checklist_points" && (tarChecklistSelections?.[item.q.id]?.length || 0) > 0))
     );
     setCurrentIndex(firstIncomplete >= 0 ? firstIncomplete : 0);
     setDragOffsetX(0);
-  }, [resetKey, fixedOpen, tarScores, questionCompletion]);
+  }, [resetKey, fixedOpen, tarScores, questionCompletion, tarChecklistSelections]);
 
   // Clamp index if open list shrinks
   useEffect(() => {
@@ -379,6 +393,8 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                   widgetKey: `${studentId}_${curCad}_${q.id}`,
                   hidePoints,
                   initialCompleted: activeDone,
+                  selectedChecklist: tarChecklistSelections?.[q.id],
+                  onChecklistChange: (keys, total) => onChecklistChange?.(q, keys, total),
                   onCompletionChange: (complete) => handleCompletionUpdate(q.id, complete),
                   onAutoAdvanceReady: (delayMs) => scheduleAutoAdvance(delayMs),
                   onCancelAutoAdvance: clearPendingAutoNext,
@@ -398,11 +414,34 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 onFeedback={isGamifiedTerm ? fireGamifiedWidgetFeedback : undefined}
                 onToggle={(next) => {
                   onToggleBonus(q, next);
-                  if (activeDone) {
+                  if (activeDone && q.answerType !== "checklist_points") {
                     scheduleAutoAdvance(420);
                   }
                 }}
               />
+            )}
+
+            {q.answerType === "checklist_points" && (
+              <div className="pt-2 border-t border-slate-100 flex flex-col gap-1.5">
+                {!activeDone && (
+                  <p className="text-[11px] font-semibold text-slate-500">
+                    ഒന്നോ അതിലധികമോ തിരഞ്ഞെടുക്കുക (അല്ലെങ്കിൽ &quot;ഇതിലൊന്നുമില്ല&quot;) — ശേഷം അടുത്തതിലേക്ക് പോകാം.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={!activeDone}
+                  onClick={() => goToIndex(currentIndex + 1)}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                >
+                  <span>
+                    {currentIndex === fixedOpen.length - 1
+                      ? "പൂർത്തിയാക്കി · സമ്മറിയിലേക്ക് പോവുക"
+                      : "പൂർത്തിയാക്കി · അടുത്ത ചോദ്യം"}
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
             )}
           </div>
         );

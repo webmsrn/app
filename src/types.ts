@@ -632,14 +632,24 @@ export function isStudentPasswordMissing(
     rollNo?: string | number;
     accessPin?: string;
     customPin?: string;
+    pinResetRequest?: {
+      newPin?: string;
+      status?: "pending" | "approved" | "rejected";
+    };
   },
   pinSource: StudentPinSourceType = "dob"
 ): boolean {
   if (pinSource === "open_access") return false;
+  const cleanCustom = (student.customPin || "").trim();
   if (pinSource === "custom_pin") {
-    const c = (student.customPin || "").trim();
-    const a = (student.accessPin || "").trim();
-    return !(c || (a && a !== "1234"));
+    return !(cleanCustom && cleanCustom !== "1234");
+  }
+  if (
+    cleanCustom &&
+    cleanCustom !== "1234" &&
+    student.pinResetRequest?.status === "approved"
+  ) {
+    return false;
   }
   if (pinSource === "aadhaar_last4") {
     return (student.aadhaar || "").replace(/\D/g, "").length < 4;
@@ -650,7 +660,7 @@ export function isStudentPasswordMissing(
   if (pinSource === "adm_no") {
     return !String(student.admissionNumber || student.rollNo || "").trim();
   }
-  // pinSource === "dob" (requires a full parseable DOB date for Date Picker login)
+  // pinSource === "dob" (requires a full parseable DOB date)
   return !parseDobParts(student.dob);
 }
 
@@ -666,6 +676,10 @@ export function getEffectiveStudentPinInfo(
     rollNo?: string | number;
     accessPin?: string;
     customPin?: string;
+    pinResetRequest?: {
+      newPin?: string;
+      status?: "pending" | "approved" | "rejected";
+    };
   },
   pinSource: StudentPinSourceType = "dob"
 ): EffectivePinInfo {
@@ -688,12 +702,14 @@ export function getEffectiveStudentPinInfo(
   }
 
   const studentCustomPin = (student.customPin || "").trim();
-  const studentAccessPin = (student.accessPin || "").trim();
-  const activeCustom = studentCustomPin || (studentAccessPin && studentAccessPin !== "1234" ? studentAccessPin : "");
-  if (activeCustom) {
+  if (
+    studentCustomPin &&
+    studentCustomPin !== "1234" &&
+    student.pinResetRequest?.status === "approved"
+  ) {
     return {
-      pinValue: activeCustom,
-      pin: activeCustom,
+      pinValue: studentCustomPin,
+      pin: studentCustomPin,
       isCustom: true,
       isFallback: false,
       missingPrimaryField: false,
@@ -705,13 +721,10 @@ export function getEffectiveStudentPinInfo(
   }
 
   if (pinSource === "custom_pin") {
-    const custom = (student.customPin || "").trim();
-    const acc = (student.accessPin || "").trim();
-    const active = custom || (acc && acc !== "1234" ? acc : "");
-    if (active) {
+    if (studentCustomPin && studentCustomPin !== "1234") {
       return {
-        pinValue: active,
-        pin: active,
+        pinValue: studentCustomPin,
+        pin: studentCustomPin,
         isCustom: true,
         isFallback: false,
         missingPrimaryField: false,
@@ -863,6 +876,10 @@ export function deriveStudentPin(
     rollNo?: string | number;
     accessPin?: string;
     customPin?: string;
+    pinResetRequest?: {
+      newPin?: string;
+      status?: "pending" | "approved" | "rejected";
+    };
   },
   pinSource: StudentPinSourceType = "dob"
 ): string {
@@ -871,7 +888,7 @@ export function deriveStudentPin(
 
 /**
  * Strictly verifies ONLY the active configured `pinSource` (defaults to "dob").
- * Rejects any cross-field values, custom PIN overrides when mode != custom_pin, and default "1234" backdoors.
+ * Rejects any cross-field values, auto-generated accessPin leaks, and default "1234" backdoors.
  */
 export function verifyStrictStudentPin(
   student: {
@@ -881,6 +898,10 @@ export function verifyStrictStudentPin(
     rollNo?: string | number;
     accessPin?: string;
     customPin?: string;
+    pinResetRequest?: {
+      newPin?: string;
+      status?: "pending" | "approved" | "rejected";
+    };
   },
   enteredValue: string,
   pinSource: StudentPinSourceType = "dob"
@@ -892,7 +913,11 @@ export function verifyStrictStudentPin(
   const cleanEnteredDigits = rawEntered.replace(/\D/g, "");
 
   const studentCustomPin = (student.customPin || "").trim();
-  if (studentCustomPin && studentCustomPin !== "1234") {
+  if (
+    studentCustomPin &&
+    studentCustomPin !== "1234" &&
+    student.pinResetRequest?.status === "approved"
+  ) {
     if (pinSource === "dob" && parseDobParts(studentCustomPin)) {
       return doesDobMatch(studentCustomPin, rawEntered);
     }
@@ -903,18 +928,10 @@ export function verifyStrictStudentPin(
   }
 
   if (pinSource === "custom_pin") {
-    const customPin = (student.customPin || "").trim();
-    if (customPin) {
+    if (studentCustomPin && studentCustomPin !== "1234") {
       return (
-        rawEntered.toLowerCase() === customPin.toLowerCase() ||
-        Boolean(cleanEnteredDigits && cleanEnteredDigits === customPin.replace(/\D/g, ""))
-      );
-    }
-    const storedAccessPin = (student.accessPin || "").trim();
-    if (storedAccessPin && storedAccessPin !== "1234") {
-      return (
-        rawEntered.toLowerCase() === storedAccessPin.toLowerCase() ||
-        Boolean(cleanEnteredDigits && cleanEnteredDigits === storedAccessPin.replace(/\D/g, ""))
+        rawEntered.toLowerCase() === studentCustomPin.toLowerCase() ||
+        Boolean(cleanEnteredDigits && cleanEnteredDigits === studentCustomPin.replace(/\D/g, ""))
       );
     }
     return false;
@@ -963,6 +980,10 @@ export function verifyStudentPin(
     rollNo?: string | number;
     accessPin?: string;
     customPin?: string;
+    pinResetRequest?: {
+      newPin?: string;
+      status?: "pending" | "approved" | "rejected";
+    };
   },
   enteredValue: string,
   pinSource: StudentPinSourceType = "dob"
@@ -1158,7 +1179,7 @@ export interface AdConfig {
 // TARBIYAH & CONTINUOUS EVALUATION SYSTEM (APP 3)
 // -------------------------------------------------------------
 export type TarbiyahQuestionTarget = "parent" | "teacher" | "both";
-export type TarbiyahAnswerType = "stars" | "scale_10" | "mcq_points" | "yes_no" | "slider" | "grade_pills" | "numeric" | "namaz_options";
+export type TarbiyahAnswerType = "stars" | "scale_10" | "mcq_points" | "checklist_points" | "yes_no" | "slider" | "grade_pills" | "numeric" | "namaz_options";
 
 export interface TarbiyahMcqOption {
   label: string;
@@ -1279,6 +1300,7 @@ export interface TarbiyahNamazConfig {
 export interface TarbiyahPeriodLogEntry {
   score: number;
   bonusScore?: number;
+  selectedChecklist?: string[];
   namazDetail?: Record<string, {
     fardStatus?: string; // "jamaath" | "adaa" | "qaza" | "missed" | "yes" | "partial" | "no"
     rawatib?: Record<string, boolean>; // slotId -> boolean
@@ -1331,6 +1353,7 @@ export interface StudentTarbiyahRecord {
   // Parent answers: questionId -> numeric points (accumulated total across term)
   parentScores: Record<string, number>;
   parentBonusScores?: Record<string, number>;
+  parentChecklistSelections?: Record<string, string[]>;
   parentEvaluatedAt?: string;
   termEvaluatedAt?: string;
   parentVerified: boolean;
@@ -1339,6 +1362,7 @@ export interface StudentTarbiyahRecord {
   // Teacher answers: questionId -> numeric points
   teacherScores: Record<string, number>;
   teacherBonusScores?: Record<string, number>;
+  teacherChecklistSelections?: Record<string, string[]>;
   teacherEvaluatedAt?: string;
   teacherEvaluatorName?: string;
 
@@ -1948,6 +1972,10 @@ export function computeTarbiyahQuestionMaxPoints(q?: Partial<TarbiyahQuestion> |
   if (!q) return 5;
   if (q.answerType === "namaz_options") {
     return computeTarbiyahNamazBreakdown(q.namazConfig, q.options, q.maxPoints).total;
+  }
+  if (q.answerType === "checklist_points" && Array.isArray(q.options) && q.options.length > 0) {
+    const sumOpts = q.options.reduce((s, o) => s + Math.max(0, Number(o?.points) || 0), 0);
+    return sumOpts > 0 ? sumOpts : (Number(q.maxPoints) || 5);
   }
   if (
     (q.answerType === "mcq_points" ||

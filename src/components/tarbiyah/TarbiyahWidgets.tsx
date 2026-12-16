@@ -15,6 +15,8 @@ export interface TarbiyahWidgetOptions {
   widgetKey?: string;
   hidePoints?: boolean;
   initialCompleted?: boolean;
+  selectedChecklist?: string[];
+  onChecklistChange?: (selectedKeys: string[], totalScore: number) => void;
   onCompletionChange?: (isComplete: boolean) => void;
   onAutoAdvanceReady?: (delayMs?: number) => void;
   onCancelAutoAdvance?: () => void;
@@ -291,6 +293,26 @@ export const renderQuestionInputWidget = (
         onCompletionChange={options?.onCompletionChange}
         onAutoAdvanceReady={options?.onAutoAdvanceReady}
         onCancelAutoAdvance={options?.onCancelAutoAdvance}
+        onFeedback={emitFeedback}
+      />
+    );
+  }
+
+  // 3B. MULTI-TICK WEIGHTED CHECKLIST POINTS (NO AUTO-ADVANCE)
+  if (q.answerType === "checklist_points" && q.options && q.options.length > 0) {
+    return (
+      <ChecklistMultiWidget
+        key={options?.widgetKey || q.id}
+        question={q}
+        currentVal={currentVal}
+        selectedChecklist={options?.selectedChecklist}
+        onChange={onChange}
+        onChecklistChange={options?.onChecklistChange}
+        onCompletionChange={options?.onCompletionChange}
+        themeDark={themeDark}
+        uiStyle={options?.uiStyle}
+        hidePoints={hidePoints}
+        initialCompleted={options?.initialCompleted}
         onFeedback={emitFeedback}
       />
     );
@@ -1193,6 +1215,227 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
           );
         })}
       </div>
+    </div>
+  );
+};
+
+interface ChecklistMultiWidgetProps {
+  question: TarbiyahQuestion;
+  currentVal: number | undefined;
+  selectedChecklist?: string[];
+  onChange: (val: number) => void;
+  onChecklistChange?: (selectedKeys: string[], totalScore: number) => void;
+  onCompletionChange?: (isComplete: boolean) => void;
+  themeDark: boolean;
+  uiStyle?: TarbiyahUiStyle;
+  hidePoints?: boolean;
+  initialCompleted?: boolean;
+  onFeedback?: (meta: TarbiyahWidgetFeedbackMeta) => void;
+}
+
+const ChecklistMultiWidget: React.FC<ChecklistMultiWidgetProps> = ({
+  question,
+  currentVal,
+  selectedChecklist,
+  onChange,
+  onChecklistChange,
+  onCompletionChange,
+  themeDark,
+  uiStyle = "classic",
+  hidePoints = false,
+  initialCompleted = false,
+  onFeedback,
+}) => {
+  const isGamified = uiStyle === "gamified";
+  const opts = question.options || [];
+
+  const deriveInitialKeys = React.useCallback((): string[] => {
+    if (Array.isArray(selectedChecklist) && selectedChecklist.length > 0) {
+      return selectedChecklist;
+    }
+    if (typeof currentVal === "number" && currentVal === 0 && initialCompleted) {
+      return ["__none__"];
+    }
+    return [];
+  }, [selectedChecklist, currentVal, initialCompleted]);
+
+  const [pickedKeys, setPickedKeys] = React.useState<string[]>(deriveInitialKeys);
+
+  React.useEffect(() => {
+    if (Array.isArray(selectedChecklist)) {
+      setPickedKeys(selectedChecklist);
+    } else if (typeof currentVal === "number" && currentVal === 0 && initialCompleted) {
+      setPickedKeys(["__none__"]);
+    } else if (currentVal === undefined) {
+      setPickedKeys([]);
+    }
+  }, [selectedChecklist, currentVal, initialCompleted]);
+
+  const maxTotal = opts.reduce((s, o) => s + Math.max(0, Number(o.points) || 0), 0);
+  const pickedSet = new Set(pickedKeys);
+  const noneSelected = pickedSet.has("__none__");
+  const currentCheckedTotal = noneSelected
+    ? 0
+    : Number(
+        opts
+          .reduce(
+            (sum, o, idx) => (pickedSet.has(String(idx)) ? sum + Math.max(0, Number(o.points) || 0) : sum),
+            0
+          )
+          .toFixed(2)
+      );
+
+  const commitKeys = (nextKeys: string[], delta: number, e?: React.SyntheticEvent) => {
+    setPickedKeys(nextKeys);
+    const nextSet = new Set(nextKeys);
+    const nextScore = nextSet.has("__none__")
+      ? 0
+      : Number(
+          opts
+            .reduce(
+              (sum, o, idx) => (nextSet.has(String(idx)) ? sum + Math.max(0, Number(o.points) || 0) : sum),
+              0
+            )
+            .toFixed(2)
+        );
+    onChecklistChange?.(nextKeys, nextScore);
+    onChange(nextScore);
+    onCompletionChange?.(nextKeys.length > 0);
+    if (onFeedback && delta > 0) {
+      const coords = extractEventCoords(e);
+      onFeedback({ ...coords, delta, isMilestone: maxTotal > 0 && nextScore >= maxTotal });
+    }
+  };
+
+  const handleToggleOption = (idx: number, optPts: number, e: React.SyntheticEvent) => {
+    const k = String(idx);
+    const clean = pickedKeys.filter((x) => x !== "__none__");
+    const wasSelected = clean.includes(k);
+    const nextKeys = wasSelected ? clean.filter((x) => x !== k) : [...clean, k];
+    commitKeys(nextKeys, !wasSelected ? Math.max(0, Number(optPts) || 0) : 0, e);
+  };
+
+  const handleToggleNone = (e: React.SyntheticEvent) => {
+    if (noneSelected) {
+      commitKeys([], 0, e);
+    } else {
+      commitKeys(["__none__"], 0, e);
+    }
+  };
+
+  const selectedCount = noneSelected ? 0 : pickedKeys.filter((k) => k !== "__none__").length;
+
+  return (
+    <div className="space-y-2 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+        <span>ബാധകമായവ ഒന്നിലധികം ടിക്ക് ചെയ്യാം:</span>
+        {!hidePoints && (
+          <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums">
+            തിരഞ്ഞെടുത്തത്: {currentCheckedTotal} / {maxTotal} pt
+          </span>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {opts.map((opt, oIdx) => {
+          const isSelected = !noneSelected && pickedSet.has(String(oIdx));
+          const pt = Math.max(0, Number(opt.points) || 0);
+          return (
+            <button
+              key={`${opt.label || opt.labelMl}_${oIdx}`}
+              type="button"
+              aria-pressed={isSelected}
+              onClick={(e) => handleToggleOption(oIdx, pt, e)}
+              className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left transition border cursor-pointer flex items-center justify-between gap-2 ${
+                isGamified ? "active:scale-[0.97]" : ""
+              } ${
+                isSelected
+                  ? "bg-emerald-600 text-white border-emerald-500 shadow-xs"
+                  : themeDark
+                    ? "bg-slate-900 text-slate-200 border-slate-800 hover:border-slate-700"
+                    : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                    isSelected
+                      ? "bg-white/20 border-white/40 text-white"
+                      : themeDark
+                        ? "border-slate-700"
+                        : "border-slate-300"
+                  }`}
+                >
+                  {isSelected && <Check className="w-3 h-3" />}
+                </span>
+                <span className="truncate">{opt.labelMl || opt.label}</span>
+              </span>
+              {!hidePoints && (
+                isGamified ? (
+                  <PointRewardChip points={pt} selected={isSelected} compact themeDark={themeDark} />
+                ) : (
+                  <span
+                    className={`text-[11px] font-mono font-bold shrink-0 tabular-nums ${
+                      isSelected ? "text-emerald-50" : "text-emerald-700 dark:text-emerald-400"
+                    }`}
+                  >
+                    +{pt} pt
+                  </span>
+                )
+              )}
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          aria-pressed={noneSelected}
+          onClick={handleToggleNone}
+          className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left transition border cursor-pointer flex items-center justify-between gap-2 ${
+            isGamified ? "active:scale-[0.97]" : ""
+          } ${
+            noneSelected
+              ? isGamified
+                ? "bg-rose-600 text-white border-rose-500 shadow-xs"
+                : "bg-slate-800 text-white border-slate-700 shadow-xs"
+              : themeDark
+                ? "bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700"
+                : "bg-slate-50 text-slate-600 border-slate-200 hover:border-slate-300"
+          }`}
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                noneSelected
+                  ? "bg-white/20 border-white/40 text-white"
+                  : themeDark
+                    ? "border-slate-700"
+                    : "border-slate-300"
+              }`}
+            >
+              {noneSelected && <Check className="w-3 h-3" />}
+            </span>
+            <span>ഇതിലൊന്നുമില്ല</span>
+          </span>
+          {!hidePoints && (
+            <span
+              className={`text-[11px] font-mono font-bold shrink-0 tabular-nums ${
+                noneSelected ? "text-white/90" : "text-slate-400"
+              }`}
+            >
+              0 pt
+            </span>
+          )}
+        </button>
+      </div>
+
+      {pickedKeys.length > 0 && (
+        <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+          {noneSelected
+            ? "ഇതിലൊന്നുമില്ല എന്ന് രേഖപ്പെടുത്തി ✓"
+            : `${selectedCount} എണ്ണം തിരഞ്ഞെടുത്തു ✓`}
+        </p>
+      )}
     </div>
   );
 };

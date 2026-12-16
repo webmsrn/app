@@ -25,6 +25,7 @@ import {
 import { parseDeadlineTimestampMs } from "./deadlineTime";
 import { calculateStudentOverallResult, getLocalMadrasaResults } from "./resultUtils";
 import {
+  TarbiyahAvailabilityEvalOptions,
   evaluateSideActivePeriodCompletion,
   hasPendingQuestionsInActivePeriod,
 } from "./tarbiyahCadence";
@@ -325,6 +326,17 @@ export function createQuestionDefaultsForType(answerType: TarbiyahAnswerType): P
       ],
     };
   }
+  if (answerType === "checklist_points") {
+    return {
+      answerType,
+      maxPoints: 10,
+      options: [
+        { label: "chk1", labelMl: "കൃത്യമായി ചെയ്തു", points: 4 },
+        { label: "chk2", labelMl: "നല്ല ശ്രദ്ധ കാണിച്ചു", points: 3 },
+        { label: "chk3", labelMl: "സ്വയം താൽപ്പര്യമെടുത്തു", points: 3 },
+      ],
+    };
+  }
   if (answerType === "slider") {
     return {
       answerType,
@@ -554,7 +566,9 @@ export interface ClassDivisionProgressRow {
 
 export function computeClassProgressMatrix(
   cycle: TarbiyahCycle,
-  students: Student[]
+  students: Student[],
+  evalMs: number = Date.now(),
+  evalOptions?: TarbiyahAvailabilityEvalOptions
 ): ClassDivisionProgressRow[] {
   const active = (students || []).filter(
     (s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel)
@@ -582,8 +596,8 @@ export function computeClassProgressMatrix(
 
     grp.students.forEach((st) => {
       const rec = cycle.records?.[grp.classLevel]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
-      const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle);
-      const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle);
+      const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle, evalMs, evalOptions);
+      const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle, evalMs, evalOptions);
       const pDone = pEval.openQuestionCount > 0 ? pEval.isDone : hasTarbiyahParentCompleted(rec);
       const tDone = tEval.openQuestionCount > 0 ? tEval.isDone : hasTarbiyahTeacherCompleted(rec, qs);
       if (pDone) completedParentsCount++;
@@ -633,7 +647,9 @@ export interface StaffEffortRow {
 export function computeStaffEffortLeaderboard(
   cycle: TarbiyahCycle,
   students: Student[],
-  usthads: CentralUsthad[]
+  usthads: CentralUsthad[],
+  evalMs: number = Date.now(),
+  evalOptions?: TarbiyahAvailabilityEvalOptions
 ): StaffEffortRow[] {
   const qs = cycle.questions || [];
   const activeUsthads = (usthads || []).filter((u) => u && u.isActive !== false);
@@ -658,8 +674,8 @@ export function computeStaffEffortLeaderboard(
     assignedStudents.forEach((st) => {
       const cls = normalizeTarbiyahClassName(st.classLevel);
       const rec = cycle.records?.[cls]?.[st.id];
-      const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle);
-      const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle);
+      const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle, evalMs, evalOptions);
+      const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle, evalMs, evalOptions);
       const tDone = tEval.openQuestionCount > 0
         ? tEval.isDone
         : hasTarbiyahTeacherCompleted(rec, qs) || hasTarbiyahTeacherProgress(rec, qs);
@@ -956,6 +972,7 @@ export function scrubRecordForParentView(
       ...record,
       teacherScores: {},
       teacherBonusScores: {},
+      teacherChecklistSelections: undefined,
       teacherEvaluatedAt: undefined,
       teacherEvaluatorName: undefined,
       periodLogs: parentOnlyPeriodLogs,
@@ -977,6 +994,7 @@ export function scrubRecordForParentView(
       ...record,
       teacherScores: {},
       teacherBonusScores: {},
+      teacherChecklistSelections: undefined,
       teacherEvaluatedAt: undefined,
       teacherEvaluatorName: undefined,
       periodLogs: parentOnlyPeriodLogs,
@@ -999,6 +1017,7 @@ export function scrubRecordForParentView(
     ...record,
     teacherScores: allowTeacherBreakdown ? record.teacherScores : {},
     teacherBonusScores: allowTeacherBreakdown ? record.teacherBonusScores : {},
+    teacherChecklistSelections: allowTeacherBreakdown ? record.teacherChecklistSelections : undefined,
     teacherEvaluatedAt: pub.showTeacherMarks ? record.teacherEvaluatedAt : undefined,
     teacherEvaluatorName: pub.showTeacherMarks ? record.teacherEvaluatorName : undefined,
     periodLogs: allowTeacherBreakdown ? record.periodLogs : parentOnlyPeriodLogs,

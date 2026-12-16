@@ -200,6 +200,9 @@ export default function SadarRanksPublishTab({
                     ? "സമയപരിധിക്ക് ശേഷം സ്വയം പബ്ലിഷ് ആയി"
                     : "പ്രസിദ്ധീകരിക്കുന്നതുവരെ രക്ഷിതാക്കൾക്ക് ഉസ്താദിന്റെ മാർക്കും റാങ്കും കാണില്ല."}
             </p>
+            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mt-1">
+              ഈ ടേമിലെ മുഴുവൻ കാലയളവിലെയും (ആരംഭം മുതൽ ഇതുവരെ) ആകെ സ്കോറും റാങ്കുമാണ് താഴെ കാണിക്കുന്നത്.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button

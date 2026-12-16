@@ -44,6 +44,7 @@ import {
   verifyStrictStudentPin,
   getPasswordFieldMetaMl,
   getEffectiveStudentPinInfo,
+  parseDobParts,
   evaluateParentEntryLockStatus,
   getLocalTodayYmd,
   isClassApplicableToTarbiyahCycle,
@@ -452,6 +453,7 @@ export default function ParentPortal({
   const [activeTargetPeriodKeyOverride, setActiveTargetPeriodKeyOverride] = useState<string>("");
   const [tarScores, setTarScores] = useState<Record<string, number>>({});
   const [tarBonusChecked, setTarBonusChecked] = useState<Record<string, boolean>>({});
+  const [tarChecklistSelections, setTarChecklistSelections] = useState<Record<string, string[]>>({});
   const [tarQuestionCompletion, setTarQuestionCompletion] = useState<Record<string, boolean>>({});
   const [directSubmitValidation, setDirectSubmitValidation] = useState<{
     missingItems: Array<{ qId: string; idx: number; titleMl: string; hasAnyScore: boolean }>;
@@ -773,6 +775,7 @@ export default function ParentPortal({
       const rec = cycle.record;
       const nextScores: Record<string, number> = {};
       const nextBonus: Record<string, boolean> = {};
+      const nextChecklist: Record<string, string[]> = {};
 
       const evalMs =
         overridePk && /^\d{4}-\d{2}-\d{2}$/.test(overridePk)
@@ -789,6 +792,9 @@ export default function ParentPortal({
           if (entry && typeof entry.score === "number") {
             nextScores[q.id] = entry.score;
             if (typeof entry.bonusScore === "number" && entry.bonusScore > 0) nextBonus[q.id] = true;
+            if (Array.isArray(entry.selectedChecklist)) {
+              nextChecklist[q.id] = entry.selectedChecklist;
+            }
           }
         } else {
           if (typeof rec?.parentScores?.[q.id] === "number") {
@@ -797,11 +803,15 @@ export default function ParentPortal({
           if (typeof rec?.parentBonusScores?.[q.id] === "number" && rec.parentBonusScores[q.id] > 0) {
             nextBonus[q.id] = true;
           }
+          if (Array.isArray(rec?.parentChecklistSelections?.[q.id])) {
+            nextChecklist[q.id] = rec.parentChecklistSelections[q.id];
+          }
         }
       });
 
       setTarScores(nextScores);
       setTarBonusChecked(nextBonus);
+      setTarChecklistSelections(nextChecklist);
       setTarQuestionCompletion({});
       setDirectSubmitValidation(null);
       setTarParentName(rec?.parentEvaluatorName || fatherName || "രക്ഷിതാവ്");
@@ -848,6 +858,15 @@ export default function ParentPortal({
 
     const cleanPin = enteredPin.trim();
     if (studentPinSource !== "open_access") {
+      const pinInfo = getEffectiveStudentPinInfo(stu, studentPinSource);
+      if (pinInfo.missingPrimaryField) {
+        setLoginError(
+          pinInfo.fallbackReasonMalayalam ||
+            "ഈ വിദ്യാർത്ഥിയുടെ സുരക്ഷാ വിവരം മദ്റസ രേഖയിൽ നൽകിയിട്ടില്ല."
+        );
+        setLoginLoading(false);
+        return;
+      }
       if (!cleanPin) {
         setLoginError("ദയവായി വിദ്യാർത്ഥിയുടെ PIN / ജനനത്തീയതി നൽകുക.");
         setLoginLoading(false);
@@ -906,6 +925,8 @@ export default function ParentPortal({
     setActiveTargetPeriodKeyOverride("");
     setTarScores({});
     setTarBonusChecked({});
+    setTarChecklistSelections({});
+    setTarQuestionCompletion({});
     setTarDeclaration(false);
     setActiveTab("home");
     setLoginError(null);
@@ -937,7 +958,8 @@ export default function ParentPortal({
     submitCadence: TarbiyahCadenceBucketKey,
     mergedRecord: StudentTarbiyahRecord,
     demoScores?: Record<string, number>,
-    demoBonus?: Record<string, boolean>
+    demoBonus?: Record<string, boolean>,
+    demoChecklist?: Record<string, string[]>
   ) => {
     if (!activeChild || !targetCycle.id) return;
     setTarSubmitting(true);
@@ -1051,7 +1073,8 @@ export default function ParentPortal({
           targetCycle.id,
           demoBonus || {},
           submitCadence,
-          activeTargetPeriodKeyOverride || undefined
+          activeTargetPeriodKeyOverride || undefined,
+          demoChecklist
         );
         const rawStu = allRawStudents.find((s) => s.id === stuId);
         if (rawStu) {
@@ -1247,9 +1270,13 @@ export default function ParentPortal({
       const isMultiNamaz =
         item.q.answerType === "namaz_options" &&
         (item.q.namazConfig?.mode || "five_waqt") !== "simple";
+      const isChecklist = item.q.answerType === "checklist_points";
       const isComplete =
         hasScore &&
-        (!isMultiNamaz || (tarQuestionCompletion[item.q.id] ?? Boolean(item.submittedCurrent)));
+        (!isMultiNamaz || (tarQuestionCompletion[item.q.id] ?? Boolean(item.submittedCurrent))) &&
+        (!isChecklist ||
+          (tarChecklistSelections[item.q.id]?.length || 0) > 0 ||
+          (tarQuestionCompletion[item.q.id] ?? Boolean(item.submittedCurrent)));
       if (!isComplete) {
         missingItems.push({
           qId: item.q.id,
@@ -1277,6 +1304,7 @@ export default function ParentPortal({
 
     const scopedScores: Record<string, number> = {};
     const scopedBonus: Record<string, boolean> = {};
+    const scopedChecklist: Record<string, string[]> = {};
     catQs.forEach((q) => {
       if (
         isBackdatedDaily &&
@@ -1287,6 +1315,9 @@ export default function ParentPortal({
       }
       if (typeof tarScores[q.id] === "number") scopedScores[q.id] = tarScores[q.id];
       if (tarBonusChecked[q.id]) scopedBonus[q.id] = true;
+      if (q.answerType === "checklist_points" && Array.isArray(tarChecklistSelections[q.id])) {
+        scopedChecklist[q.id] = tarChecklistSelections[q.id];
+      }
     });
 
     if (isBackdatedDaily && Object.keys(scopedScores).length === 0) {
@@ -1300,6 +1331,7 @@ export default function ParentPortal({
       side: "parent",
       periodBaseScores: scopedScores,
       periodBonusChecked: scopedBonus,
+      periodChecklistSelections: scopedChecklist,
       studentMeta: {
         studentId: activeChild.student.id,
         studentName: activeChild.student.name,
@@ -1343,7 +1375,8 @@ export default function ParentPortal({
             submitCadence,
             finalRecord,
             scopedScores,
-            scopedBonus
+            scopedBonus,
+            scopedChecklist
           );
         },
       });
@@ -1353,7 +1386,8 @@ export default function ParentPortal({
         submitCadence,
         finalRecord,
         scopedScores,
-        scopedBonus
+        scopedBonus,
+        scopedChecklist
       );
     }
   };
@@ -1589,41 +1623,88 @@ export default function ParentPortal({
                 </select>
               </div>
 
-              {selectedStudentId && studentPinSource !== "open_access" && (
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-extrabold text-slate-700">
-                      {pinMeta.shortFieldMl} / PIN
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => openResetPinModal(selectedStudentId)}
-                      className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      PIN മറന്നോ / മാറ്റണോ?
-                    </button>
+              {selectedStudentId && studentPinSource !== "open_access" && (() => {
+                const selectedRawStudent = allRawStudents.find((s) => s.id === selectedStudentId);
+                const selectedPinInfo = selectedRawStudent
+                  ? getEffectiveStudentPinInfo(selectedRawStudent, studentPinSource)
+                  : null;
+                const parsedEnteredDob = studentPinSource === "dob" ? parseDobParts(enteredPin) : null;
+                const dobIsoValue = parsedEnteredDob
+                  ? `${parsedEnteredDob.year}-${parsedEnteredDob.month}-${parsedEnteredDob.day}`
+                  : "";
+                return (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-extrabold text-slate-700">
+                        {pinMeta.shortFieldMl} / PIN
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => openResetPinModal(selectedStudentId)}
+                        className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        PIN മറന്നോ / മാറ്റണോ?
+                      </button>
+                    </div>
+
+                    {studentPinSource === "dob" && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
+                          <CalendarDays className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>കലണ്ടറിൽ നിന്ന് ജനനത്തീയതി തിരഞ്ഞെടുക്കുക</span>
+                        </label>
+                        <input
+                          type="date"
+                          value={dobIsoValue}
+                          max={getLocalTodayYmd()}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+                              const [y, m, d] = val.split("-");
+                              setEnteredPin(`${d}/${m}/${y}`);
+                            } else {
+                              setEnteredPin("");
+                            }
+                            setLoginError(null);
+                          }}
+                          aria-label="ജനനത്തീയതി കലണ്ടർ"
+                          className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-mono font-bold outline-none focus:border-emerald-500"
+                        />
+                      </div>
+                    )}
+
+                    <div className="relative">
+                      <input
+                        type={showPinText ? "text" : "password"}
+                        value={enteredPin}
+                        onChange={(e) => {
+                          setEnteredPin(e.target.value);
+                          setLoginError(null);
+                        }}
+                        placeholder={
+                          studentPinSource === "dob"
+                            ? "അല്ലെങ്കിൽ ടൈപ്പ് ചെയ്യുക (DD/MM/YYYY അല്ലെങ്കിൽ DDMMYYYY)"
+                            : pinMeta.exampleMl || "PIN നൽകുക"
+                        }
+                        className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPinText((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
+                      >
+                        {showPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+
+                    {selectedPinInfo?.missingPrimaryField && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                        {selectedPinInfo.fallbackReasonMalayalam}
+                      </div>
+                    )}
                   </div>
-                  <div className="relative">
-                    <input
-                      type={showPinText ? "text" : "password"}
-                      value={enteredPin}
-                      onChange={(e) => {
-                        setEnteredPin(e.target.value);
-                        setLoginError(null);
-                      }}
-                      placeholder={pinMeta.exampleMl || "DOB (DD/MM/YYYY) അല്ലെങ്കിൽ PIN"}
-                      className="w-full min-h-[46px] pl-3.5 pr-11 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPinText((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
-                    >
-                      {showPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {loginError && (
                 <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800">
@@ -2778,6 +2859,24 @@ export default function ParentPortal({
                                     widgetKey: `${activeChild.student.id}_${q.id}`,
                                     hidePoints,
                                     initialCompleted: Boolean(submittedCurrent),
+                                    selectedChecklist: tarChecklistSelections[q.id],
+                                    onChecklistChange: (keys, totalScore) => {
+                                      if (qDisabled) return;
+                                      setTarChecklistSelections((prev) => ({ ...prev, [q.id]: keys }));
+                                      setTarScores((prev) => ({ ...prev, [q.id]: totalScore }));
+                                      const complete = keys.length > 0;
+                                      setTarQuestionCompletion((prev) => ({ ...prev, [q.id]: complete }));
+                                      if (complete) {
+                                        setDirectSubmitValidation((prev) =>
+                                          prev
+                                            ? {
+                                                ...prev,
+                                                missingItems: prev.missingItems.filter((m) => m.qId !== q.id),
+                                              }
+                                            : null
+                                        );
+                                      }
+                                    },
                                     onCompletionChange: (complete) => {
                                       setTarQuestionCompletion((prev) => ({ ...prev, [q.id]: complete }));
                                       if (complete) {
@@ -2991,10 +3090,24 @@ export default function ParentPortal({
                   }
                   tarScores={tarScores}
                   tarBonusChecked={tarBonusChecked}
+                  tarChecklistSelections={tarChecklistSelections}
                   questionCompletion={tarQuestionCompletion}
                   onQuestionCompletionChange={(qId, ok) =>
                     setTarQuestionCompletion((prev) => ({ ...prev, [qId]: ok }))
                   }
+                  onChecklistChange={(q, keys, totalScore) => {
+                    const match = effectiveFixedOpen.find((item) => item.q.id === q.id);
+                    if (
+                      isBackdatedTarget &&
+                      !catEval.hasPostSubmitUnlock &&
+                      match?.submittedCurrent
+                    ) {
+                      return;
+                    }
+                    setTarChecklistSelections((prev) => ({ ...prev, [q.id]: keys }));
+                    setTarScores((prev) => ({ ...prev, [q.id]: totalScore }));
+                    setTarQuestionCompletion((prev) => ({ ...prev, [q.id]: keys.length > 0 }));
+                  }}
                   tarParentName={tarParentName}
                   setTarParentName={setTarParentName}
                   defaultParentNameFallback={activeChild.student.fatherName || "രക്ഷിതാവ്"}

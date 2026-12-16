@@ -31,6 +31,7 @@ interface SadarSettingsTabProps {
   onUpdateCycle: (updater: (prev: TarbiyahCycle) => TarbiyahCycle) => void;
   onArchiveToggle: (cycle: TarbiyahCycle) => void;
   onRequestDelete: (cycle: TarbiyahCycle) => void;
+  onSyncStudentPinSource?: (src: StudentPinSourceType) => void | Promise<void>;
   focusedFieldId?: string | null;
   themeDark?: boolean;
 }
@@ -51,6 +52,7 @@ export default function SadarSettingsTab({
   onUpdateCycle,
   onArchiveToggle,
   onRequestDelete,
+  onSyncStudentPinSource,
   focusedFieldId = null,
   themeDark = false,
 }: SadarSettingsTabProps) {
@@ -1264,6 +1266,7 @@ export default function SadarSettingsTab({
                   parentSecurityEnabled: src !== "open_access",
                   updatedAt: new Date().toISOString(),
                 }));
+                onSyncStudentPinSource?.(src);
               }}
               className={`w-full min-h-[44px] px-3 rounded-xl border text-xs font-bold ${inputCls}`}
             >
@@ -1271,7 +1274,7 @@ export default function SadarSettingsTab({
               <option value="aadhaar_last6">ആധാർ അവസാന 6 അക്കം</option>
               <option value="aadhaar_last4">ആധാർ അവസാന 4 അക്കം</option>
               <option value="adm_no">അഡ്മിഷൻ നമ്പർ</option>
-              <option value="custom_pin">കസ്റ്റം PIN / ഓട്ടോ PIN</option>
+              <option value="custom_pin">വ്യക്തിഗത കസ്റ്റം PIN</option>
               <option value="open_access">PIN ഇല്ലാതെ തുറക്കുക</option>
             </select>
           </div>

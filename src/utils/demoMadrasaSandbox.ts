@@ -2436,7 +2436,8 @@ export function saveDemoParentTarbiyahSubmission(
   cycleId?: string,
   bonusCheckedMap: Record<string, boolean> = {},
   cadenceFilter?: TarbiyahCadenceBucketKey | TarbiyahQuestionCadence,
-  targetPeriodKey?: string
+  targetPeriodKey?: string,
+  checklistSelections?: Record<string, string[]>
 ): { success: boolean; error?: string; record?: StudentTarbiyahRecord } {
   const students = readLiveDemoStudents();
   const studentObj = students.find((s) => s.id === studentId);
@@ -2526,6 +2527,7 @@ export function saveDemoParentTarbiyahSubmission(
     side: "parent",
     periodBaseScores: parentScores,
     periodBonusChecked: bonusCheckedMap,
+    periodChecklistSelections: checklistSelections,
     cadenceFilter,
     targetPeriodKeyOverride: cleanTargetPk || undefined,
     studentMeta: {

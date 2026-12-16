@@ -172,9 +172,11 @@ function extractTeacherDraftForCycle(
 ): {
   scores: Record<string, Record<string, number>>;
   bonus: Record<string, Record<string, boolean>>;
+  checklist: Record<string, Record<string, string[]>>;
 } {
   const scores: Record<string, Record<string, number>> = {};
   const bonus: Record<string, Record<string, boolean>> = {};
+  const checklist: Record<string, Record<string, string[]>> = {};
   const qs = Array.isArray(questions) && questions.length > 0 ? questions : DEFAULT_TARBIYAH_QUESTIONS;
   const tQs = qs.filter(isTarbiyahTeacherQuestion);
   const evalMs = targetDateYmd ? ymdToMiddayIstMs(targetDateYmd) : Date.now();
@@ -183,6 +185,7 @@ function extractTeacherDraftForCycle(
     if (!rec) return;
     const stuScores: Record<string, number> = {};
     const stuBonus: Record<string, boolean> = {};
+    const stuChecklist: Record<string, string[]> = {};
 
     tQs.forEach((q) => {
       const bucket = getQuestionCadenceBucket(q);
@@ -194,6 +197,9 @@ function extractTeacherDraftForCycle(
           if (typeof periodEntry.bonusScore === "number" && periodEntry.bonusScore > 0) {
             stuBonus[q.id] = true;
           }
+          if (Array.isArray(periodEntry.selectedChecklist)) {
+            stuChecklist[q.id] = periodEntry.selectedChecklist;
+          }
         }
       } else {
         if (typeof rec.teacherScores?.[q.id] === "number") {
@@ -202,14 +208,18 @@ function extractTeacherDraftForCycle(
         if (typeof rec.teacherBonusScores?.[q.id] === "number" && rec.teacherBonusScores[q.id] > 0) {
           stuBonus[q.id] = true;
         }
+        if (Array.isArray(rec.teacherChecklistSelections?.[q.id])) {
+          stuChecklist[q.id] = rec.teacherChecklistSelections[q.id];
+        }
       }
     });
 
     if (Object.keys(stuScores).length > 0) scores[sid] = stuScores;
     if (Object.keys(stuBonus).length > 0) bonus[sid] = stuBonus;
+    if (Object.keys(stuChecklist).length > 0) checklist[sid] = stuChecklist;
   });
 
-  return { scores, bonus };
+  return { scores, bonus, checklist };
 }
 
 function isUsthadBeforeStartTimestamp(val?: string | null, nowMs: number = Date.now()): boolean {
@@ -431,6 +441,9 @@ export default function UsthadPortal({
   const [tarbiyahDraftMap, setTarbiyahDraftMap] = useState<Record<string, Record<string, number>>>({});
   const [tarbiyahBonusDraftMap, setTarbiyahBonusDraftMap] = useState<
     Record<string, Record<string, boolean>>
+  >({});
+  const [tarbiyahChecklistDraftMap, setTarbiyahChecklistDraftMap] = useState<
+    Record<string, Record<string, string[]>>
   >({});
   const [expandedTarbiyahStudentId, setExpandedTarbiyahStudentId] = useState<string | null>(null);
   const [hasUnsavedTarbiyah, setHasUnsavedTarbiyah] = useState<boolean>(false);
@@ -682,6 +695,7 @@ export default function UsthadPortal({
         );
         setTarbiyahDraftMap(extracted.scores);
         setTarbiyahBonusDraftMap(extracted.bonus);
+        setTarbiyahChecklistDraftMap(extracted.checklist);
         setHasUnsavedTarbiyah(false);
       }
     },
@@ -1347,7 +1361,10 @@ export default function UsthadPortal({
       const rec: StudentTarbiyahRecord | undefined = clsRecords[st.id];
       const tScores = tarbiyahDraftMap[st.id] || {};
       const tBonusFlags = tarbiyahBonusDraftMap[st.id] || {};
-      const hasDraftOverride = Boolean(tarbiyahDraftMap[st.id] || tarbiyahBonusDraftMap[st.id]);
+      const tChecklist = tarbiyahChecklistDraftMap[st.id] || {};
+      const hasDraftOverride = Boolean(
+        tarbiyahDraftMap[st.id] || tarbiyahBonusDraftMap[st.id] || tarbiyahChecklistDraftMap[st.id]
+      );
 
       const previewMerged = hasDraftOverride
         ? mergeSidePeriodSubmission({
@@ -1356,6 +1373,7 @@ export default function UsthadPortal({
             side: "teacher",
             periodBaseScores: tScores,
             periodBonusChecked: tBonusFlags,
+            periodChecklistSelections: tChecklist,
             studentMeta: {
               studentId: st.id,
               studentName: st.name || "",
@@ -1499,6 +1517,7 @@ export default function UsthadPortal({
     allTarbiyahQuestions,
     tarbiyahDraftMap,
     tarbiyahBonusDraftMap,
+    tarbiyahChecklistDraftMap,
     loggedInUsthad?.name,
     effectiveTeacherEvalMs,
     teacherEvalOptions,
@@ -1520,6 +1539,7 @@ export default function UsthadPortal({
       const extracted = extractTeacherDraftForCycle(clsRecs, cycle?.questions, cycle, dateYmd);
       setTarbiyahDraftMap(extracted.scores);
       setTarbiyahBonusDraftMap(extracted.bonus);
+      setTarbiyahChecklistDraftMap(extracted.checklist);
       setHasUnsavedTarbiyah(false);
     },
     [assignedClass, assignedDiv]
@@ -1746,7 +1766,10 @@ export default function UsthadPortal({
       const prev: StudentTarbiyahRecord = existingRecs[st.id] || ({} as StudentTarbiyahRecord);
       const tScores: Record<string, number> = tarbiyahDraftMap[st.id] || {};
       const tBonusFlags: Record<string, boolean> = tarbiyahBonusDraftMap[st.id] || {};
-      const hasDraftChange = Boolean(tarbiyahDraftMap[st.id] || tarbiyahBonusDraftMap[st.id]);
+      const tChecklist: Record<string, string[]> = tarbiyahChecklistDraftMap[st.id] || {};
+      const hasDraftChange = Boolean(
+        tarbiyahDraftMap[st.id] || tarbiyahBonusDraftMap[st.id] || tarbiyahChecklistDraftMap[st.id]
+      );
 
       const merged = mergeSidePeriodSubmission({
         questions: allTarbiyahQuestions,
@@ -1754,6 +1777,7 @@ export default function UsthadPortal({
         side: "teacher",
         periodBaseScores: tScores,
         periodBonusChecked: tBonusFlags,
+        periodChecklistSelections: tChecklist,
         studentMeta: {
           studentId: st.id,
           studentName: st.name || "",
@@ -3506,6 +3530,25 @@ export default function UsthadPortal({
                               false,
                               {
                                 widgetKey: `${st.id}_${q.id}`,
+                                selectedChecklist: tarbiyahChecklistDraftMap[st.id]?.[q.id],
+                                onChecklistChange: (keys, totalScore) => {
+                                  if (qDisabled) return;
+                                  setHasUnsavedTarbiyah(true);
+                                  setTarbiyahChecklistDraftMap((prev) => ({
+                                    ...prev,
+                                    [st.id]: {
+                                      ...(prev[st.id] || {}),
+                                      [q.id]: keys,
+                                    },
+                                  }));
+                                  setTarbiyahDraftMap((prev) => ({
+                                    ...prev,
+                                    [st.id]: {
+                                      ...(prev[st.id] || {}),
+                                      [q.id]: totalScore,
+                                    },
+                                  }));
+                                },
                                 ...(isGamifiedTarbiyah
                                   ? { uiStyle: "gamified", onFeedback: fireGamifiedWidgetFeedback }
                                   : {}),

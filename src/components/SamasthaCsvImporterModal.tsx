@@ -202,15 +202,38 @@ export default function SamasthaCsvImporterModal({
     );
 
     // Smart column index matcher covering BOTH Samastha CSV AND 17-Field Master Excel
-    const idIdx = headerCols.findIndex(
+    const explicitIdIdx = headerCols.findIndex(
       (h) =>
         h === "samasthaid" ||
         h === "studentid" ||
         h === "regid" ||
         h === "registrationid" ||
-        h === "id" ||
-        h === "uid"
+        h === "id"
     );
+    const uidIdx = headerCols.findIndex((h) => h === "uid");
+    const explicitAadhaarIdx = headerCols.findIndex(
+      (h) => h.includes("adhaar") || h.includes("aadhaar") || h.includes("adhar")
+    );
+
+    let uidLooksLikeAadhaar = false;
+    if (uidIdx !== -1 && explicitAadhaarIdx === -1) {
+      const sampleUidVals: string[] = [];
+      for (let s = 1; s < Math.min(lines.length, 16); s++) {
+        const sRow = parseCSVLine(lines[s], delimiter);
+        const val = (sRow[uidIdx] || "").trim();
+        if (val) sampleUidVals.push(val);
+      }
+      if (
+        sampleUidVals.length > 0 &&
+        sampleUidVals.every(
+          (val) => !/[a-zA-Z]/.test(val) && val.replace(/\D/g, "").length >= 10
+        )
+      ) {
+        uidLooksLikeAadhaar = true;
+      }
+    }
+
+    const idIdx = explicitIdIdx !== -1 ? explicitIdIdx : !uidLooksLikeAadhaar ? uidIdx : -1;
     const rollNoIdx = headerCols.findIndex(
       (h) =>
         h === "rollno" ||
@@ -238,9 +261,7 @@ export default function SamasthaCsvImporterModal({
         !h.includes("phone")
     );
     const dobIdx = headerCols.findIndex((h) => h === "dob" || h.includes("dob") || h.includes("birth"));
-    const aadhaarIdx = headerCols.findIndex(
-      (h) => h.includes("adhaar") || h.includes("aadhaar") || h.includes("adhar")
-    );
+    const aadhaarIdx = explicitAadhaarIdx !== -1 ? explicitAadhaarIdx : uidLooksLikeAadhaar ? uidIdx : -1;
     const genderIdx = headerCols.findIndex(
       (h) => h === "gender" || h.includes("gender") || h.includes("sex")
     );

@@ -63,8 +63,6 @@ import SadarRanksPublishTab from "./tarbiyah/SadarRanksPublishTab";
 import SadarQuestionsTab from "./tarbiyah/SadarQuestionsTab";
 import SadarSettingsTab from "./tarbiyah/SadarSettingsTab";
 import ConfirmModal, { ConfirmDialogOptions } from "./ConfirmModal";
-import SamasthaCsvImporterModal from "./SamasthaCsvImporterModal";
-import QuickStudentAddSheet from "./QuickStudentAddSheet";
 import TarbiyahSaveErrorModal from "./tarbiyah/TarbiyahSaveErrorModal";
 import { validateTarbiyahCycleDeadlines, TarbiyahValidationError } from "../utils/tarbiyahValidation";
 import { computeTarbiyahCycleDiffs } from "../utils/tarbiyahDiff";
@@ -113,11 +111,8 @@ export default function TarbiyahManager({
   activeUsthadSession = null,
   deletedStudentIds = [],
   classDivisionsMap = {},
-  autoCalculateMeeladCategory = true,
   onBackToWorkspace,
-  onImportStudents,
   onUpsertStudents,
-  onUpdateClassDivisions,
   studentPinSource = "dob",
   onSyncStudentPinSource,
 }: TarbiyahManagerProps) {
@@ -161,8 +156,6 @@ export default function TarbiyahManager({
   const [highlightedCycleId, setHighlightedCycleId] = useState<string | null>(null);
   const [hubFeedback, setHubFeedback] = useState<{ title: string; subtitle: string } | null>(null);
   const [confirmOptions, setConfirmOptions] = useState<ConfirmDialogOptions | null>(null);
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [csvImportOpen, setCsvImportOpen] = useState(false);
   const [validationErrors, setValidationErrors] = useState<TarbiyahValidationError[]>([]);
   const [serverErrorModalText, setServerErrorModalText] = useState<string | null>(null);
   const [isErrorModalOpen, setIsErrorModalOpen] = useState(false);
@@ -689,11 +682,21 @@ export default function TarbiyahManager({
   };
 
   const handleUpsertStudentPin = (st: Student, customPin: string) => {
+    const cleanPin = customPin.trim();
+    const nowIso = new Date().toISOString();
     const updatedStudent = sanitizeStudentRecord({
       ...st,
-      customPin: customPin || undefined,
-      accessPin: customPin || undefined,
-      updatedAt: new Date().toISOString(),
+      customPin: cleanPin || undefined,
+      pinResetRequest: cleanPin
+        ? {
+            newPin: cleanPin,
+            status: "approved",
+            requestedAt: st.pinResetRequest?.requestedAt || nowIso,
+            reviewedAt: nowIso,
+            reviewedBy: activeUsthadSession?.name || "സദർ ഉസ്താദ്",
+          }
+        : undefined,
+      updatedAt: nowIso,
     });
     if (onUpsertStudents) {
       onUpsertStudents([updatedStudent]);
@@ -866,8 +869,6 @@ export default function TarbiyahManager({
                 availableClasses={availableClasses}
                 defaultEvaluatorName={activeUsthadSession?.name || "സദർ ഉസ്താദ്"}
                 onUpdateCycle={handleUpdateActiveCycle}
-                onOpenQuickAdd={() => setQuickAddOpen(true)}
-                onOpenCsvImporter={() => setCsvImportOpen(true)}
                 onUpsertStudentPin={handleUpsertStudentPin}
                 themeDark={themeDark}
               />
@@ -927,6 +928,7 @@ export default function TarbiyahManager({
                 onUpdateCycle={handleUpdateActiveCycle}
                 onArchiveToggle={handleArchiveToggle}
                 onRequestDelete={executeDeleteCycle}
+                onSyncStudentPinSource={onSyncStudentPinSource}
                 focusedFieldId={focusedFieldId}
                 themeDark={themeDark}
               />
@@ -1098,54 +1100,6 @@ export default function TarbiyahManager({
         serverError={serverErrorModalText}
         themeDark={themeDark}
       />
-
-      {quickAddOpen && (
-        <QuickStudentAddSheet
-          isOpen={quickAddOpen}
-          onClose={() => setQuickAddOpen(false)}
-          students={workspaceStudents}
-          classDivisionsMap={classDivisionsMap}
-          madrasaName={madrasaName}
-          madrasaPlace={madrasaPlace}
-          autoCalculateMeeladCategory={autoCalculateMeeladCategory}
-          studentPinSource={studentPinSource}
-          instId={canonicalId}
-          onUpsertStudents={(upserted) => {
-            if (onUpsertStudents) onUpsertStudents(upserted);
-            else {
-              const next = mergeMasterStudents(workspaceStudents, upserted, getDeletedTombstones());
-              try { localStorage.setItem("madrasa_students", JSON.stringify(next)); } catch {}
-              dispatchHubSyncEvent("tarbiyah", "students_updated");
-            }
-          }}
-          onUpdateClassDivisions={onUpdateClassDivisions}
-          onOpenSamasthaImporter={() => {
-            setQuickAddOpen(false);
-            setCsvImportOpen(true);
-          }}
-          isDark={themeDark}
-        />
-      )}
-
-      {csvImportOpen && (
-        <SamasthaCsvImporterModal
-          isOpen={csvImportOpen}
-          onClose={() => setCsvImportOpen(false)}
-          onImportStudents={(imported) => {
-            if (onImportStudents) onImportStudents(imported);
-            else if (onUpsertStudents) onUpsertStudents(imported);
-            else {
-              const next = mergeMasterStudents(workspaceStudents, imported, getDeletedTombstones());
-              try { localStorage.setItem("madrasa_students", JSON.stringify(next)); } catch {}
-              dispatchHubSyncEvent("tarbiyah", "students_updated");
-            }
-          }}
-          madrasaName={madrasaName}
-          existingStudents={workspaceStudents}
-          existingStudentsCount={workspaceStudents.length}
-          isDark={themeDark}
-        />
-      )}
     </div>
   );
 }

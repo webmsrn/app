@@ -84,6 +84,7 @@ export default function SadarQuestionsTab({
     if (t === "stars") return "നക്ഷത്രങ്ങൾ";
     if (t === "namaz_options") return "നിസ്കാരം";
     if (t === "mcq_points") return "ഓപ്ഷനുകൾ";
+    if (t === "checklist_points") return "ടിക്ക് ചെക്ക്‌ലിസ്റ്റ്";
     if (t === "grade_pills") return "ഗ്രേഡ്";
     if (t === "yes_no") return "ഉണ്ട്/ഇല്ല";
     if (t === "slider") return "സ്ലൈഡർ";
@@ -217,6 +218,11 @@ export default function SadarQuestionsTab({
             options: effectiveOptions,
             maxPoints,
           })
+        : effectiveOptions.length > 0 && answerType === "checklist_points"
+          ? Math.max(
+              effectiveOptions.reduce((s, o) => s + Math.max(0, Number(o.points) || 0), 0),
+              1
+            )
         : effectiveOptions.length > 0 && (answerType === "mcq_points" || answerType === "grade_pills" || answerType === "yes_no")
           ? Math.max(...effectiveOptions.map((o) => Number(o.points) || 0), 1)
           : Math.max(1, Number(maxPoints) || 5);
@@ -450,7 +456,8 @@ export default function SadarQuestionsTab({
               >
                 <option value="stars">നക്ഷത്രങ്ങൾ (1–10)</option>
                 <option value="namaz_options">നിസ്കാര ഓപ്ഷനുകൾ</option>
-                <option value="mcq_points">ഓപ്ഷനുകൾ</option>
+                <option value="mcq_points">ഓപ്ഷനുകൾ (ഒരെണ്ണം തിരഞ്ഞെടുക്കാം)</option>
+                <option value="checklist_points">ടിക്ക് ചെക്ക്‌ലിസ്റ്റ് (ഒന്നിലധികം തിരഞ്ഞെടുക്കാം)</option>
                 <option value="grade_pills">ഗ്രേഡുകൾ (A+ – D)</option>
                 <option value="yes_no">ഉണ്ട് / ഭാഗികം / ഇല്ല</option>
                 <option value="slider">സ്ലൈഡർ</option>
@@ -555,8 +562,16 @@ export default function SadarQuestionsTab({
 
           {options.length > 0 && answerType !== "namaz_options" && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold">ഓപ്ഷനുകളും പോയിന്റുകളും</label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="text-xs font-bold block">ഓപ്ഷനുകളും പോയിന്റുകളും</label>
+                  {answerType === "checklist_points" && (
+                    <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      ടിക്ക് ചെയ്യുന്നവയുടെ പോയിന്റുകൾ കൂടും · ആകെ പരമാവധി:{" "}
+                      {options.reduce((s, o) => s + Math.max(0, Number(o.points) || 0), 0)} pt
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setOptions((prev) => [...prev, { label: `opt_${prev.length + 1}`, labelMl: "പുതിയ ഓപ്ഷൻ", points: 5 }])}

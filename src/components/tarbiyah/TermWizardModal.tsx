@@ -1081,12 +1081,17 @@ export default function TermWizardModal({
           })
         : qAnswerType === "stars"
           ? Math.max(1, Number(qMaxPoints) || 5)
-          : effectiveQOptions.length > 0 &&
-              (qAnswerType === "mcq_points" ||
-                qAnswerType === "grade_pills" ||
-                qAnswerType === "yes_no")
-            ? Math.max(...effectiveQOptions.map((o) => Number(o.points) || 0), 1)
-            : Math.max(1, Number(qMaxPoints) || 5);
+          : effectiveQOptions.length > 0 && qAnswerType === "checklist_points"
+            ? Math.max(
+                effectiveQOptions.reduce((s, o) => s + Math.max(0, Number(o.points) || 0), 0),
+                1
+              )
+            : effectiveQOptions.length > 0 &&
+                (qAnswerType === "mcq_points" ||
+                  qAnswerType === "grade_pills" ||
+                  qAnswerType === "yes_no")
+              ? Math.max(...effectiveQOptions.map((o) => Number(o.points) || 0), 1)
+              : Math.max(1, Number(qMaxPoints) || 5);
 
     const hasDailySideOverride = Boolean(dailyTimeBySide.parent || dailyTimeBySide.teacher);
     const prevQ = editingQId ? questions.find((x) => x.id === editingQId) : undefined;
@@ -1721,7 +1726,8 @@ export default function TermWizardModal({
                       <option value="stars">നക്ഷത്രങ്ങൾ (1–10)</option>
                       <option value="namaz_options">നിസ്കാര ഓപ്ഷനുകൾ</option>
                       <option value="yes_no">ഉണ്ട് / ഭാഗികം / ഇല്ല</option>
-                      <option value="mcq_points">ഓപ്ഷനുകൾ</option>
+                      <option value="mcq_points">ഓപ്ഷനുകൾ (ഒരെണ്ണം തിരഞ്ഞെടുക്കാം)</option>
+                      <option value="checklist_points">ടിക്ക് ചെക്ക്‌ലിസ്റ്റ് (ഒന്നിലധികം തിരഞ്ഞെടുക്കാം)</option>
                       <option value="grade_pills">ഗ്രേഡുകൾ (A+ – D)</option>
                       <option value="slider">സ്ലൈഡർ</option>
                       <option value="numeric">നമ്പർ</option>
@@ -1903,8 +1909,16 @@ export default function TermWizardModal({
 
                 {qOptions.length > 0 && qAnswerType !== "namaz_options" && (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[11px] font-bold">ഓപ്ഷനുകൾ & പോയിന്റ്</label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="text-[11px] font-bold block">ഓപ്ഷനുകൾ & പോയിന്റ്</label>
+                        {qAnswerType === "checklist_points" && (
+                          <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            ടിക്ക് ചെയ്യുന്നവയുടെ പോയിന്റ് കൂടും · ആകെ പരമാവധി:{" "}
+                            {qOptions.reduce((s, o) => s + Math.max(0, Number(o.points) || 0), 0)} pt
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={() =>

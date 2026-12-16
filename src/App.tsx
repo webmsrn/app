@@ -863,7 +863,10 @@ export default function App() {
           studentPinSource={studentPinSource}
           onSyncStudentPinSource={(src) => {
             setStudentPinSource(src);
-            localStorage.setItem("madrasa_student_pin_source", src);
+            try {
+              localStorage.setItem("madrasa_student_pin_source", src);
+            } catch {}
+            setIsCloudSyncPending(true);
           }}
         />
       )}
