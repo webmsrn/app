@@ -1523,22 +1523,7 @@ export default function ParentPortal({
       }
     };
 
-    const cfg = loadSheetsConfig();
-    if (dataSourceMode === "sheets" && cfg?.spreadsheetId) {
-      setConfirmOptions({
-        title: "PIN മാറ്റാൻ അപേക്ഷ സമർപ്പിക്കണോ?",
-        message: "നിങ്ങൾ നൽകിയ പുതിയ PIN ഉസ്താദിന്റെ അംഗീകാരത്തിനായി സെർവറിലേക്ക് അയക്കും.",
-        confirmText: "അപേക്ഷ അയക്കുക",
-        cancelText: "വേണ്ട",
-        type: "info",
-        icon: "upload",
-        onConfirm: () => {
-          void submitPinReset();
-        },
-      });
-    } else {
-      await submitPinReset();
-    }
+    await submitPinReset();
   };
 
   // =========================================================================

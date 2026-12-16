@@ -2134,57 +2134,44 @@ export default function UsthadPortal({
     };
 
     const cfg = loadSheetsConfig();
+    applyPinLocal();
     if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
-      setConfirmOptions({
-        title: approve ? "പുതിയ PIN അംഗീകരിക്കണോ?" : "PIN മാറ്റൽ നിരസിക്കണോ?",
-        message: approve
-          ? `${targetStu?.name || "വിദ്യാർത്ഥി"} ആവശ്യപ്പെട്ട പുതിയ PIN (${newPin}) സെർവറിലേക്ക് രേഖപ്പെടുത്തും.`
-          : `${targetStu?.name || "വിദ്യാർത്ഥി"}-യുടെ PIN അപേക്ഷ നിരസിച്ചതായി സെർവറിലേക്ക് രേഖപ്പെടുത്തും.`,
-        confirmText: approve ? "അംഗീകരിക്കുക" : "നിരസിക്കുക",
-        cancelText: "റദ്ദാക്കുക",
-        type: approve ? "success" : "danger",
-        icon: "sparkles",
-        onConfirm: async () => {
-          applyPinLocal();
-          setIsSavingPatch(true);
-          try {
-            const res = await appendPatchEntryToSheet(
-              cfg.spreadsheetId,
-              {
-                id: `${Date.now()}_pin`,
-                type: "usthad_patch",
-                targetId: loggedInUsthad.id,
-                payload: {
-                  usthadName: loggedInUsthad.name,
-                  kind: "parent_pin_reset",
-                  classKey: assignedClass,
-                  studentId,
-                  newPin: approve ? newPin : undefined,
-                  approve,
-                },
-                status: "pending",
-                createdAt: nowIso,
-              },
-              { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
-            );
-            if (res.ok) {
-              showToast(
-                approve
-                  ? `✅ പാരന്റ് PIN (${newPin}) അംഗീകരിച്ച് സെർവറിലേക്ക് അയച്ചു.`
-                  : "അഭ്യർത്ഥന നിരസിച്ചു."
-              );
-            } else {
-              showToast("ലോക്കലായി അപ്ഡേറ്റ് ചെയ്തു.", "error");
-            }
-          } catch (err: any) {
-            showToast(err?.message || "PIN അപ്ഡേറ്റിൽ തടസ്സം.", "error");
-          } finally {
-            setIsSavingPatch(false);
-          }
-        },
-      });
+      setIsSavingPatch(true);
+      try {
+        const res = await appendPatchEntryToSheet(
+          cfg.spreadsheetId,
+          {
+            id: `${Date.now()}_pin`,
+            type: "usthad_patch",
+            targetId: loggedInUsthad.id,
+            payload: {
+              usthadName: loggedInUsthad.name,
+              kind: "parent_pin_reset",
+              classKey: assignedClass,
+              studentId,
+              newPin: approve ? newPin : undefined,
+              approve,
+            },
+            status: "pending",
+            createdAt: nowIso,
+          },
+          { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+        );
+        if (res.ok) {
+          showToast(
+            approve
+              ? `✅ പാരന്റ് PIN (${newPin}) അംഗീകരിച്ച് സെർവറിലേക്ക് അയച്ചു.`
+              : "അഭ്യർത്ഥന നിരസിച്ചു."
+          );
+        } else {
+          showToast("ലോക്കലായി അപ്ഡേറ്റ് ചെയ്തു.", "error");
+        }
+      } catch (err: any) {
+        showToast(err?.message || "PIN അപ്ഡേറ്റിൽ തടസ്സം.", "error");
+      } finally {
+        setIsSavingPatch(false);
+      }
     } else {
-      applyPinLocal();
       showToast(approve ? `✅ പാരന്റ് PIN (${newPin}) അംഗീകരിച്ചു.` : "അഭ്യർത്ഥന നിരസിച്ചു.");
     }
   };
