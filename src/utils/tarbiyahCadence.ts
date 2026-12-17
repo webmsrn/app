@@ -3997,6 +3997,9 @@ export function buildParentDayInactivePreviewQuestions(
     }
 
     if (!appliesOnDay) return;
+    if (bucket === "daily" && dailySkipped) return;
+    if (bucket === "weekly" && weeklySkipped) return;
+    if (isCustomIntervalBucket(bucket) && isHolidayOrSkipped) return;
 
     const bMax = computeQuestionBonusMaxPoints(q);
     const parentMax = computeQuestionBaseMaxPoints(q) + bMax;
