@@ -435,11 +435,7 @@ export const ParentProgramCalendarPanel: React.FC<ParentProgramCalendarPanelProp
                 </div>
               )}
 
-              {selectedDay.isHoliday && (
-                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 font-bold text-xs">
-                  ഈ ദിവസം പ്രോഗ്രാമിൽ അവധി / ഒഴിവാക്കിയ ദിനമായി രേഖപ്പെടുത്തിയിരിക്കുന്നു.
-                </div>
-              )}
+
 
               {selectedDay.isLockedBySadar && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 font-bold text-xs flex items-center gap-2">

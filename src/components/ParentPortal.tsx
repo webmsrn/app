@@ -12,6 +12,7 @@ import {
   Sparkles,
   MessageCircle,
   RefreshCw,
+  RotateCcw,
   LogOut,
   Eye,
   EyeOff,
@@ -206,9 +207,29 @@ interface ParentTarbiyahOutboxItem {
   createdAt: string;
 }
 
+interface SimpleCaptchaChallenge {
+  num1: number;
+  num2: number;
+  operator: "+" | "-";
+  answer: number;
+}
+
+function generateSimpleCaptcha(): SimpleCaptchaChallenge {
+  const n1 = Math.floor(Math.random() * 8) + 2; // 2 to 9
+  const n2 = Math.floor(Math.random() * 7) + 1; // 1 to 7
+  if (Math.random() > 0.35) {
+    return { num1: n1, num2: n2, operator: "+", answer: n1 + n2 };
+  } else {
+    const higher = Math.max(n1, n2);
+    const lower = Math.min(n1, n2);
+    return { num1: higher, num2: lower, operator: "-", answer: higher - lower };
+  }
+}
+
 interface ParentPortalProps {
   instId?: string;
   defaultMadrasaId?: string;
+  requireCaptcha?: boolean;
   onBackToLanding?: () => void;
 }
 
@@ -554,6 +575,7 @@ function buildStudentPayloadFromRaw(
 export default function ParentPortal({
   instId = "default",
   defaultMadrasaId = "default",
+  requireCaptcha: propRequireCaptcha,
   onBackToLanding,
 }: ParentPortalProps) {
   const urlParams = useMemo(() => {
@@ -605,12 +627,39 @@ export default function ParentPortal({
   );
   const [studentPinSource, setStudentPinSource] = useState<StudentPinSourceType>("dob");
   const [siblingSecurityMode, setSiblingSecurityMode] = useState<SiblingSecurityMode>("strict_family_phone");
+  const [requireCaptcha, setRequireCaptcha] = useState<boolean>(() => {
+    if (typeof propRequireCaptcha === "boolean") return propRequireCaptcha;
+    return localStorage.getItem("madrasa_require_parent_captcha") === "true";
+  });
+  const [captchaChallenge, setCaptchaChallenge] = useState<SimpleCaptchaChallenge>(() => generateSimpleCaptcha());
+  const [captchaAnswerInput, setCaptchaAnswerInput] = useState<string>("");
+
+  useEffect(() => {
+    if (typeof propRequireCaptcha === "boolean") {
+      setRequireCaptcha(propRequireCaptcha);
+    }
+  }, [propRequireCaptcha]);
 
   // Selection & Login State
   const [selectedClass, setSelectedClass] = useState<string>(
     urlParams.classLevel ? normalizeHubClass(urlParams.classLevel) : ""
   );
   const [selectedDivision, setSelectedDivision] = useState<string>(urlParams.division || "All");
+
+  const availableDivisionsForSelectedClass = useMemo(() => {
+    if (!selectedClass || !directoryClasses[selectedClass]) return [];
+    const set = new Set<string>();
+    directoryClasses[selectedClass].forEach((s) => {
+      const d = (s.division || "").trim().toUpperCase();
+      if (d && d !== "ALL" && d !== "-" && d !== "GENERAL") {
+        set.add(d);
+      }
+    });
+    return Array.from(set).sort();
+  }, [directoryClasses, selectedClass]);
+
+  const hasMultipleDivisions = availableDivisionsForSelectedClass.length > 1;
+
   const [selectedStudentId, setSelectedStudentId] = useState<string>(urlParams.studentId || "");
   const [enteredPin, setEnteredPin] = useState<string>("");
   const [showPinText, setShowPinText] = useState<boolean>(false);
@@ -821,6 +870,9 @@ export default function ParentPortal({
         });
         setStudentPinSource(snap.meta.studentPinSource || "dob");
         setSiblingSecurityMode(secMode);
+        if (typeof (snap.meta as any)?.requireParentCaptcha === "boolean") {
+          setRequireCaptcha((snap.meta as any).requireParentCaptcha);
+        }
         setAllRawStudents(patched.students);
         setAllRawCycles(patched.cycles);
         setMadrasaUsthads(patched.usthads);
@@ -1032,9 +1084,29 @@ export default function ParentPortal({
     if (e) e.preventDefault();
     setLoginError(null);
 
+    if (!selectedClass) {
+      setLoginError("ദയവായി ക്ലാസ്സ് തിരഞ്ഞെടുക്കുക.");
+      return;
+    }
+
+    if (hasMultipleDivisions && (!selectedDivision || selectedDivision === "All")) {
+      setLoginError("ദയവായി ഡിവിഷൻ തിരഞ്ഞെടുക്കുക.");
+      return;
+    }
+
     if (!selectedStudentId) {
       setLoginError("ദയവായി വിദ്യാർത്ഥിയുടെ പേര് തിരഞ്ഞെടുക്കുക.");
       return;
+    }
+
+    if (requireCaptcha) {
+      const enteredNum = parseInt(captchaAnswerInput.trim(), 10);
+      if (isNaN(enteredNum) || enteredNum !== captchaChallenge.answer) {
+        setLoginError("ക്യാപ്ച ഉത്തരം തെറ്റാണ്. പുതിയ ചോദ്യത്തിന് ശരിയായ ഉത്തരം നൽകുക.");
+        setCaptchaChallenge(generateSimpleCaptcha());
+        setCaptchaAnswerInput("");
+        return;
+      }
     }
 
     const stu = allRawStudents.find((s) => s.id === selectedStudentId && s.isActive !== false);
@@ -1731,9 +1803,16 @@ export default function ParentPortal({
   // =========================================================================
   if (!activeChild) {
     const classNames = sortClassNames(Object.keys(directoryClasses));
-    const classStudents = (directoryClasses[selectedClass] || []).filter((s) =>
-      selectedDivision && selectedDivision !== "All" ? s.division === selectedDivision : true
-    );
+    const classStudents = (directoryClasses[selectedClass] || []).filter((s) => {
+      if (hasMultipleDivisions) {
+        const sDiv = (s.division || "").trim().toUpperCase();
+        const curDiv = (selectedDivision || "").trim().toUpperCase();
+        return curDiv && curDiv !== "ALL" ? sDiv === curDiv : false;
+      }
+      return selectedDivision && selectedDivision !== "All"
+        ? (s.division || "").trim().toUpperCase() === selectedDivision.trim().toUpperCase()
+        : true;
+    });
     const pinMeta = getPasswordFieldMetaMl(studentPinSource);
 
     return (
@@ -1798,19 +1877,56 @@ export default function ParentPortal({
                 </select>
               </div>
 
+              {hasMultipleDivisions && (
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-700 mb-1.5 flex items-center justify-between">
+                    <span>ഡിവിഷൻ തിരഞ്ഞെടുക്കുക (നിർബന്ധം)</span>
+                    <span className="text-[10px] text-emerald-700 font-extrabold bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                      {availableDivisionsForSelectedClass.length} ഡിവിഷനുകൾ ലഭ്യമാണ്
+                    </span>
+                  </label>
+                  <select
+                    value={selectedDivision === "All" ? "" : selectedDivision}
+                    onChange={(e) => {
+                      setSelectedDivision(e.target.value || "All");
+                      setSelectedStudentId("");
+                      setLoginError(null);
+                    }}
+                    className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500 ring-1 ring-emerald-500/20"
+                    required
+                  >
+                    <option value="">-- ഡിവിഷൻ തിരഞ്ഞെടുക്കുക --</option>
+                    {availableDivisionsForSelectedClass.map((div) => (
+                      <option key={div} value={div}>
+                        ഡിവിഷൻ {div}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
                   വിദ്യാർത്ഥിയുടെ പേര്
                 </label>
                 <select
                   value={selectedStudentId}
+                  disabled={!selectedClass || (hasMultipleDivisions && (!selectedDivision || selectedDivision === "All"))}
                   onChange={(e) => {
                     setSelectedStudentId(e.target.value);
                     setLoginError(null);
                   }}
-                  className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500"
+                  className="w-full min-h-[46px] px-3.5 rounded-2xl border border-slate-200 bg-slate-50 text-sm font-bold outline-none focus:border-emerald-500 disabled:opacity-60 disabled:bg-slate-100"
                 >
-                  <option value="">-- കുട്ടിയെ തിരഞ്ഞെടുക്കുക --</option>
+                  <option value="">
+                    {!selectedClass
+                      ? "-- ആദ്യം ക്ലാസ്സ് തിരഞ്ഞെടുക്കുക --"
+                      : hasMultipleDivisions && (!selectedDivision || selectedDivision === "All")
+                      ? "-- ആദ്യം ഡിവിഷൻ തിരഞ്ഞെടുക്കുക --"
+                      : classStudents.length === 0
+                      ? "-- കുട്ടികളെ കണ്ടെത്തിയില്ല --"
+                      : "-- കുട്ടിയെ തിരഞ്ഞെടുക്കുക --"}
+                  </option>
                   {classStudents.map((stu) => (
                     <option key={stu.id} value={stu.id}>
                       {stu.rollNo ? `${stu.rollNo}. ` : ""}
@@ -1921,9 +2037,54 @@ export default function ParentPortal({
                 </div>
               )}
 
+              {/* SIMPLE CAPTCHA CHALLENGE */}
+              {requireCaptcha && (
+                <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/70 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-extrabold text-amber-950 flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>സുരക്ഷാ പരിശോധന (Captcha)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCaptchaChallenge(generateSimpleCaptcha());
+                        setCaptchaAnswerInput("");
+                      }}
+                      className="text-[11px] font-bold text-amber-800 hover:text-amber-950 flex items-center gap-1 cursor-pointer"
+                      title="പുതിയ ചോദ്യം"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>മാറ്റുക</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="px-4 py-2 rounded-xl bg-white border border-amber-300 font-mono text-base font-extrabold text-slate-800 tracking-wider shadow-2xs select-none">
+                      {captchaChallenge.num1} {captchaChallenge.operator} {captchaChallenge.num2} = ?
+                    </div>
+                    <input
+                      type="number"
+                      value={captchaAnswerInput}
+                      onChange={(e) => {
+                        setCaptchaAnswerInput(e.target.value);
+                        setLoginError(null);
+                      }}
+                      placeholder="ഉത്തരം"
+                      className="w-28 min-h-[44px] px-3 rounded-xl border border-amber-300 bg-white text-base font-bold text-center outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 shadow-2xs"
+                      required
+                    />
+                  </div>
+                </div>
+              )}
+
               <button
                 type="submit"
-                disabled={loginLoading || !selectedStudentId}
+                disabled={
+                  loginLoading ||
+                  !selectedStudentId ||
+                  (hasMultipleDivisions && (!selectedDivision || selectedDivision === "All")) ||
+                  (requireCaptcha && !captchaAnswerInput.trim())
+                }
                 className="w-full min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer transition shadow-sm"
               >
                 {loginLoading ? (

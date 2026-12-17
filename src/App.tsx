@@ -149,6 +149,9 @@ export default function App() {
       (localStorage.getItem("madrasa_sibling_security_mode") as SiblingSecurityMode) ||
       "strict_family_phone"
   );
+  const [requireParentCaptcha, setRequireParentCaptcha] = useState<boolean>(
+    () => localStorage.getItem("madrasa_require_parent_captcha") === "true"
+  );
 
   // Core Directory State
   const [students, setStudents] = useState<Student[]>(() => runZeroGhostStartupMigration());
@@ -773,6 +776,12 @@ export default function App() {
           autoCalculateMeeladCategory={autoCalculateMeeladCategory}
           studentPinSource={studentPinSource}
           siblingSecurityMode={siblingSecurityMode}
+          requireParentCaptcha={requireParentCaptcha}
+          onUpdateRequireParentCaptcha={(req) => {
+            setRequireParentCaptcha(req);
+            localStorage.setItem("madrasa_require_parent_captcha", String(req));
+            setIsCloudSyncPending(true);
+          }}
           isCloudSyncing={isCloudSyncing}
           isCloudSyncPending={isCloudSyncPending}
           onRetryCloudSync={triggerManualSyncToSheets}
@@ -883,6 +892,7 @@ export default function App() {
         <ParentPortal
           instId={urlPortalParams.inst || canonicalInstId}
           defaultMadrasaId={urlPortalParams.inst || canonicalInstId}
+          requireCaptcha={requireParentCaptcha}
           onBackToLanding={() => setIsPortalSwitcherOpen(true)}
         />
       )}

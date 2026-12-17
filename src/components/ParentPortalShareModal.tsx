@@ -236,46 +236,64 @@ export default function ParentPortalShareModal({
 
   if (!isOpen) return null;
 
-  const handleExecuteAction = async (
+  const handleExecuteAction = (
     actionType: "copy_url" | "copy_msg" | "whatsapp" | "download_qr"
   ) => {
-    setIsPublishingSnapshot(true);
-    try {
-      if (onEnsureSnapshotPublished) {
-        await onEnsureSnapshotPublished();
+    if (onEnsureSnapshotPublished) {
+      try {
+        const res = onEnsureSnapshotPublished();
+        if (res && typeof (res as Promise<any>).catch === "function") {
+          (res as Promise<any>).catch(() => {});
+        }
+      } catch {}
+    }
+
+    if (actionType === "copy_url") {
+      try {
+        void navigator.clipboard.writeText(generatedUrl);
+      } catch {
+        const textArea = document.createElement("textarea");
+        textArea.value = generatedUrl;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textArea);
       }
-      if (actionType === "copy_url") {
-        await navigator.clipboard.writeText(generatedUrl);
-        setCopiedType("url");
-        setTimeout(() => setCopiedType(null), 2500);
-      } else if (actionType === "copy_msg") {
-        await navigator.clipboard.writeText(whatsappMessage);
-        setCopiedType("msg");
-        setTimeout(() => setCopiedType(null), 2500);
-      } else if (actionType === "download_qr" && qrDataUrl) {
-        const a = document.createElement("a");
-        a.href = qrDataUrl;
-        a.download = `${(madrasaName || "madrasa").replace(/\s+/g, "_")}_parent_portal_qr.png`;
-        a.click();
-      } else if (actionType === "whatsapp") {
-        const cleanPhone =
-          scope === "student" && targetStudent?.phone
-            ? targetStudent.phone.replace(/\D/g, "")
-            : "";
-        const waUrl =
-          cleanPhone.length >= 10
-            ? `https://wa.me/${cleanPhone.length === 10 ? "91" + cleanPhone : cleanPhone}?text=${encodeURIComponent(
-                whatsappMessage
-              )}`
-            : `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappMessage)}`;
-        const a = document.createElement("a");
-        a.href = waUrl;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.click();
+      setCopiedType("url");
+      setTimeout(() => setCopiedType(null), 2000);
+    } else if (actionType === "copy_msg") {
+      try {
+        void navigator.clipboard.writeText(whatsappMessage);
+      } catch {
+        const textArea = document.createElement("textarea");
+        textArea.value = whatsappMessage;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand("copy");
+        document.body.removeChild(textArea);
       }
-    } finally {
-      setIsPublishingSnapshot(false);
+      setCopiedType("msg");
+      setTimeout(() => setCopiedType(null), 2000);
+    } else if (actionType === "download_qr" && qrDataUrl) {
+      const a = document.createElement("a");
+      a.href = qrDataUrl;
+      a.download = `${(madrasaName || "madrasa").replace(/\s+/g, "_")}_parent_portal_qr.png`;
+      a.click();
+    } else if (actionType === "whatsapp") {
+      const cleanPhone =
+        scope === "student" && targetStudent?.phone
+          ? targetStudent.phone.replace(/\D/g, "")
+          : "";
+      const waUrl =
+        cleanPhone.length >= 10
+          ? `https://wa.me/${cleanPhone.length === 10 ? "91" + cleanPhone : cleanPhone}?text=${encodeURIComponent(
+              whatsappMessage
+            )}`
+          : `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappMessage)}`;
+      const opened = window.open(waUrl, "_blank", "noopener,noreferrer");
+      if (!opened) {
+        window.location.href = waUrl;
+      }
     }
   };
 
@@ -475,12 +493,12 @@ export default function ParentPortalShareModal({
               )}
               <button
                 type="button"
-                disabled={!qrDataUrl || isPublishingSnapshot}
-                onClick={() => void handleExecuteAction("download_qr")}
+                disabled={!qrDataUrl}
+                onClick={() => handleExecuteAction("download_qr")}
                 className="min-h-[36px] px-3 rounded-lg bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{isPublishingSnapshot ? "പ്രോസസ്സിംഗ്..." : "QR സേവ്"}</span>
+                <span>QR സേവ്</span>
               </button>
             </div>
 
@@ -523,32 +541,29 @@ export default function ParentPortalShareModal({
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 shrink-0">
           <button
             type="button"
-            disabled={isPublishingSnapshot}
-            onClick={() => void handleExecuteAction("copy_url")}
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            onClick={() => handleExecuteAction("copy_url")}
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             {copiedType === "url" ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedType === "url" ? "ലിങ്ക് കോപ്പി ചെയ്തു" : "ലിങ്ക് കോപ്പി"}</span>
+            <span>{copiedType === "url" ? "കോപ്പി ചെയ്തു" : "ലിങ്ക് കോപ്പി"}</span>
           </button>
 
           <button
             type="button"
-            disabled={isPublishingSnapshot}
-            onClick={() => void handleExecuteAction("copy_msg")}
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+            onClick={() => handleExecuteAction("copy_msg")}
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800"
           >
             {copiedType === "msg" ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-            <span>{copiedType === "msg" ? "സന്ദേശം കോപ്പി ചെയ്തു" : "സന്ദേശം കോപ്പി"}</span>
+            <span>{copiedType === "msg" ? "കോപ്പി ചെയ്തു" : "സന്ദേശം കോപ്പി"}</span>
           </button>
 
           <button
             type="button"
-            disabled={isPublishingSnapshot}
-            onClick={() => void handleExecuteAction("whatsapp")}
-            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
+            onClick={() => handleExecuteAction("whatsapp")}
+            className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-[0.98] transition-transform"
           >
             <MessageCircle className="w-4 h-4" />
-            <span>{isPublishingSnapshot ? "പ്രോസസ്സിംഗ്..." : "WhatsApp-ൽ അയക്കുക"}</span>
+            <span>WhatsApp-ൽ അയക്കുക</span>
           </button>
         </div>
       </div>
