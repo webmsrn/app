@@ -502,9 +502,9 @@ export default function ParentPortalShareModal({
               </button>
             </div>
 
-            <div className={`sm:col-span-2 p-3.5 rounded-2xl border flex flex-col justify-between gap-2.5 ${subSurfaceCls}`}>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
+            <div className={`sm:col-span-2 min-w-0 p-3.5 rounded-2xl border flex flex-col justify-between gap-2.5 ${subSurfaceCls}`}>
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-slate-500">
                     സന്ദേശത്തിന്റെ പ്രിവ്യൂ (Message Preview)
                   </span>
@@ -524,11 +524,11 @@ export default function ParentPortalShareModal({
                     )}
                   </div>
                 </div>
-                <pre className="text-[11px] leading-relaxed whitespace-pre-wrap font-sans max-h-36 overflow-y-auto bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                <pre className="text-[11px] leading-relaxed whitespace-pre-wrap break-words font-sans max-h-36 overflow-y-auto bg-white dark:bg-slate-900 p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
                   {whatsappMessage}
                 </pre>
               </div>
-              <div className="text-[10px] font-mono text-slate-500 truncate">
+              <div className="text-[10px] font-mono text-slate-500 truncate min-w-0">
                 {generatedUrl}
               </div>
             </div>

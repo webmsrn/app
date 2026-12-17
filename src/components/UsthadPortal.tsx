@@ -1174,7 +1174,12 @@ export default function UsthadPortal({
       }
     } else {
       setCooldownRemainingSec(nextFails >= 3 ? 10 : 0);
-      setLoginError(`PIN ശരിയല്ല. (${5 - nextFails} അവസരം ബാക്കി)`);
+      const remainingAttempts = 5 - nextFails;
+      if (remainingAttempts === 1) {
+        setLoginError("⚠️ സുരക്ഷാ മുന്നറിയിപ്പ്: PIN തെറ്റാണ്! ഇനി 1 അവസരം മാത്രം ബാക്കി. വീണ്ടും തെറ്റിയാൽ അക്കൗണ്ട് സുരക്ഷയ്ക്കായി ലോക്ക് ആകും.");
+      } else {
+        setLoginError(`PIN ശരിയല്ല. (ഇനി ${remainingAttempts} അവസരങ്ങൾ കൂടി ബാക്കിയുണ്ട്)`);
+      }
     }
   };
 
@@ -3276,23 +3281,31 @@ export default function UsthadPortal({
                 </div>
 
                 {tarbiyahSubTab === "entry" && !isTarbiyahTeacherLocked && !teacherDateLock.isLocked && (
-                  <button
-                    type="button"
-                    disabled={isSavingPatch}
-                    onClick={() => void handleSaveClassTarbiyah()}
-                    className={`min-h-[44px] px-5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition shadow-sm ${
-                      hasUnsavedTarbiyah
-                        ? "bg-emerald-600 hover:bg-emerald-500"
-                        : "bg-slate-900 hover:bg-slate-800"
-                    }`}
-                  >
-                    <SavingButtonContent
-                      isSaving={isSavingPatch}
-                      savingLabel="സേവ് ചെയ്യുന്നു..."
-                      idleLabel={hasUnsavedTarbiyah ? "മാറ്റങ്ങൾ സേവ് ചെയ്യുക" : "സ്കോർ സേവ് ചെയ്യുക"}
-                      icon={<Save className="w-4 h-4 shrink-0" />}
-                    />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {!hasUnsavedTarbiyah && !isSavingPatch && (
+                      <span className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>എല്ലാം സേവ് ആണ്</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSavingPatch}
+                      onClick={() => void handleSaveClassTarbiyah()}
+                      className={`min-h-[44px] px-5 rounded-xl text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition shadow-sm ${
+                        hasUnsavedTarbiyah
+                          ? "bg-emerald-600 hover:bg-emerald-500 shadow-md ring-2 ring-emerald-500/20"
+                          : "bg-slate-900 hover:bg-slate-800"
+                      }`}
+                    >
+                      <SavingButtonContent
+                        isSaving={isSavingPatch}
+                        savingLabel="സേവ് ചെയ്യുന്നു..."
+                        idleLabel={hasUnsavedTarbiyah ? "മാറ്റങ്ങൾ സേവ് ചെയ്യുക" : "സ്കോർ സേവ് ചെയ്യുക"}
+                        icon={<Save className="w-4 h-4 shrink-0" />}
+                      />
+                    </button>
+                  </div>
                 )}
               </div>
 

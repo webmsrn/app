@@ -179,7 +179,7 @@ export function PublishConfirmModal({
                           min={minProgramYmd}
                           max={maxProgramYmd}
                           onChange={(e) => setCutoffYmd(e.target.value)}
-                          className={`flex-1 min-h-[40px] px-3 rounded-lg border text-xs font-mono tabular-nums ${inputCls}`}
+                          className={`flex-1 min-h-[44px] px-3 rounded-lg border text-xs font-mono tabular-nums ${inputCls}`}
                         />
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -194,7 +194,7 @@ export function PublishConfirmModal({
                       <select
                         value={lockRole}
                         onChange={(e) => setLockRole(e.target.value as "parent" | "both")}
-                        className={`w-full min-h-[40px] px-3 rounded-lg border text-xs font-bold ${inputCls}`}
+                        className={`w-full min-h-[44px] px-3 rounded-lg border text-xs font-bold ${inputCls}`}
                       >
                         <option value="parent">രക്ഷിതാക്കൾക്ക് മാത്രം (Parents only - ശുപാർശ)</option>
                         <option value="both">രക്ഷിതാക്കൾക്കും അധ്യാപകർക്കും (Parents & Teachers)</option>
@@ -435,7 +435,7 @@ export function CheckpointCreateModal({
                     setFromDate(nextF);
                     if (nextF > toDate) setToDate(nextF);
                   }}
-                  className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-mono tabular-nums ${inputCls}`}
+                  className={`w-full min-h-[44px] px-3 rounded-xl border text-xs font-mono tabular-nums ${inputCls}`}
                 />
               </div>
               <div className="space-y-1">
@@ -446,7 +446,7 @@ export function CheckpointCreateModal({
                   min={fromDate || minProgramYmd}
                   max={maxProgramYmd}
                   onChange={(e) => setToDate(e.target.value)}
-                  className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-mono tabular-nums ${inputCls}`}
+                  className={`w-full min-h-[44px] px-3 rounded-xl border text-xs font-mono tabular-nums ${inputCls}`}
                 />
               </div>
             </div>

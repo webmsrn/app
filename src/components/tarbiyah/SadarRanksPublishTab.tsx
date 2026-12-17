@@ -574,20 +574,26 @@ export default function SadarRanksPublishTab({
             {standings.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">ഈ ഫിൽറ്ററിൽ കുട്ടികളില്ല.</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm">
+              <div className="overflow-x-auto -mx-2 px-2 sm:mx-0 sm:px-0">
+                <table className="w-full text-left text-xs sm:text-sm border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs">
-                      <th className="py-2 pr-3">റാങ്ക്</th>
-                      <th className="py-2 pr-3">വിദ്യാർത്ഥി</th>
-                      <th className="py-2 pr-3 text-right">രക്ഷിതാവ്</th>
-                      <th className="py-2 pr-3 text-right">ഉസ്താദ്</th>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs whitespace-nowrap">
+                      <th className="py-2.5 pr-3">റാങ്ക്</th>
+                      <th
+                        className={`py-2.5 pr-3 sticky left-0 z-10 ${
+                          themeDark ? "bg-slate-900" : "bg-white"
+                        }`}
+                      >
+                        വിദ്യാർത്ഥി
+                      </th>
+                      <th className="py-2.5 pr-3 text-right">രക്ഷിതാവ്</th>
+                      <th className="py-2.5 pr-3 text-right">ഉസ്താദ്</th>
                       {(cycle.publishHistory?.length || 0) > 0 && (
-                        <th className="py-2 pr-3 text-right">ഈ പിരീഡ്</th>
+                        <th className="py-2.5 pr-3 text-right">ഈ പിരീഡ്</th>
                       )}
-                      <th className="py-2 pr-3 text-right">ഇതുവരെ ആകെ</th>
-                      {cycle.includeExamMarksInBestStudent && <th className="py-2 pr-3 text-right">പരീക്ഷ %</th>}
-                      <th className="py-2 text-right">സ്കോർ %</th>
+                      <th className="py-2.5 pr-3 text-right">ഇതുവരെ ആകെ</th>
+                      {cycle.includeExamMarksInBestStudent && <th className="py-2.5 pr-3 text-right">പരീക്ഷ %</th>}
+                      <th className="py-2.5 text-right">സ്കോർ %</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
@@ -603,21 +609,25 @@ export default function SadarRanksPublishTab({
                         : null;
                       return (
                         <tr key={row.studentId}>
-                          <td className="py-2.5 pr-3 font-mono font-black text-emerald-600 dark:text-emerald-400">
+                          <td className="py-2.5 pr-3 font-mono font-black text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                             #{row.rank}
                           </td>
-                          <td className="py-2.5 pr-3">
-                            <div className="font-bold">{row.studentName}</div>
-                            <div className="text-[11px] text-slate-500">{row.classLevel} {row.division}</div>
+                          <td
+                            className={`py-2.5 pr-3 sticky left-0 z-10 min-w-[130px] max-w-[180px] ${
+                              themeDark ? "bg-slate-900" : "bg-white"
+                            }`}
+                          >
+                            <div className="font-bold truncate">{row.studentName}</div>
+                            <div className="text-[11px] text-slate-500 truncate">{row.classLevel} {row.division}</div>
                           </td>
-                          <td className="py-2.5 pr-3 text-right font-mono">
+                          <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
                             {row.parentPoints}/{row.maxParentPoints}
                           </td>
-                          <td className="py-2.5 pr-3 text-right font-mono">
+                          <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
                             {row.teacherPoints}/{row.maxTeacherPoints}
                           </td>
                           {(cycle.publishHistory?.length || 0) > 0 && (
-                            <td className="py-2.5 pr-3 text-right font-mono text-emerald-700 dark:text-emerald-400">
+                            <td className="py-2.5 pr-3 text-right font-mono text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                               {pubBk
                                 ? pubBk.unPublishedDeltaScore > 0 || pubBk.unPublishedDeltaMaxScore > 0
                                   ? `${pubBk.unPublishedDeltaScore}/${pubBk.unPublishedDeltaMaxScore}`
@@ -625,15 +635,15 @@ export default function SadarRanksPublishTab({
                                 : "—"}
                             </td>
                           )}
-                          <td className="py-2.5 pr-3 text-right font-mono font-bold">
+                          <td className="py-2.5 pr-3 text-right font-mono font-bold whitespace-nowrap">
                             {row.tarbiyahScore}/{row.tarbiyahMaxScore}
                           </td>
                           {cycle.includeExamMarksInBestStudent && (
-                            <td className="py-2.5 pr-3 text-right font-mono">
+                            <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">
                               {row.examPct !== null ? `${row.examPct}%` : "—"}
                             </td>
                           )}
-                          <td className="py-2.5 text-right font-mono font-black">
+                          <td className="py-2.5 text-right font-mono font-black whitespace-nowrap">
                             {row.compositeScore}%
                           </td>
                         </tr>
@@ -685,32 +695,42 @@ export default function SadarRanksPublishTab({
             </h4>
             <span className="text-xs font-mono text-slate-500 tabular-nums">{masterRows.length} കുട്ടികൾ</span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm">
+          <div className="overflow-x-auto -mx-2 px-2 sm:mx-0 sm:px-0">
+            <table className="w-full text-left text-xs sm:text-sm border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs">
-                  <th className="py-2 pr-3">റാങ്ക്</th>
-                  <th className="py-2 pr-3">വിദ്യാർത്ഥി</th>
-                  <th className="py-2 pr-3 text-right">ടേമുകൾ</th>
-                  <th className="py-2 pr-3 text-right">ആകെ പോയിന്റ്</th>
-                  <th className="py-2 text-right">ശതമാനം</th>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-xs whitespace-nowrap">
+                  <th className="py-2.5 pr-3">റാങ്ക്</th>
+                  <th
+                    className={`py-2.5 pr-3 sticky left-0 z-10 ${
+                      themeDark ? "bg-slate-900" : "bg-white"
+                    }`}
+                  >
+                    വിദ്യാർത്ഥി
+                  </th>
+                  <th className="py-2.5 pr-3 text-right">ടേമുകൾ</th>
+                  <th className="py-2.5 pr-3 text-right">ആകെ പോയിന്റ്</th>
+                  <th className="py-2.5 text-right">ശതമാനം</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
                 {masterRows.map((row) => (
                   <tr key={row.studentId}>
-                    <td className="py-2.5 pr-3 font-mono font-black text-emerald-600 dark:text-emerald-400">
+                    <td className="py-2.5 pr-3 font-mono font-black text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
                       #{row.rank}
                     </td>
-                    <td className="py-2.5 pr-3">
-                      <div className="font-bold">{row.studentName}</div>
-                      <div className="text-[11px] text-slate-500">{row.classLevel} {row.division}</div>
+                    <td
+                      className={`py-2.5 pr-3 sticky left-0 z-10 min-w-[130px] max-w-[180px] ${
+                        themeDark ? "bg-slate-900" : "bg-white"
+                      }`}
+                    >
+                      <div className="font-bold truncate">{row.studentName}</div>
+                      <div className="text-[11px] text-slate-500 truncate">{row.classLevel} {row.division}</div>
                     </td>
-                    <td className="py-2.5 pr-3 text-right font-mono">{row.termsParticipated}</td>
-                    <td className="py-2.5 pr-3 text-right font-mono font-bold">
+                    <td className="py-2.5 pr-3 text-right font-mono whitespace-nowrap">{row.termsParticipated}</td>
+                    <td className="py-2.5 pr-3 text-right font-mono font-bold whitespace-nowrap">
                       {row.totalScore}/{row.maxScore}
                     </td>
-                    <td className="py-2.5 text-right font-mono font-black">{row.percentage}%</td>
+                    <td className="py-2.5 text-right font-mono font-black whitespace-nowrap">{row.percentage}%</td>
                   </tr>
                 ))}
               </tbody>

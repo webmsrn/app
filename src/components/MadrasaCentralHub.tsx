@@ -236,6 +236,8 @@ export default function MadrasaCentralHub({
     }
   }, [propRequireParentCaptcha]);
 
+  const [isLockedAlertDismissed, setIsLockedAlertDismissed] = useState<boolean>(false);
+
   const profileSectionRef = useRef<HTMLDivElement>(null);
   const divisionsSectionRef = useRef<HTMLDivElement>(null);
   const securitySectionRef = useRef<HTMLDivElement>(null);
@@ -1199,9 +1201,9 @@ export default function MadrasaCentralHub({
         {activeTab === "hub" && (
           <div className="space-y-6">
             {/* LOCKED USTHAD SECURITY ALERT BANNER */}
-            {isSadarView && lockedUsthadsList.length > 0 && (
+            {isSadarView && lockedUsthadsList.length > 0 && !isLockedAlertDismissed && (
               <section
-                className={`p-4 sm:p-5 rounded-3xl border-2 space-y-3 ${
+                className={`p-4 sm:p-5 rounded-3xl border-2 space-y-3.5 ${
                   isDark
                     ? "bg-rose-950/35 border-rose-800/80 text-rose-100"
                     : "bg-rose-50/90 border-rose-300 text-rose-950 shadow-2xs"
@@ -1221,13 +1223,24 @@ export default function MadrasaCentralHub({
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("usthads")}
-                    className="min-h-[42px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer shrink-0 self-start sm:self-center"
-                  >
-                    ഉസ്താദ് പട്ടിക കാണുക
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("usthads")}
+                      className="min-h-[42px] px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      ഉസ്താദ് പട്ടിക കാണുക
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsLockedAlertDismissed(true)}
+                      className="min-h-[42px] px-3 rounded-xl border border-rose-300 dark:border-rose-700 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-xs font-bold text-rose-800 dark:text-rose-200 cursor-pointer flex items-center gap-1"
+                      title="മുന്നറിയിപ്പ് തൽക്കാലം മറയ്ക്കുക"
+                    >
+                      <X className="w-4 h-4" />
+                      <span>മറയ്ക്കുക</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {lockedUsthadsList.map((lu) => (
@@ -1255,6 +1268,22 @@ export default function MadrasaCentralHub({
                   ))}
                 </div>
               </section>
+            )}
+
+            {isSadarView && lockedUsthadsList.length > 0 && isLockedAlertDismissed && (
+              <div className="flex items-center justify-between p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs">
+                <span className="font-bold text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{lockedUsthadsList.length} ഉസ്താദ് അക്കൗണ്ട് ലോക്ക് ആണ്</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsLockedAlertDismissed(false)}
+                  className="font-extrabold text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  വിവരങ്ങൾ കാണിക്കുക →
+                </button>
+              </div>
             )}
 
             {/* FIRST-TIME TOP SETUP BAR & DEMO CONVERSION */}
