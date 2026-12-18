@@ -958,13 +958,13 @@ export default function MadrasaCentralHub({
 
   // Auto-save profile changes with debounce silently without interrupting user
   useEffect(() => {
-    if (!hasUnsavedProfile) return;
+    if (!isSadarView || !hasUnsavedProfile) return;
     const t = setTimeout(() => {
       executeSaveMadrasaSettings(true);
       void onEnsureSnapshotPublished?.();
     }, 800);
     return () => clearTimeout(t);
-  }, [profileForm, hasUnsavedProfile]);
+  }, [profileForm, hasUnsavedProfile, isSadarView]);
 
   const exitUsthadPreview = () => {
     onUsthadSessionChange(null);

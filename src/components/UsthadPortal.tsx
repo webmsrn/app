@@ -1693,24 +1693,34 @@ export default function UsthadPortal({
       saveLocallyToTarbiyahStore(targetCycleId, mergedPatch);
 
       const entries = Object.entries(mergedPatch);
-      let wroteAnyRemote = false;
+      const failedRecords: Record<string, StudentTarbiyahRecord> = {};
+      let successCount = 0;
       for (const [sid, rec] of entries) {
-        const res = await upsertSingleTarbiyahRecordToSheet(
-          cfg.spreadsheetId,
-          {
-            cycleId: targetCycleId,
-            className: assignedClass,
-            studentId: sid,
-            studentName: rec.studentName,
-            admissionNo: rec.admissionNumber,
-            record: rec,
-          },
-          { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
-        );
-        if (res.ok) wroteAnyRemote = true;
+        try {
+          const res = await upsertSingleTarbiyahRecordToSheet(
+            cfg.spreadsheetId,
+            {
+              cycleId: targetCycleId,
+              className: assignedClass,
+              studentId: sid,
+              studentName: rec.studentName,
+              admissionNo: rec.admissionNumber,
+              record: rec,
+            },
+            { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
+          );
+          if (res.ok) {
+            successCount += 1;
+          } else {
+            failedRecords[sid] = rec;
+          }
+        } catch {
+          failedRecords[sid] = rec;
+        }
       }
 
-      if (wroteAnyRemote) {
+      const failedCount = Object.keys(failedRecords).length;
+      if (failedCount === 0 && (entries.length === 0 || successCount > 0)) {
         removeUsthadOutboxItem(
           instId,
           loggedInUsthad.id,
@@ -1728,13 +1738,22 @@ export default function UsthadPortal({
           }),
           kind: "tarbiyah_class_save",
           classKey: assignedClass,
-          payload: { cycleId: targetCycleId, division: assignedDiv, records: recordsPatch },
+          payload: {
+            cycleId: targetCycleId,
+            division: assignedDiv,
+            records: failedCount > 0 ? failedRecords : recordsPatch,
+          },
           createdAt: new Date().toISOString(),
           retryPending: true,
         });
         syncOutboxState(loggedInUsthad.id);
         setHasUnsavedTarbiyah(false);
-        showToast("ഫോണിൽ സേവ് ചെയ്തു. സെർവർ സിങ്ക് പിന്നീട് പൂർത്തിയാക്കാം.", "error");
+        showToast(
+          successCount > 0
+            ? `${successCount} പേർ സേവ് ചെയ്തു; ${failedCount} പേർ ഓഫ്‌ലൈനിൽ സൂക്ഷിച്ചു (പിന്നീട് വീണ്ടും സിങ്ക് ചെയ്യാം).`
+            : "ഫോണിൽ സേവ് ചെയ്തു. സെർവർ സിങ്ക് പിന്നീട് പൂർത്തിയാക്കാം.",
+          "error"
+        );
       }
     } catch (err: any) {
       upsertUsthadOutbox(instId, loggedInUsthad.id, {

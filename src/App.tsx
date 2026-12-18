@@ -510,6 +510,7 @@ export default function App() {
       const targetId = madrasaIdOverride || canonicalInstId;
       const bridgeUrl = cfg?.bridgeUrl || sheetsConfig?.bridgeUrl || "";
       const pushStartVersion = localMutationVersionRef.current;
+      const pushStartMetaTs = Date.parse(metaUpdatedAtRef.current || "") || 0;
       updateCloudSyncing(true);
       try {
         const snapLocal = latestWorkspaceRef.current;
@@ -752,6 +753,20 @@ export default function App() {
             mergedUsthads,
             mergedDeletedUsthadIds
           );
+          if ((Date.parse(metaUpdatedAtRef.current || "") || 0) > pushStartMetaTs) {
+            effectiveMeta = {
+              madrasaName: freshLocal.madrasaName,
+              madrasaRegNo: freshLocal.madrasaRegNo,
+              madrasaPlace: freshLocal.madrasaPlace,
+              madrasaWhatsapp: freshLocal.madrasaWhatsapp,
+              academicYear: freshLocal.academicYear,
+              studentPinSource: freshLocal.studentPinSource,
+              siblingSecurityMode: freshLocal.siblingSecurityMode,
+              requireParentCaptcha: freshLocal.requireParentCaptcha,
+              autoCalculateMeeladCategory: freshLocal.autoCalculateMeeladCategory,
+              classDivisionsMap: freshLocal.classDivisionsMap,
+            };
+          }
         }
 
         const metaNow = metaUpdatedAtRef.current || new Date().toISOString();
@@ -1132,13 +1147,34 @@ export default function App() {
       setDemoSandboxActive(false);
       setIsDemoMode(false);
 
-      const switchingMadrasa = sadarSession?.madrasaId && sadarSession.madrasaId !== session.madrasaId;
+      let lastMadrasaId = "";
+      try {
+        lastMadrasaId = localStorage.getItem("last_sadar_madrasa_id") || "";
+      } catch {}
+      const switchingMadrasa =
+        (sadarSession?.madrasaId && sadarSession.madrasaId !== session.madrasaId) ||
+        Boolean(lastMadrasaId && lastMadrasaId !== session.madrasaId);
       saveSadarSession(session);
       setSadarSession(session);
+      try {
+        localStorage.setItem("last_sadar_madrasa_id", session.madrasaId);
+      } catch {}
       if (switchingMadrasa) {
         updateCloudSyncPending(false);
         metaUpdatedAtRef.current = "";
+        latestWorkspaceRef.current.students = [];
+        latestWorkspaceRef.current.usthads = [];
+        latestWorkspaceRef.current.deletedStudentIds = [];
+        latestWorkspaceRef.current.deletedUsthadIds = [];
+        setStudents([]);
+        setUsthads([]);
+        setDeletedStudentIds([]);
+        setDeletedUsthadIds([]);
         try {
+          localStorage.removeItem(HUB_KEYS.STUDENTS);
+          localStorage.removeItem(HUB_KEYS.CENTRAL_USTHADS);
+          localStorage.removeItem(HUB_KEYS.DELETED_TOMBSTONES);
+          localStorage.removeItem(HUB_KEYS.DELETED_USTHAD_TOMBSTONES);
           localStorage.removeItem("madrasa_meta_updated_at");
         } catch {}
       }
@@ -1201,14 +1237,21 @@ export default function App() {
     setDemoSandboxActive(true);
     setDemoOptedOut(false);
     setIsDemoMode(true);
-    setMadrasaName(
-      localStorage.getItem(HUB_KEYS.MADRASA_NAME) || "ദാറുൽ ഹിദായ സമസ്ത മദ്റസ (ഡെമോ)"
-    );
+    const demoName =
+      localStorage.getItem(HUB_KEYS.MADRASA_NAME) || "ദാറുൽ ഹിദായ സമസ്ത മദ്റസ (ഡെമോ)";
+    const demoStudents = runZeroGhostStartupMigration();
+    const demoUsthads = loadCentralUsthads("demo-4092");
+    latestWorkspaceRef.current.madrasaName = demoName;
+    latestWorkspaceRef.current.madrasaRegNo = "DEMO-4092";
+    latestWorkspaceRef.current.students = demoStudents;
+    latestWorkspaceRef.current.usthads = demoUsthads;
+    setMadrasaName(demoName);
     setMadrasaRegNo("DEMO-4092");
-    setStudents(runZeroGhostStartupMigration());
-    setUsthads(loadCentralUsthads("demo-4092"));
+    setStudents(demoStudents);
+    setUsthads(demoUsthads);
+    updateCloudSyncPending(false);
     navigateToView("workspace");
-  }, [navigateToView]);
+  }, [navigateToView, updateCloudSyncPending]);
 
   const handleStartFreshMadrasa = useCallback(() => {
     clearDemoRelatedStores();
@@ -1227,8 +1270,9 @@ export default function App() {
     setUsthads([]);
     setDeletedStudentIds([]);
     setDeletedUsthadIds([]);
+    updateCloudSyncPending(false);
     showAppToast("പുതിയ മദ്റസ വർക്ക്‌സ്‌പേസ് സജ്ജമാക്കി!");
-  }, [showAppToast]);
+  }, [showAppToast, updateCloudSyncPending]);
 
   const needsSadarAuth =
     (activeView === "workspace" || activeView === "tarbiyah") && !isDemoMode && !sadarSession;
