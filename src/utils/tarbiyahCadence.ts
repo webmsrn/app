@@ -1908,9 +1908,7 @@ export function evaluateTarbiyahCadenceAvailability(
       bucket,
       isOpen: false,
       status: "skipped",
-      reasonMl: isBackdated
-        ? "ഈ ദിവസം അവധി / ഒഴിവാക്കിയ ദിവസമാണ് (Skipped Holiday)."
-        : "ഇന്ന് അവധി / ഒഴിവാക്കിയ ദിവസമാണ് (Skipped Holiday).",
+      reasonMl: "",
       windowLabelMl: "അവധി (ഒഴിവാക്കിയത്)",
     };
   }
@@ -2453,7 +2451,9 @@ export function partitionQuestionsByPendingPriority(
     const item: PartitionedQuestionItem = { q, cad, bucket, avail, submittedCurrent };
 
     if (!avail.isOpen) {
-      lockedOrClosed.push(item);
+      if (avail.status !== "skipped") {
+        lockedOrClosed.push(item);
+      }
     } else {
       fixedOpen.push(item);
       if (!submittedCurrent) {

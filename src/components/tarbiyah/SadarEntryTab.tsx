@@ -953,7 +953,7 @@ export default function SadarEntryTab({
                                   <div className="p-3 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-1.5 opacity-80">
                                     <div className="text-xs font-bold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                                       <Clock className="w-3.5 h-3.5" />
-                                      <span>നിലവിൽ തുറന്നിട്ടില്ലാത്ത / ഒഴിവാക്കിയ വിഭാഗങ്ങൾ ({part.lockedOrClosed.length})</span>
+                                      <span>നിലവിൽ തുറന്നിട്ടില്ലാത്ത വിഭാഗങ്ങൾ ({part.lockedOrClosed.length})</span>
                                     </div>
                                     <div className="text-[11px] text-slate-500 space-y-0.5">
                                       {part.lockedOrClosed.map(({ q, avail }) => (
