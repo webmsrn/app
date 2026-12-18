@@ -5,6 +5,7 @@ import type {
   TarbiyahQuestion,
   StudentTarbiyahRecord,
   TombstoneEntry,
+  UsthadTombstoneEntry,
   StudentPinSourceType,
   SiblingSecurityMode,
 } from "../types";
@@ -163,9 +164,11 @@ export interface SheetWorkspaceMeta {
   academicYear: string;
   studentPinSource: StudentPinSourceType;
   siblingSecurityMode: SiblingSecurityMode;
+  requireParentCaptcha?: boolean;
   autoCalculateMeeladCategory: boolean;
   classDivisionsMap: Record<string, ClassDivisionEntry[]>;
   deletedStudentIds: TombstoneEntry[];
+  deletedUsthadIds?: UsthadTombstoneEntry[];
   deletedCycleIds: string[];
   activeCycleId: string | null;
   appsScriptBridgeUrl?: string;
@@ -685,6 +688,9 @@ function parseTabValuesToSnapshot(
     ...(metaMap.siblingSecurityMode
       ? { siblingSecurityMode: metaMap.siblingSecurityMode as SiblingSecurityMode }
       : {}),
+    ...(metaMap.requireParentCaptcha !== undefined
+      ? { requireParentCaptcha: metaMap.requireParentCaptcha === "true" }
+      : {}),
     ...(metaMap.autoCalculateMeeladCategory !== undefined
       ? { autoCalculateMeeladCategory: metaMap.autoCalculateMeeladCategory !== "false" }
       : {}),
@@ -693,6 +699,9 @@ function parseTabValuesToSnapshot(
       : {}),
     ...(metaMap.deletedStudentIds
       ? { deletedStudentIds: safeJsonParse(metaMap.deletedStudentIds, []) }
+      : {}),
+    ...(metaMap.deletedUsthadIds
+      ? { deletedUsthadIds: safeJsonParse(metaMap.deletedUsthadIds, []) }
       : {}),
     ...(metaMap.deletedCycleIds
       ? { deletedCycleIds: safeJsonParse(metaMap.deletedCycleIds, []) }
@@ -845,6 +854,7 @@ function parseTabValuesToSnapshot(
         houseTeam,
         shift: extra.shift || "Morning",
         isActive,
+        updatedAt: extra.updatedAt || r.updatedAt || "",
       } as unknown as Student;
     })
     .filter((s): s is Student => s !== null);
@@ -881,7 +891,7 @@ function parseTabValuesToSnapshot(
         failedPinAttempts: Number(assignMeta?.failedPinAttempts) || 0,
         pinLockUntil: assignMeta?.pinLockUntil || null,
         lastPinResetAt: assignMeta?.lastPinResetAt || null,
-        updatedAt: assignMeta?.updatedAt || r.updatedAt || new Date().toISOString(),
+        updatedAt: assignMeta?.updatedAt || r.updatedAt || "",
       } as CentralUsthad;
     });
 
@@ -986,12 +996,14 @@ function buildMetaRows(meta: Partial<SheetWorkspaceMeta>, madrasaId: string): (s
     ["academicYear", String(meta.academicYear || "")],
     ["studentPinSource", String(meta.studentPinSource || "dob")],
     ["siblingSecurityMode", String(meta.siblingSecurityMode || "strict_family_phone")],
+    ["requireParentCaptcha", String(Boolean(meta.requireParentCaptcha))],
     ["autoCalculateMeeladCategory", String(meta.autoCalculateMeeladCategory !== false)],
     ["classDivisionsMap", JSON.stringify(meta.classDivisionsMap || {})],
     ["deletedStudentIds", JSON.stringify(meta.deletedStudentIds || [])],
+    ["deletedUsthadIds", JSON.stringify(meta.deletedUsthadIds || [])],
     ["deletedCycleIds", JSON.stringify(meta.deletedCycleIds || [])],
     ["activeCycleId", String(meta.activeCycleId || "")],
-    ["updatedAt", now],
+    ["updatedAt", meta.updatedAt || now],
   ];
   return entries.map(([k, v]) => [madrasaId, k, v, now]);
 }
@@ -1012,9 +1024,11 @@ function buildStudentRows(students: Student[], madrasaId: string): (string | num
       customPin,
       houseTeam,
       isActive,
+      updatedAt,
       ...rest
     } = s as any;
     const effectiveDob = dob || rest.DOB || rest.dateOfBirth || rest.birthDate || "";
+    const studentUpdatedAt = (updatedAt && String(updatedAt)) || now;
     return [
       madrasaId,
       id || "",
@@ -1029,8 +1043,8 @@ function buildStudentRows(students: Student[], madrasaId: string): (string | num
       customPin || "",
       houseTeam || "",
       isActive === false ? "false" : "true",
-      now,
-      JSON.stringify(rest || {}),
+      studentUpdatedAt,
+      JSON.stringify({ ...rest, updatedAt: studentUpdatedAt }),
     ];
   });
 }

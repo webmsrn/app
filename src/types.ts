@@ -143,6 +143,12 @@ export interface TombstoneEntry {
   deletedBy?: string;
 }
 
+export interface UsthadTombstoneEntry {
+  usthadId: string;
+  name?: string;
+  deletedAt: string;
+}
+
 /**
  * Privacy guard: never store full 12-digit Aadhaar. Always retain at most the last 6 digits.
  */

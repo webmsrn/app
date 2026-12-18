@@ -783,9 +783,7 @@ export default function MadrasaCentralHub({
       : [...usthads, record];
     onSaveUsthads(next);
     setIsUsthadEditorOpen(false);
-    setTimeout(() => {
-      void onEnsureSnapshotPublished?.();
-    }, 50);
+    void onEnsureSnapshotPublished?.();
     showToast(`${record.name} ഉസ്താദിന്റെ വിവരങ്ങൾ (${formatUsthadAssignmentsSummary(record)}) സേവ് ചെയ്തു!`);
   };
 
@@ -2602,6 +2600,7 @@ export default function MadrasaCentralHub({
                               type="button"
                               onClick={() => {
                                 onSaveUsthads(usthads.filter((item) => item.id !== u.id));
+                                void onEnsureSnapshotPublished?.();
                                 showToast(`${u.name} നീക്കം ചെയ്തു.`);
                               }}
                               className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-rose-500 hover:bg-rose-50 cursor-pointer"

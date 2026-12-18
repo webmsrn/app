@@ -4,6 +4,7 @@ import {
   UsthadCohortAssignment,
   UsthadPermissions,
   TombstoneEntry,
+  UsthadTombstoneEntry,
   MadrasaExamResult,
   StudentResultEntry,
   ExamResultSettings,
@@ -40,6 +41,7 @@ export const HUB_KEYS = {
   LEGACY_STUDENTS_V2: "madrasa_students_v2",
   DELETED_TOMBSTONES: "madrasa_deleted_students",
   CENTRAL_USTHADS: "madrasa_central_usthads",
+  DELETED_USTHAD_TOMBSTONES: "madrasa_deleted_usthads",
   ACTIVE_USTHAD_SESSION: "madrasa_active_usthad_session",
   MADRASA_NAME: "madrasa_name",
   MADRASA_REG_NO: "madrasa_reg_no",
@@ -879,6 +881,314 @@ export function removeTombstoneForStudent(studentId: string): void {
   if (next.length !== existing.length) {
     saveDeletedTombstones(next);
   }
+}
+
+export function getDeletedUsthadTombstones(): UsthadTombstoneEntry[] {
+  try {
+    const raw = localStorage.getItem(HUB_KEYS.DELETED_USTHAD_TOMBSTONES);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function saveDeletedUsthadTombstones(list: UsthadTombstoneEntry[]): void {
+  try {
+    const trimmed = list.slice(-500);
+    localStorage.setItem(HUB_KEYS.DELETED_USTHAD_TOMBSTONES, JSON.stringify(trimmed));
+  } catch {}
+}
+
+export function appendUsthadTombstones(entries: UsthadTombstoneEntry[]): UsthadTombstoneEntry[] {
+  const existing = getDeletedUsthadTombstones();
+  const map = new Map(existing.map((e) => [e.usthadId, e]));
+  entries.forEach((e) => {
+    const prev = map.get(e.usthadId);
+    if (!prev || (Date.parse(e.deletedAt || "") || 0) >= (Date.parse(prev.deletedAt || "") || 0)) {
+      map.set(e.usthadId, e);
+    }
+  });
+  const next = Array.from(map.values());
+  saveDeletedUsthadTombstones(next);
+  return next;
+}
+
+export function removeUsthadTombstone(usthadId: string): void {
+  const existing = getDeletedUsthadTombstones();
+  const next = existing.filter((t) => t.usthadId !== usthadId);
+  if (next.length !== existing.length) {
+    saveDeletedUsthadTombstones(next);
+  }
+}
+
+export function mergeStudentTombstones(
+  local: TombstoneEntry[] = [],
+  remote: TombstoneEntry[] = [],
+  activeStudents: Student[] = []
+): TombstoneEntry[] {
+  const map = new Map<string, TombstoneEntry>();
+  [...local, ...remote].forEach((t) => {
+    if (!t?.studentId) return;
+    const prev = map.get(t.studentId);
+    if (!prev || (Date.parse(t.deletedAt || "") || 0) >= (Date.parse(prev.deletedAt || "") || 0)) {
+      map.set(t.studentId, t);
+    }
+  });
+  const activeUpdatedMap = new Map<string, number>();
+  activeStudents.forEach((s) => {
+    if (s?.id) {
+      activeUpdatedMap.set(s.id, Date.parse(s.updatedAt || "") || 0);
+    }
+  });
+  return Array.from(map.values()).filter((t) => {
+    const activeTs = activeUpdatedMap.get(t.studentId);
+    if (activeTs === undefined) return true;
+    const delTs = Date.parse(t.deletedAt || "") || 0;
+    return delTs >= activeTs;
+  });
+}
+
+export function mergeUsthadTombstones(
+  local: UsthadTombstoneEntry[] = [],
+  remote: UsthadTombstoneEntry[] = [],
+  activeUsthads: CentralUsthad[] = []
+): UsthadTombstoneEntry[] {
+  const map = new Map<string, UsthadTombstoneEntry>();
+  [...local, ...remote].forEach((t) => {
+    if (!t?.usthadId) return;
+    const prev = map.get(t.usthadId);
+    if (!prev || (Date.parse(t.deletedAt || "") || 0) >= (Date.parse(prev.deletedAt || "") || 0)) {
+      map.set(t.usthadId, t);
+    }
+  });
+  const activeUpdatedMap = new Map<string, number>();
+  activeUsthads.forEach((u) => {
+    if (u?.id) {
+      activeUpdatedMap.set(u.id, Date.parse(u.updatedAt || "") || 0);
+    }
+  });
+  return Array.from(map.values()).filter((t) => {
+    const activeTs = activeUpdatedMap.get(t.usthadId);
+    if (activeTs === undefined) return true;
+    const delTs = Date.parse(t.deletedAt || "") || 0;
+    return delTs >= activeTs;
+  });
+}
+
+export function mergeWorkspaceStudentsForSync(
+  localList: Student[] = [],
+  remoteList: Student[] = [],
+  tombstones: TombstoneEntry[] = [],
+  options?: { autoCalculateMeeladCategory?: boolean }
+): Student[] {
+  const tombMap = new Map<string, number>();
+  tombstones.forEach((t) => {
+    if (!t?.studentId) return;
+    const ts = Date.parse(t.deletedAt || "") || 0;
+    const prev = tombMap.get(t.studentId) ?? -1;
+    if (ts >= prev) tombMap.set(t.studentId, ts);
+  });
+
+  const localMap = new Map<string, Student>();
+  localList.forEach((s) => {
+    if (s?.id) localMap.set(s.id, s);
+  });
+  const remoteMap = new Map<string, Student>();
+  remoteList.forEach((s) => {
+    if (s?.id) remoteMap.set(s.id, s);
+  });
+
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  localList.forEach((s) => {
+    if (s?.id && !seen.has(s.id)) {
+      seen.add(s.id);
+      orderedIds.push(s.id);
+    }
+  });
+  remoteList.forEach((s) => {
+    if (s?.id && !seen.has(s.id)) {
+      seen.add(s.id);
+      orderedIds.push(s.id);
+    }
+  });
+
+  const merged: Student[] = [];
+  orderedIds.forEach((id) => {
+    const loc = localMap.get(id);
+    const rem = remoteMap.get(id);
+    const locTs = Date.parse(loc?.updatedAt || "") || 0;
+    const remTs = Date.parse(rem?.updatedAt || "") || 0;
+    const maxTs = Math.max(locTs, remTs);
+    const tombTs = tombMap.get(id);
+    if (tombTs !== undefined && tombTs >= maxTs) {
+      return;
+    }
+
+    if (loc && !rem) {
+      merged.push(sanitizeStudentRecord(loc, options));
+      return;
+    }
+    if (rem && !loc) {
+      merged.push(sanitizeStudentRecord(rem, options));
+      return;
+    }
+    if (!loc || !rem) return;
+
+    const localNewer = locTs > remTs;
+    const primary = localNewer ? loc : rem;
+    const secondary = localNewer ? rem : loc;
+    const newestPinReq = pickNewerPinReset(loc.pinResetRequest, rem.pinResetRequest);
+    const keepApprovedPin =
+      newestPinReq?.status === "approved" && newestPinReq.newPin
+        ? newestPinReq.newPin
+        : undefined;
+
+    merged.push(
+      sanitizeStudentRecord(
+        {
+          ...secondary,
+          ...primary,
+          id,
+          admissionNumber: primary.admissionNumber || secondary.admissionNumber,
+          rollNo: primary.rollNo ?? secondary.rollNo,
+          rollNumber: primary.rollNumber ?? secondary.rollNumber,
+          dob: primary.dob || secondary.dob,
+          aadhaar: primary.aadhaar || secondary.aadhaar,
+          fatherName: primary.fatherName || secondary.fatherName,
+          phone: primary.phone || secondary.phone,
+          address: primary.address || secondary.address,
+          samasthaId: primary.samasthaId || secondary.samasthaId,
+          houseTeam: primary.houseTeam || secondary.houseTeam,
+          festivalCategory: primary.festivalCategory || secondary.festivalCategory,
+          customPin: keepApprovedPin || primary.customPin || secondary.customPin,
+          pinResetRequest: newestPinReq,
+          updatedAt:
+            maxTs > 0
+              ? new Date(maxTs).toISOString()
+              : primary.updatedAt || secondary.updatedAt || "",
+        },
+        options
+      )
+    );
+  });
+
+  return merged;
+}
+
+export function mergeMasterUsthads(
+  localList: CentralUsthad[] = [],
+  remoteList: CentralUsthad[] = [],
+  tombstones: UsthadTombstoneEntry[] = []
+): CentralUsthad[] {
+  const tombMap = new Map<string, number>();
+  tombstones.forEach((t) => {
+    if (!t?.usthadId) return;
+    const ts = Date.parse(t.deletedAt || "") || 0;
+    const prev = tombMap.get(t.usthadId) ?? -1;
+    if (ts >= prev) tombMap.set(t.usthadId, ts);
+  });
+
+  const localMap = new Map<string, CentralUsthad>();
+  localList.forEach((u) => {
+    if (u?.id) localMap.set(u.id, u);
+  });
+  const remoteMap = new Map<string, CentralUsthad>();
+  remoteList.forEach((u) => {
+    if (u?.id) remoteMap.set(u.id, u);
+  });
+
+  const orderedIds: string[] = [];
+  const seen = new Set<string>();
+  localList.forEach((u) => {
+    if (u?.id && !seen.has(u.id)) {
+      seen.add(u.id);
+      orderedIds.push(u.id);
+    }
+  });
+  remoteList.forEach((u) => {
+    if (u?.id && !seen.has(u.id)) {
+      seen.add(u.id);
+      orderedIds.push(u.id);
+    }
+  });
+
+  const result: CentralUsthad[] = [];
+  orderedIds.forEach((id) => {
+    const loc = localMap.get(id);
+    const rem = remoteMap.get(id);
+    const locTs = Date.parse(loc?.updatedAt || "") || 0;
+    const remTs = Date.parse(rem?.updatedAt || "") || 0;
+    const maxTs = Math.max(locTs, remTs);
+    const tombTs = tombMap.get(id);
+    if (tombTs !== undefined && tombTs >= maxTs) {
+      return;
+    }
+
+    if (loc && !rem) {
+      result.push(loc);
+      return;
+    }
+    if (rem && !loc) {
+      result.push(rem);
+      return;
+    }
+    if (!loc || !rem) return;
+
+    const localNewer = locTs > remTs;
+    const primary = localNewer ? loc : rem;
+    const secondary = localNewer ? rem : loc;
+
+    // Preserve newer PIN lock vs PIN reset timestamps across devices
+    const locResetTs = Date.parse(loc.lastPinResetAt || "") || 0;
+    const remResetTs = Date.parse(rem.lastPinResetAt || "") || 0;
+    const locLockTs = Date.parse(loc.pinLockedAt || "") || 0;
+    const remLockTs = Date.parse(rem.pinLockedAt || "") || 0;
+    const latestResetTs = Math.max(locResetTs, remResetTs);
+    const latestLockTs = Math.max(locLockTs, remLockTs);
+
+    let pinStatePatch: Partial<CentralUsthad> = {};
+    if (latestLockTs > latestResetTs && (loc.isPinLocked || rem.isPinLocked)) {
+      const lockedSource = remLockTs >= locLockTs ? rem : loc;
+      pinStatePatch = {
+        isPinLocked: true,
+        pinLockedAt: lockedSource.pinLockedAt || new Date(latestLockTs).toISOString(),
+        failedPinAttempts: lockedSource.failedPinAttempts || 5,
+        pinLockUntil: lockedSource.pinLockUntil || null,
+      };
+    } else if (latestResetTs > 0 && latestResetTs >= latestLockTs) {
+      const resetSource = remResetTs > locResetTs ? rem : loc;
+      pinStatePatch = {
+        pin: resetSource.pin || primary.pin,
+        isPinLocked: false,
+        pinLockedAt: null,
+        failedPinAttempts: 0,
+        pinLockUntil: null,
+        lastPinResetAt: resetSource.lastPinResetAt,
+      };
+    }
+
+    result.push({
+      ...secondary,
+      ...primary,
+      ...pinStatePatch,
+      id,
+      phone: primary.phone !== undefined ? primary.phone : (secondary.phone || ""),
+      permissions: {
+        ...DEFAULT_USTHAD_PERMISSIONS,
+        ...(secondary.permissions || {}),
+        ...(primary.permissions || {}),
+      },
+      updatedAt:
+        maxTs > 0
+          ? new Date(maxTs).toISOString()
+          : primary.updatedAt || secondary.updatedAt || new Date().toISOString(),
+    });
+  });
+
+  return result;
 }
 
 export function loadCentralUsthads(madrasaId?: string): CentralUsthad[] {
