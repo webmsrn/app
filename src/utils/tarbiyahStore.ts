@@ -268,7 +268,9 @@ export function mergeTarbiyahStudentRecords(
   const takeExTeacher = Boolean(exHasTeacher && (!inHasTeacher || exTTime > inTTime));
 
   const pSrc = takeExParent ? exRec : inRec;
+  const pOther = takeExParent ? inRec : exRec;
   const tSrc = takeExTeacher ? exRec : inRec;
+  const tOther = takeExTeacher ? inRec : exRec;
 
   const mergedParentLogs = mergePeriodLogsSideMap(exRec.periodLogs?.parent, inRec.periodLogs?.parent);
   const mergedTeacherLogs = mergePeriodLogsSideMap(exRec.periodLogs?.teacher, inRec.periodLogs?.teacher);
@@ -280,38 +282,73 @@ export function mergeTarbiyahStudentRecords(
         }
       : undefined;
 
-  const nextParentBonus = { ...(pSrc.parentBonusScores || {}) };
-  const nextTeacherBonus = { ...(tSrc.teacherBonusScores || {}) };
+  const mergedParentScores = {
+    ...(pOther.parentScores || {}),
+    ...(pSrc.parentScores || {}),
+  };
+  const mergedTeacherScores = {
+    ...(tOther.teacherScores || {}),
+    ...(tSrc.teacherScores || {}),
+  };
+  const mergedParentChecklist =
+    pOther.parentChecklistSelections || pSrc.parentChecklistSelections
+      ? {
+          ...(pOther.parentChecklistSelections || {}),
+          ...(pSrc.parentChecklistSelections || {}),
+        }
+      : undefined;
+  const mergedTeacherChecklist =
+    tOther.teacherChecklistSelections || tSrc.teacherChecklistSelections
+      ? {
+          ...(tOther.teacherChecklistSelections || {}),
+          ...(tSrc.teacherChecklistSelections || {}),
+        }
+      : undefined;
+  const mergedParentNamaz =
+    pOther.parentNamazDetails || pSrc.parentNamazDetails
+      ? {
+          ...(pOther.parentNamazDetails || {}),
+          ...(pSrc.parentNamazDetails || {}),
+        }
+      : undefined;
+  const mergedTeacherNamaz =
+    tOther.teacherNamazDetails || tSrc.teacherNamazDetails
+      ? {
+          ...(tOther.teacherNamazDetails || {}),
+          ...(tSrc.teacherNamazDetails || {}),
+        }
+      : undefined;
+
+  const nextParentBonus = {
+    ...(pOther.parentBonusScores || {}),
+    ...(pSrc.parentBonusScores || {}),
+  };
+  const nextTeacherBonus = {
+    ...(tOther.teacherBonusScores || {}),
+    ...(tSrc.teacherBonusScores || {}),
+  };
   const sumVals = (m: Record<string, number>) =>
     Object.values(m).reduce((s, v) => s + (Number(v) || 0), 0);
   const fallbackBonusTotal = sumVals(nextParentBonus) + sumVals(nextTeacherBonus);
 
   const base: StudentTarbiyahRecord = {
     ...inRec,
-    parentScores: { ...(pSrc.parentScores || {}) },
+    parentScores: mergedParentScores,
     ...(Object.keys(nextParentBonus).length > 0 ? { parentBonusScores: nextParentBonus } : {}),
-    ...(pSrc.parentChecklistSelections
-      ? { parentChecklistSelections: pSrc.parentChecklistSelections }
-      : {}),
-    ...(pSrc.parentNamazDetails
-      ? { parentNamazDetails: pSrc.parentNamazDetails }
-      : {}),
-    parentVerified: Boolean(pSrc.parentVerified),
-    parentEvaluatedAt: pSrc.parentEvaluatedAt,
-    termEvaluatedAt: pSrc.termEvaluatedAt,
-    parentEvaluatorName: pSrc.parentEvaluatorName,
+    ...(mergedParentChecklist ? { parentChecklistSelections: mergedParentChecklist } : {}),
+    ...(mergedParentNamaz ? { parentNamazDetails: mergedParentNamaz } : {}),
+    parentVerified: Boolean(pSrc.parentVerified || pOther.parentVerified),
+    parentEvaluatedAt: pSrc.parentEvaluatedAt || pOther.parentEvaluatedAt,
+    termEvaluatedAt: pSrc.termEvaluatedAt || pOther.termEvaluatedAt,
+    parentEvaluatorName: pSrc.parentEvaluatorName || pOther.parentEvaluatorName,
     totalParentPoints: Number(pSrc.totalParentPoints) || 0,
     maxParentPoints: Number(pSrc.maxParentPoints) || 0,
-    teacherScores: { ...(tSrc.teacherScores || {}) },
+    teacherScores: mergedTeacherScores,
     ...(Object.keys(nextTeacherBonus).length > 0 ? { teacherBonusScores: nextTeacherBonus } : {}),
-    ...(tSrc.teacherChecklistSelections
-      ? { teacherChecklistSelections: tSrc.teacherChecklistSelections }
-      : {}),
-    ...(tSrc.teacherNamazDetails
-      ? { teacherNamazDetails: tSrc.teacherNamazDetails }
-      : {}),
-    teacherEvaluatedAt: tSrc.teacherEvaluatedAt,
-    teacherEvaluatorName: tSrc.teacherEvaluatorName,
+    ...(mergedTeacherChecklist ? { teacherChecklistSelections: mergedTeacherChecklist } : {}),
+    ...(mergedTeacherNamaz ? { teacherNamazDetails: mergedTeacherNamaz } : {}),
+    teacherEvaluatedAt: tSrc.teacherEvaluatedAt || tOther.teacherEvaluatedAt,
+    teacherEvaluatorName: tSrc.teacherEvaluatorName || tOther.teacherEvaluatorName,
     totalTeacherPoints: Number(tSrc.totalTeacherPoints) || 0,
     maxTeacherPoints: Number(tSrc.maxTeacherPoints) || 0,
     ...(mergedPeriodLogs ? { periodLogs: mergedPeriodLogs } : {}),

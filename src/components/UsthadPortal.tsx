@@ -986,19 +986,63 @@ export default function UsthadPortal({
         setManualOutboxSyncBusy(true);
         let syncedCount = 0;
         try {
+          const { withSyncRetry, detectClockSkew } = await import("../utils/multiDeviceSync");
+          const hasTarbiyahOutbox = items.some((ob) => ob.kind === "tarbiyah_class_save");
+          let remoteSnap: any = null;
+          if (hasTarbiyahOutbox) {
+            try {
+              const retried = await withSyncRetry(
+                () =>
+                  pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+                    bridgeUrl: cfg.bridgeUrl,
+                    madrasaId: instId,
+                  }),
+                { maxRetries: 1, baseDelayMs: 650 }
+              );
+              remoteSnap = retried.result;
+            } catch {
+              showToast(
+                "മറ്റു ഡിവൈസുകളിലെ മാർക്ക് വായിക്കാൻ കഴിഞ്ഞില്ല. ഓവർറൈറ്റ് ഒഴിവാക്കാൻ സിങ്ക് നിർത്തിവെച്ചു — വീണ്ടും ശ്രമിക്കുക.",
+                "error"
+              );
+              return;
+            }
+          }
+
+          const skew = remoteSnap
+            ? detectClockSkew([
+                remoteSnap?.meta?.updatedAt,
+                ...(remoteSnap?.cycles || []).map((c: any) => c.updatedAt),
+              ])
+            : { hasSkew: false, maxAheadMinutes: 0 };
+
           for (const ob of items) {
             if (ob.kind === "tarbiyah_class_save" && ob.payload?.records) {
               const entries = Object.entries(ob.payload.records as Record<string, StudentTarbiyahRecord>);
+              const clsKey = normalizeHubClass(ob.classKey);
+              const remoteCycle = (remoteSnap?.cycles || []).find(
+                (c: any) => c.id === ob.payload.cycleId
+              );
+              const remoteClsRecs = remoteCycle?.records?.[clsKey] || {};
               for (const [sid, rec] of entries) {
+                const remoteRec = remoteClsRecs[sid];
+                const safeRec = remoteRec
+                  ? mergeTarbiyahStudentRecords(
+                      remoteRec,
+                      rec,
+                      remoteCycle?.questions,
+                      remoteCycle
+                    )
+                  : rec;
                 const res = await upsertSingleTarbiyahRecordToSheet(
                   cfg.spreadsheetId,
                   {
                     cycleId: ob.payload.cycleId,
-                    className: normalizeHubClass(ob.classKey),
+                    className: clsKey,
                     studentId: sid,
-                    studentName: rec.studentName,
-                    admissionNo: rec.admissionNumber,
-                    record: rec,
+                    studentName: safeRec.studentName,
+                    admissionNo: safeRec.admissionNumber,
+                    record: safeRec,
                   },
                   { bridgeUrl: cfg.bridgeUrl, madrasaId: instId }
                 );
@@ -1030,7 +1074,14 @@ export default function UsthadPortal({
             }
           }
           syncOutboxState(loggedInUsthad.id);
-          showToast(`✅ ${syncedCount} മാറ്റങ്ങൾ സെർവറിലേക്ക് സിങ്ക് ചെയ്തു!`);
+          if (skew.hasSkew) {
+            showToast(
+              `✅ ${syncedCount} മാറ്റങ്ങൾ സിങ്ക് ചെയ്തു! (⚠️ ഫോൺ സമയം ${skew.maxAheadMinutes} മിനിറ്റ് പിന്നിലാണ് — Automatic Date & Time ഓൺ ചെയ്യുക.)`,
+              "error"
+            );
+          } else {
+            showToast(`✅ ${syncedCount} മാറ്റങ്ങൾ സുരക്ഷിതമായി സെർവറിലേക്ക് സിങ്ക് ചെയ്തു!`);
+          }
           await fetchFreshState(loggedInUsthad, activePin, false);
         } catch (err: any) {
           showToast(err?.message || "സെർവർ സിങ്ക് പരാജയപ്പെട്ടു.", "error");
@@ -1671,7 +1722,7 @@ export default function UsthadPortal({
       let mergedPatch: Record<string, StudentTarbiyahRecord> = { ...recordsPatch };
       let prePullFailed = false;
       try {
-        const { withSyncRetry } = await import("../utils/multiDeviceSync");
+        const { withSyncRetry, detectClockSkew } = await import("../utils/multiDeviceSync");
         const retried = await withSyncRetry(
           () =>
             pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
@@ -1681,6 +1732,16 @@ export default function UsthadPortal({
           { maxRetries: 1, baseDelayMs: 650 }
         );
         const remoteSnap = retried.result;
+        const skew = detectClockSkew([
+          remoteSnap?.meta?.updatedAt,
+          ...(remoteSnap?.cycles || []).map((c) => c.updatedAt),
+        ]);
+        if (skew.hasSkew) {
+          showToast(
+            `⚠️ ഈ ഫോണിന്റെ തീയതി/സമയം ഏകദേശം ${skew.maxAheadMinutes} മിനിറ്റ് പിന്നിലാണ്. ശരിയായ സമയം (Automatic Date & Time) ഓൺ ചെയ്യുക.`,
+            "error"
+          );
+        }
         const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === targetCycleId);
         const remoteClsRecs = remoteCycle?.records?.[assignedClass] || {};
         const qs = remoteCycle?.questions || activeTarbiyahCycle?.questions;

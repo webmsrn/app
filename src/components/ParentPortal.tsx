@@ -1416,7 +1416,7 @@ export default function ParentPortal({
       let prePullFailed = false;
       if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
         try {
-          const { withSyncRetry } = await import("../utils/multiDeviceSync");
+          const { withSyncRetry, detectClockSkew } = await import("../utils/multiDeviceSync");
           const retried = await withSyncRetry(
             () =>
               pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
@@ -1426,6 +1426,16 @@ export default function ParentPortal({
             { maxRetries: 1, baseDelayMs: 650 }
           );
           const remoteSnap = retried.result;
+          const skew = detectClockSkew([
+            remoteSnap?.meta?.updatedAt,
+            ...(remoteSnap?.cycles || []).map((c) => c.updatedAt),
+          ]);
+          if (skew.hasSkew) {
+            showToast(
+              `⚠️ ഈ ഫോണിന്റെ തീയതി/സമയം ഏകദേശം ${skew.maxAheadMinutes} മിനിറ്റ് പിന്നിലാണ്. ശരിയായ സമയം (Automatic Date & Time) ഓൺ ചെയ്യുക.`,
+              "error"
+            );
+          }
           const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === targetCycle.id);
           const remoteRec = remoteCycle?.records?.[cls]?.[stuId];
           if (remoteRec) {
@@ -1752,7 +1762,43 @@ export default function ParentPortal({
       onConfirm: async () => {
         setManualSyncBusy(true);
         try {
+          const { withSyncRetry, detectClockSkew } = await import("../utils/multiDeviceSync");
+          let remoteSnap;
+          try {
+            const retried = await withSyncRetry(
+              () =>
+                pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+                  bridgeUrl: cfg.bridgeUrl,
+                  madrasaId: effectiveInstKey,
+                }),
+              { maxRetries: 1, baseDelayMs: 650 }
+            );
+            remoteSnap = retried.result;
+          } catch {
+            showToast(
+              "മറ്റു ഡിവൈസുകളിലെ മാറ്റങ്ങൾ വായിക്കാൻ കഴിഞ്ഞില്ല. മാർക്കുകൾ നഷ്ടപ്പെടാതിരിക്കാൻ സിങ്ക് നിർത്തിവെച്ചു — വീണ്ടും ശ്രമിക്കുക.",
+              "error"
+            );
+            return;
+          }
+
+          const skew = detectClockSkew([
+            remoteSnap?.meta?.updatedAt,
+            ...(remoteSnap?.cycles || []).map((c) => c.updatedAt),
+          ]);
+          const failedList = [];
+
           for (const item of pendingOutboxList) {
+            const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === item.cycleId);
+            const remoteRec = remoteCycle?.records?.[item.classLevel]?.[item.studentId];
+            const safeRecord = remoteRec
+              ? mergeTarbiyahStudentRecords(
+                  remoteRec,
+                  item.record,
+                  remoteCycle?.questions,
+                  remoteCycle
+                )
+              : item.record;
             const res = await upsertSingleTarbiyahRecordToSheet(
               cfg.spreadsheetId,
               {
@@ -1760,15 +1806,27 @@ export default function ParentPortal({
                 className: item.classLevel,
                 studentId: item.studentId,
                 studentName: activeChild.student.name,
-                record: item.record,
+                record: safeRecord,
               },
               { bridgeUrl: cfg.bridgeUrl, madrasaId: effectiveInstKey }
             );
-            if (!res.ok) throw new Error("സെർവറിലേക്ക് സേവ് ചെയ്യാൻ സാധിച്ചില്ല.");
+            if (!res.ok) {
+              failedList.push(item);
+              continue;
+            }
             removeParentOutboxItem(effectiveInstKey, item.studentId, item.cycleId, item.cadence);
           }
-          setPendingOutboxList([]);
-          showToast("✅ എല്ലാം സെർവറിലേക്ക് സിങ്ക് ചെയ്തു!");
+          setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, activeChild.student.id));
+          if (failedList.length > 0) {
+            showToast("ചില രേഖകൾ സിങ്ക് ചെയ്യാൻ കഴിഞ്ഞില്ല. വീണ്ടും ശ്രമിക്കുക.", "error");
+          } else if (skew.hasSkew) {
+            showToast(
+              `✅ സിങ്ക് ചെയ്തു! (⚠️ ഫോൺ സമയം ${skew.maxAheadMinutes} മിനിറ്റ് പിന്നിലാണ് — Automatic Date & Time ഓൺ ചെയ്യുക.)`,
+              "error"
+            );
+          } else {
+            showToast("✅ എല്ലാം സുരക്ഷിതമായി സെർവറിലേക്ക് സിങ്ക് ചെയ്തു!");
+          }
         } catch (err: any) {
           showToast(err?.message || "സിങ്ക് പരാജയപ്പെട്ടു.", "error");
         } finally {
