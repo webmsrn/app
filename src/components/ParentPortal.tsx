@@ -3680,22 +3680,55 @@ export default function ParentPortal({
                 )}
               </div>
 
-              {/* Focus Swipe Deck Overlay */}
-              {isTarbiyahFocusMode && editableItems.length > 0 && (
-                <ParentTarbiyahSwipeDeck
-                  variant="focus"
-                  resetKey={`${activeChild.student.id}::${tc.id || "c"}::${
-                    activeTargetPeriodKeyOverride || "cur"
-                  }`}
-                  studentId={activeChild.student.id}
-                  studentName={activeChild.student.name}
-                  cycle={tc as Partial<TarbiyahCycle>}
-                  record={rec}
-                  curCad="daily"
-                  catLabelMl="തർബിയ്യത്ത് വിലയിരുത്തൽ"
-                  fixedOpen={orderedItems}
-                  editableByQId={editableByQId}
-                  tarScores={tarScores}
+              {/* Focus Swipe Deck Overlay (strictly filtered to open or already-submitted items) */}
+              {isTarbiyahFocusMode && (() => {
+                const focusVisibleItems = orderedItems.filter(
+                  (item) => item.avail.isOpen || item.submittedCurrent
+                );
+                if (focusVisibleItems.length === 0) {
+                  return (
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+                      onClick={() => setIsTarbiyahFocusMode(false)}
+                    >
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-full max-w-sm rounded-3xl bg-white border border-slate-200 shadow-2xl p-6 text-center space-y-4"
+                      >
+                        <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+                          <CheckCircle2 className="w-6 h-6" />
+                        </div>
+                        <p className="text-sm sm:text-base font-extrabold text-slate-900">
+                          ഇന്ന് നൽകാൻ ചോദ്യങ്ങൾ ലഭ്യമല്ല.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setIsTarbiyahFocusMode(false)}
+                          className="w-full min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold cursor-pointer transition"
+                        >
+                          തിരികെ
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <ParentTarbiyahSwipeDeck
+                    variant="focus"
+                    resetKey={`${activeChild.student.id}::${tc.id || "c"}::${
+                      activeTargetPeriodKeyOverride || "cur"
+                    }`}
+                    studentId={activeChild.student.id}
+                    studentName={activeChild.student.name}
+                    cycle={tc as Partial<TarbiyahCycle>}
+                    record={rec}
+                    curCad="daily"
+                    catLabelMl="തർബിയ്യത്ത് വിലയിരുത്തൽ"
+                    fixedOpen={focusVisibleItems}
+                    editableByQId={editableByQId}
+                    tarScores={tarScores}
                   tarBonusChecked={tarBonusChecked}
                   tarChecklistSelections={tarChecklistSelections}
                   tarNamazDetails={tarNamazDetails}
@@ -3741,8 +3774,9 @@ export default function ParentPortal({
                     setTarBonusChecked((prev) => ({ ...prev, [q.id]: next }));
                   }}
                   onSubmitCategory={handleSubmitTarbiyahUnified}
-                />
-              )}
+                  />
+                );
+              })()}
             </div>
           );
         })()}

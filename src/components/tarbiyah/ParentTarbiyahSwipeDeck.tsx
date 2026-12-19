@@ -299,7 +299,9 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
       {fixedOpen.map((item, idx) => {
         const isCur = currentIndex === idx;
         const isClosed = !item.avail.isOpen;
-        const isSubmittedLocked = item.avail.isOpen && !isItemEditable(item);
+        const isClosedSubmittedInFocus = isFocus && isClosed && item.submittedCurrent;
+        const isSubmittedLocked =
+          isClosedSubmittedInFocus || (item.avail.isOpen && !isItemEditable(item));
         const isDone = !isClosed && isQuestionComplete(item);
         const isPartial = !isClosed && !isDone && typeof tarScores[item.q.id] === "number";
         return (
@@ -310,7 +312,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             className={`min-h-[36px] min-w-[36px] px-2 rounded-lg text-[11px] font-mono font-extrabold border transition cursor-pointer flex items-center justify-center gap-1 shrink-0 ${
               isCur
                 ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
-                : isClosed
+                : isClosed && !isClosedSubmittedInFocus
                 ? "bg-amber-50/80 text-amber-700 border-amber-200 hover:bg-amber-100"
                 : isSubmittedLocked || isDone
                 ? "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
@@ -320,7 +322,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             }`}
             title={item.q.titleMl}
           >
-            {isClosed && !isCur ? (
+            {isClosed && !isClosedSubmittedInFocus && !isCur ? (
               <Lock className="w-3 h-3 text-amber-600" />
             ) : (isSubmittedLocked || isDone) && !isCur ? (
               <Check className="w-3 h-3 text-emerald-700" />
@@ -430,7 +432,7 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
               )}
             </div>
 
-            {!avail.isOpen ? (
+            {!avail.isOpen && !(isFocus && submittedCurrent) ? (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-900 flex items-start gap-2">
                 <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>{avail.reasonMl || "ഈ ചോദ്യം ഇപ്പോൾ തുറന്നിട്ടില്ല."}</span>
@@ -616,12 +618,12 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                     <span className="text-xs font-bold text-slate-800 block truncate">
                       {idx + 1}. {q.titleMl}
                     </span>
-                    {isClosed ? (
+                    {isClosed && !(isFocus && submittedCurrent) ? (
                       <span className="text-[10px] font-bold text-amber-700 flex items-center gap-1 mt-0.5">
                         <Lock className="w-3 h-3 shrink-0" />
                         <span className="truncate">{avail.reasonMl || "ഇപ്പോൾ തുറന്നിട്ടില്ല"}</span>
                       </span>
-                    ) : isSubmittedLocked ? (
+                    ) : isSubmittedLocked || (isFocus && isClosed && submittedCurrent) ? (
                       <span className="text-[10px] font-bold text-slate-600 flex items-center gap-1 mt-0.5">
                         <Lock className="w-3 h-3 shrink-0 text-slate-500" />
                         <span>ഇതിനകം സമർപ്പിച്ചു ✓</span>
