@@ -66,6 +66,8 @@ import { renderQuestionInputWidget } from "./TarbiyahManager";
 import { TarbiyahBonusToggle, TarbiyahWidgetFeedbackMeta } from "./tarbiyah/TarbiyahWidgets";
 import { ParentProgramCalendarPanel } from "./tarbiyah/ParentProgramCalendarPanel";
 import { ParentTarbiyahSwipeDeck } from "./tarbiyah/ParentTarbiyahSwipeDeck";
+import { ParentVictoryDashboard } from "./tarbiyah/ParentVictoryDashboard";
+import type { VictoryReceiptSnapshot } from "../utils/tarbiyahVictoryInsights";
 import {
   TarbiyahFloatingParticle,
   TarbiyahFlyingParticles,
@@ -73,7 +75,6 @@ import {
 import {
   isTarbiyahSfxMuted,
   playTarbiyahPointSound,
-  playTarbiyahVictoryFanfare,
   prefersReducedMotion,
   setTarbiyahSfxMuted,
   triggerTarbiyahHaptic,
@@ -115,7 +116,7 @@ import {
   buildDemoParentStudentPayload,
   saveDemoParentTarbiyahSubmission,
 } from "../utils/demoMadrasaSandbox";
-import { triggerCelebration, sortClassNames } from "../utils/tarbiyahCelebration";
+import { sortClassNames } from "../utils/tarbiyahCelebration";
 import LiveCountdownTimer from "./LiveCountdownTimer";
 import { SavingButtonContent } from "./SavingProgressLabel";
 import ConfirmModal, { ConfirmDialogOptions } from "./ConfirmModal";
@@ -694,8 +695,18 @@ export default function ParentPortal({
   const [tarbiyahParticles, setTarbiyahParticles] = useState<TarbiyahFloatingParticle[]>([]);
   const particleIdRef = useRef<number>(1);
   const [timerRefreshTick, setTimerRefreshTick] = useState<number>(0);
+  const [tarbiyahViewMode, setTarbiyahViewMode] = useState<"auto" | "dashboard" | "edit">("auto");
+  const [victoryCelebrateNonce, setVictoryCelebrateNonce] = useState<number>(0);
+  const [lastVictorySnapshot, setLastVictorySnapshot] = useState<{
+    studentId: string;
+    cycleId: string;
+    snapshot: VictoryReceiptSnapshot;
+  } | null>(null);
   const [submissionReceipt, setSubmissionReceipt] = useState<{
     status: "submitting" | "success" | "offline_queued";
+    studentId?: string;
+    cycleId?: string;
+    periodKey?: string;
     hidePoints: boolean;
     studentName: string;
     classLevel: string;
@@ -709,7 +720,14 @@ export default function ParentPortal({
     syncStatus: "synced" | "offline_queued";
     nextOpeningTargetIso?: string | null;
     nextOpeningLabelMl?: string;
-    items: { titleMl: string; score: number; max: number; bonusEarned: number }[];
+    items: {
+      questionId?: string;
+      titleMl: string;
+      score: number;
+      max: number;
+      bonusMax?: number;
+      bonusEarned: number;
+    }[];
   } | null>(null);
 
   // Modals & Confirm
@@ -1063,6 +1081,11 @@ export default function ParentPortal({
   );
 
   useEffect(() => {
+    setTarbiyahViewMode("auto");
+    setLastVictorySnapshot(null);
+  }, [activeChild?.student.id, activeTarbiyahCycle?.id]);
+
+  useEffect(() => {
     if (!activeChild || !activeTarbiyahCycle?.id) return;
     hydrateTarbiyahDraftForPeriod(
       activeTarbiyahCycle,
@@ -1259,13 +1282,16 @@ export default function ParentPortal({
       catMax += baseMax + bonusMax;
       catEarned += sEarned + bEarned;
       return {
+        questionId: q.id,
         titleMl: q.titleMl || q.title,
         score: sEarned,
         max: baseMax,
+        bonusMax,
         bonusEarned: bEarned,
       };
     });
 
+    const submittedPeriodKey = activeTargetPeriodKeyOverride || getLocalTodayYmd();
     const periodLabelMl = activeTargetPeriodKeyOverride
       ? formatYmdWithWeekdayMl(activeTargetPeriodKeyOverride)
       : "ഇന്നത്തെ ദിനം";
@@ -1276,6 +1302,9 @@ export default function ParentPortal({
     setIsTarbiyahFocusMode(false);
     setSubmissionReceipt({
       status: "submitting",
+      studentId: stuId,
+      cycleId: targetCycle.id,
+      periodKey: submittedPeriodKey,
       hidePoints,
       studentName: activeChild.student.name,
       classLevel: cls,
@@ -1319,6 +1348,9 @@ export default function ParentPortal({
 
       setSubmissionReceipt({
         status: isSynced ? "success" : "offline_queued",
+        studentId: stuId,
+        cycleId: targetCycle.id,
+        periodKey: submittedPeriodKey,
         hidePoints,
         studentName: activeChild.student.name,
         classLevel: cls,
@@ -1335,8 +1367,20 @@ export default function ParentPortal({
         items: itemLines,
       });
 
-      triggerCelebration();
-      playTarbiyahVictoryFanfare();
+      // Store snapshot immediately so dashboard shows exact submitted score on receipt close
+      setLastVictorySnapshot({
+        studentId: stuId,
+        cycleId: targetCycle.id || "",
+        snapshot: {
+          periodKey: submittedPeriodKey,
+          periodLabelMl,
+          submittedAtIso: new Date().toISOString(),
+          earnedPoints: Number(catEarned.toFixed(1)),
+          maxPoints: Number(catMax.toFixed(1)),
+          items: itemLines,
+        },
+      });
+      setTarbiyahViewMode("dashboard");
       setActiveTargetPeriodKeyOverride("");
       setDirectSubmitValidation(null);
     };
@@ -1368,13 +1412,20 @@ export default function ParentPortal({
       const cfg = loadSheetsConfig();
       let finalMergedRecord = mergedRecord;
 
-      // Best-effort remote pre-pull so concurrent Teacher marks in Tarbiyah_Records aren't overwritten
+      // Mandatory pre-pull guard so concurrent Teacher marks in Tarbiyah_Records aren't overwritten
+      let prePullFailed = false;
       if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
         try {
-          const remoteSnap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
-            bridgeUrl: cfg.bridgeUrl,
-            madrasaId: effectiveInstKey,
-          });
+          const { withSyncRetry } = await import("../utils/multiDeviceSync");
+          const retried = await withSyncRetry(
+            () =>
+              pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+                bridgeUrl: cfg.bridgeUrl,
+                madrasaId: effectiveInstKey,
+              }),
+            { maxRetries: 1, baseDelayMs: 650 }
+          );
+          const remoteSnap = retried.result;
           const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === targetCycle.id);
           const remoteRec = remoteCycle?.records?.[cls]?.[stuId];
           if (remoteRec) {
@@ -1385,7 +1436,9 @@ export default function ParentPortal({
               targetCycle as Partial<TarbiyahCycle>
             );
           }
-        } catch {}
+        } catch {
+          prePullFailed = true;
+        }
       }
 
       // Persist locally in tarbiyahStore + linkedChildren immediately
@@ -1427,6 +1480,25 @@ export default function ParentPortal({
       });
 
       if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+        if (prePullFailed) {
+          saveParentOutboxItem(effectiveInstKey, {
+            id: `${Date.now()}_ptar`,
+            studentId: stuId,
+            cycleId: targetCycle.id,
+            cadence: outboxCadenceKey,
+            targetPeriodKey: activeTargetPeriodKeyOverride || undefined,
+            classLevel: cls,
+            record: mergedRecord,
+            createdAt: new Date().toISOString(),
+          });
+          setPendingOutboxList(readParentOutboxesForStudent(effectiveInstKey, stuId));
+          await triggerReceiptAndFinishWrite(finalMergedRecord, false);
+          showToast(
+            "ഫോണിൽ സുരക്ഷിതമായി സേവ് ചെയ്തു — മറ്റൊരു ഡിവൈസിലെ മാർക്ക് നഷ്ടപ്പെടാതിരിക്കാൻ ഇന്റർനെറ്റ് വരുമ്പോൾ സിങ്ക് ചെയ്യുക.",
+            "error"
+          );
+          return;
+        }
         const res = await upsertSingleTarbiyahRecordToSheet(
           cfg.spreadsheetId,
           {
@@ -2867,6 +2939,44 @@ export default function ParentPortal({
             ? calendarData.days.filter((d) => d.status === "missed" && !d.isLockedBySadar)
             : [];
 
+          const activeVictorySnapshot =
+            lastVictorySnapshot &&
+            lastVictorySnapshot.studentId === activeChild.student.id &&
+            lastVictorySnapshot.cycleId === (tc.id || "")
+              ? lastVictorySnapshot.snapshot
+              : null;
+
+          const hasSubmittedAnyEntry = Boolean(
+            activeVictorySnapshot ||
+              orderedItems.some((item) => item.submittedCurrent) ||
+              (rec?.periodLogs?.parent && Object.keys(rec.periodLogs.parent).length > 0) ||
+              rec?.parentVerified
+          );
+
+          const hasSubmittedCurrentPeriod = Boolean(
+            activeVictorySnapshot ||
+              (orderedItems.length > 0 && orderedItems.every((item) => item.submittedCurrent)) ||
+              isDailyAllLockedSubmitted
+          );
+
+          const shouldShowVictoryDashboard = Boolean(
+            !activeTargetPeriodKeyOverride &&
+              hasSubmittedAnyEntry &&
+              (tarbiyahViewMode === "dashboard" ||
+                (tarbiyahViewMode === "auto" &&
+                  (hasSubmittedCurrentPeriod || editablePendingItems.length === 0)))
+          );
+
+          const canEditFromDashboard = Boolean(
+            !lockEval.isLocked && !dailyDateLock.isLocked && editableItems.length > 0
+          );
+
+          const editLockedReasonMl = lockEval.isLocked
+            ? "രക്ഷിതാക്കളുടെ എൻട്രി സമയം അവസാനിച്ചതിനാൽ തിരുത്താൻ കഴിയില്ല."
+            : dailyDateLock.isLocked
+            ? dailyDateLock.reasonMl
+            : "സദർ ഉസ്താദിന്റെ അനുമതിയുണ്ടെങ്കിൽ മാത്രമേ എൻട്രി തിരുത്താൻ കഴിയൂ.";
+
           return (
             <div className="space-y-4">
               {/* Program Header */}
@@ -3007,7 +3117,7 @@ export default function ParentPortal({
               {/* Unified Entry Area + Program Calendar */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 <div className={calendarData.days.length > 1 ? "lg:col-span-7 space-y-4" : "lg:col-span-12 space-y-4"}>
-                  {missedEditableDays.length > 0 && !activeTargetPeriodKeyOverride && (
+                  {missedEditableDays.length > 0 && !activeTargetPeriodKeyOverride && !shouldShowVictoryDashboard && (
                     <div className="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
                       <div className="min-w-0">
                         <p className="font-extrabold text-sky-950 flex items-center gap-1.5">
@@ -3044,6 +3154,7 @@ export default function ParentPortal({
                             const latest = missedEditableDays[missedEditableDays.length - 1];
                             if (!latest) return;
                             setActiveTargetPeriodKeyOverride(latest.ymd);
+                            setTarbiyahViewMode("edit");
                             setIsTarbiyahFocusMode(true);
                           }}
                           className="min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer"
@@ -3066,7 +3177,12 @@ export default function ParentPortal({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setActiveTargetPeriodKeyOverride("")}
+                        onClick={() => {
+                          setActiveTargetPeriodKeyOverride("");
+                          if (hasSubmittedAnyEntry) {
+                            setTarbiyahViewMode("dashboard");
+                          }
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-800 cursor-pointer whitespace-nowrap"
                       >
                         ഇന്നത്തേക്ക് മടങ്ങുക
@@ -3074,7 +3190,51 @@ export default function ParentPortal({
                     </div>
                   )}
 
-                  {lockEval.isLocked && !activeTargetPeriodKeyOverride ? (
+                  {shouldShowVictoryDashboard ? (
+                    <ParentVictoryDashboard
+                      cycle={tc as Partial<TarbiyahCycle>}
+                      record={rec}
+                      studentName={activeChild.student.name}
+                      hidePoints={hidePoints}
+                      lastReceipt={activeVictorySnapshot}
+                      classStats={tc.classStats || null}
+                      sfxMuted={gamifiedSfxMuted}
+                      onToggleMute={toggleGamifiedMute}
+                      celebrateNonce={victoryCelebrateNonce}
+                      nextOpeningSlot={
+                        nextOpeningSlot?.targetIso
+                          ? {
+                              targetIso: nextOpeningSlot.targetIso,
+                              titleMl: nextOpeningSlot.titleMl,
+                              subtitleMl: nextOpeningSlot.subtitleMl,
+                              instructionMl: nextOpeningSlot.instructionMl,
+                            }
+                          : null
+                      }
+                      timerRefreshTick={timerRefreshTick}
+                      onRefreshPortal={() => void refreshParentPortalData()}
+                      canEditEntry={canEditFromDashboard}
+                      editButtonLabelMl={
+                        editablePendingItems.length > 0
+                          ? "ബാക്കിയുള്ള ചോദ്യങ്ങൾ പൂരിപ്പിക്കുക / തിരുത്തുക"
+                          : "എൻട്രി തിരുത്തുക"
+                      }
+                      editLockedReasonMl={editLockedReasonMl}
+                      onEditEntry={() => setTarbiyahViewMode("edit")}
+                      missedDaysCount={missedEditableDays.length}
+                      onOpenMissedDay={
+                        missedEditableDays.length > 0
+                          ? () => {
+                              const latest = missedEditableDays[missedEditableDays.length - 1];
+                              if (!latest) return;
+                              setActiveTargetPeriodKeyOverride(latest.ymd);
+                              setTarbiyahViewMode("edit");
+                              setIsTarbiyahFocusMode(true);
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : lockEval.isLocked && !activeTargetPeriodKeyOverride ? (
                     <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 text-xs font-bold text-amber-950 flex items-center gap-2">
                       <Lock className="w-4 h-4 text-amber-600 shrink-0" />
                       <span>
@@ -3086,6 +3246,18 @@ export default function ParentPortal({
                     </div>
                   ) : (
                     <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+                      {!activeTargetPeriodKeyOverride && hasSubmittedAnyEntry && (
+                        <div className="flex items-center justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setTarbiyahViewMode("dashboard")}
+                            className="min-h-[38px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Trophy className="w-3.5 h-3.5 text-amber-600" />
+                            <span>{hidePoints ? "ചുരുക്കത്തിലേക്ക് മടങ്ങുക" : "വിജയ ഡാഷ്ബോർഡിലേക്ക് മടങ്ങുക"}</span>
+                          </button>
+                        </div>
+                      )}
                       {/* Urgent closing countdown: show when editable pending questions exist */}
                       {urgentCountdown.targetIso &&
                         !activeTargetPeriodKeyOverride &&
@@ -3490,14 +3662,17 @@ export default function ParentPortal({
                       }
                       onJumpToTodayEntry={() => {
                         setActiveTargetPeriodKeyOverride("");
+                        setTarbiyahViewMode("edit");
                         setIsTarbiyahFocusMode(true);
                       }}
                       onEditUnlockedDay={(ymd) => {
                         setActiveTargetPeriodKeyOverride(ymd);
+                        setTarbiyahViewMode("edit");
                         setIsTarbiyahFocusMode(true);
                       }}
                       onEnterMissedDay={(ymd) => {
                         setActiveTargetPeriodKeyOverride(ymd);
+                        setTarbiyahViewMode("edit");
                         setIsTarbiyahFocusMode(true);
                       }}
                     />
@@ -3949,16 +4124,36 @@ export default function ParentPortal({
       })()}
 
       {/* SUBMISSION RECEIPT MODAL */}
-      {submissionReceipt && (
+      {submissionReceipt && (() => {
+        const handleCloseSubmissionReceipt = () => {
+          if (submissionReceipt.status === "submitting") return;
+          const shouldCelebrate = !submissionReceipt.hidePoints;
+          if (submissionReceipt.items.length > 0 && submissionReceipt.studentId && submissionReceipt.cycleId) {
+            setLastVictorySnapshot({
+              studentId: submissionReceipt.studentId,
+              cycleId: submissionReceipt.cycleId,
+              snapshot: {
+                periodKey: submissionReceipt.periodKey,
+                periodLabelMl: submissionReceipt.periodLabelMl,
+                submittedAtIso: submissionReceipt.submittedAtIso,
+                earnedPoints: submissionReceipt.earnedPoints,
+                maxPoints: submissionReceipt.maxPoints,
+                items: submissionReceipt.items,
+              },
+            });
+          }
+          setSubmissionReceipt(null);
+          setTarbiyahViewMode("dashboard");
+          if (shouldCelebrate) {
+            setVictoryCelebrateNonce((n) => n + 1);
+          }
+        };
+        return (
         <div
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
-          onClick={() => {
-            if (submissionReceipt.status !== "submitting") {
-              setSubmissionReceipt(null);
-            }
-          }}
+          onClick={handleCloseSubmissionReceipt}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -3990,7 +4185,7 @@ export default function ParentPortal({
                 <div className="flex flex-col items-center text-center space-y-2 pb-3 border-b border-slate-100 relative">
                   <button
                     type="button"
-                    onClick={() => setSubmissionReceipt(null)}
+                    onClick={handleCloseSubmissionReceipt}
                     className="absolute right-0 top-0 min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 cursor-pointer"
                     aria-label="അടയ്ക്കുക"
                   >
@@ -4126,16 +4321,17 @@ export default function ParentPortal({
                 {/* Close Only Button */}
                 <button
                   type="button"
-                  onClick={() => setSubmissionReceipt(null)}
+                  onClick={handleCloseSubmissionReceipt}
                   className="w-full min-h-[46px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition shadow-2xs"
                 >
-                  <span>അടയ്ക്കുക</span>
+                  <span>{submissionReceipt.hidePoints ? "അടയ്ക്കുക" : "അടച്ച് പോയിന്റ് വിവരങ്ങൾ കാണുക"}</span>
                 </button>
               </>
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <ConfirmModal
         isOpen={Boolean(confirmOptions)}

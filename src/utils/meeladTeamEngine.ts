@@ -770,14 +770,16 @@ export function getStoredMeeladRuleConfig(): MeeladRuleConfig {
   return DEFAULT_MEELAD_RULE_CONFIG;
 }
 
-export function saveStoredMeeladRuleConfig(config: MeeladRuleConfig): void {
+export function saveStoredMeeladRuleConfig(config: MeeladRuleConfig, options?: { skipDispatch?: boolean }): void {
   try {
     localStorage.setItem(MEELAD_STORAGE_KEYS.RULES, JSON.stringify(config));
     localStorage.setItem(
       "madrasa_auto_meelad_category",
       config.mode === "manual" ? "false" : "true"
     );
-    dispatchHubSyncEvent("central_hub", "profile_updated");
+    if (!options?.skipDispatch) {
+      dispatchHubSyncEvent("central_hub", "profile_updated", { field: "meeladRuleConfig" });
+    }
   } catch {}
 }
 
@@ -797,10 +799,12 @@ export function getStoredMadrasaTeams(): MadrasaTeam[] {
   return DEFAULT_MADRASA_TEAMS;
 }
 
-export function saveStoredMadrasaTeams(teams: MadrasaTeam[]): void {
+export function saveStoredMadrasaTeams(teams: MadrasaTeam[], options?: { skipDispatch?: boolean }): void {
   try {
     localStorage.setItem(MEELAD_STORAGE_KEYS.TEAMS, JSON.stringify(teams));
-    dispatchHubSyncEvent("central_hub", "profile_updated");
+    if (!options?.skipDispatch) {
+      dispatchHubSyncEvent("central_hub", "profile_updated", { field: "madrasaTeams" });
+    }
   } catch {}
 }
 
@@ -822,10 +826,12 @@ export function getStoredTeamSpiritConfig(): TeamSpiritConfig {
   return DEFAULT_TEAM_SPIRIT_CONFIG;
 }
 
-export function saveStoredTeamSpiritConfig(config: TeamSpiritConfig): void {
+export function saveStoredTeamSpiritConfig(config: TeamSpiritConfig, options?: { skipDispatch?: boolean }): void {
   try {
     localStorage.setItem(MEELAD_STORAGE_KEYS.TEAM_SPIRIT, JSON.stringify(config));
-    dispatchHubSyncEvent("central_hub", "profile_updated");
+    if (!options?.skipDispatch) {
+      dispatchHubSyncEvent("central_hub", "profile_updated", { field: "teamSpiritConfig" });
+    }
   } catch {}
 }
 

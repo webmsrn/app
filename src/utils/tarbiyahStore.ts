@@ -405,65 +405,7 @@ export interface PersistTarbiyahResult {
   saved: TarbiyahV2Store;
   success: boolean;
   error?: string | null;
-}
-
-function mergeRemoteRecordsIntoLocalCycles(
-  localCycles: TarbiyahCycle[],
-  remoteCycles: TarbiyahCycle[]
-): TarbiyahCycle[] {
-  if (!Array.isArray(remoteCycles) || remoteCycles.length === 0) return localCycles;
-  const remoteMap = new Map(remoteCycles.map((rc) => [rc.id, rc]));
-  return localCycles.map((lc) => {
-    const rc = remoteMap.get(lc.id);
-    if (!rc) return lc;
-
-    const mergedRecords: Record<string, Record<string, StudentTarbiyahRecord>> = {};
-    const allClasses = new Set([
-      ...Object.keys(rc.records || {}),
-      ...Object.keys(lc.records || {}),
-    ]);
-    allClasses.forEach((cls) => {
-      const rCls = rc.records?.[cls] || {};
-      const lCls = lc.records?.[cls] || {};
-      const allSids = new Set([...Object.keys(rCls), ...Object.keys(lCls)]);
-      const nextCls: Record<string, StudentTarbiyahRecord> = {};
-      allSids.forEach((sid) => {
-        const rRec = rCls[sid];
-        const lRec = lCls[sid];
-        if (!lRec) {
-          if (rRec) nextCls[sid] = rRec;
-        } else if (!rRec) {
-          nextCls[sid] = lRec;
-        } else {
-          nextCls[sid] = mergeTarbiyahStudentRecords(rRec, lRec, lc.questions, lc);
-        }
-      });
-      if (Object.keys(nextCls).length > 0) mergedRecords[cls] = nextCls;
-    });
-
-    const nextClassOv = { ...(lc.classParentOverrides || {}) };
-    Object.entries(rc.classParentOverrides || {}).forEach(([clsKey, rOv]) => {
-      const lOv = nextClassOv[clsKey];
-      if (!lOv || (rOv?.unlockedAt || "") > (lOv.unlockedAt || "")) {
-        nextClassOv[clsKey] = rOv;
-      }
-    });
-
-    const nextStudentOv = { ...(lc.unlockedParentStudentIds || {}) };
-    Object.entries(rc.unlockedParentStudentIds || {}).forEach(([stuId, rOv]) => {
-      const lOv = nextStudentOv[stuId];
-      if (!lOv || (rOv?.unlockedAt || "") > (lOv.unlockedAt || "")) {
-        nextStudentOv[stuId] = rOv;
-      }
-    });
-
-    return {
-      ...lc,
-      classParentOverrides: nextClassOv,
-      unlockedParentStudentIds: nextStudentOv,
-      records: mergedRecords,
-    };
-  });
+  pausedPrePull?: boolean;
 }
 
 export async function persistTarbiyahV2Store(params: {
@@ -482,20 +424,101 @@ export async function persistTarbiyahV2Store(params: {
   }
 
   try {
-    // Best-effort remote pre-pull so live Parent/Usthad Tarbiyah marks aren't clobbered by full-tab Sadar push
+    // Dynamically import helpers to keep bundle dependencies clean
+    const [{ pushMetaProfileToSheet }, { withSyncRetry, addDirtyScopes }] = await Promise.all([
+      import("../services/googleSheetsDb"),
+      import("./multiDeviceSync"),
+    ]);
+
+    // Mandatory pre-pull guard: ABORT push on failure so stale cycles/records NEVER overwrite newer cloud data!
+    let remoteSnap;
     try {
-      const remoteSnap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
-        bridgeUrl: cfg.bridgeUrl,
-        madrasaId: params.madrasaId,
-      });
-      if (Array.isArray(remoteSnap?.cycles) && remoteSnap.cycles.length > 0) {
-        const mergedCycles = mergeRemoteRecordsIntoLocalCycles(saved.cycles, remoteSnap.cycles);
-        saved = saveTarbiyahV2StoreLocally(params.madrasaId, {
-          ...saved,
-          cycles: mergedCycles,
+      const retried = await withSyncRetry(
+        () =>
+          pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+            bridgeUrl: cfg.bridgeUrl,
+            madrasaId: params.madrasaId,
+          }),
+        { maxRetries: 2, baseDelayMs: 900 }
+      );
+      remoteSnap = retried.result;
+    } catch (prePullErr: any) {
+      addDirtyScopes(params.deletedCycleId ? ["tarbiyah", "meta"] : ["tarbiyah"]);
+      return {
+        saved,
+        success: false,
+        pausedPrePull: true,
+        error:
+          "മറ്റു ഡിവൈസുകളിലെ പുതിയ തർബിയ്യത്ത് മാറ്റങ്ങൾ വായിക്കാൻ കഴിയാത്തതിനാൽ പുഷ് താൽക്കാലികമായി നിർത്തി. മാറ്റങ്ങൾ ഈ ഫോണിൽ സുരക്ഷിതമാണ് — ഇന്റർനെറ്റ് ശരിയാകുമ്പോൾ വീണ്ടും ശ്രമിക്കുക.",
+      };
+    }
+
+    // Merge deletedCycleIds across both devices so deleted cycles never resurrect
+    const localDeletedIds = Array.isArray(saved.deletedIds) ? saved.deletedIds : [];
+    const remoteDeletedIds = Array.isArray(remoteSnap?.meta?.deletedCycleIds)
+      ? remoteSnap.meta.deletedCycleIds
+      : [];
+    const mergedDeletedSet = new Set<string>([...localDeletedIds, ...remoteDeletedIds]);
+    if (params.deletedCycleId) mergedDeletedSet.add(params.deletedCycleId);
+    const mergedDeletedIds = Array.from(mergedDeletedSet);
+
+    // Full merge of cycle metadata, questions, overrides, AND records (excluding deleted cycles)
+    const cycleMap = new Map<string, TarbiyahCycle>();
+    (saved.cycles || []).forEach((lc) => {
+      if (lc?.id && !mergedDeletedSet.has(lc.id)) {
+        cycleMap.set(lc.id, lc);
+      }
+    });
+    (remoteSnap?.cycles || []).forEach((rc) => {
+      if (!rc?.id || mergedDeletedSet.has(rc.id)) return;
+      const lc = cycleMap.get(rc.id);
+      if (!lc) {
+        cycleMap.set(rc.id, rc);
+      } else {
+        // Merge metadata + questions + records using per-cycle updatedAt and per-side record timestamps
+        const mergedFull = mergeTarbiyahCyclesClient(lc, rc);
+        // Always keep newest parent/teacher unlock overrides from either side
+        const nextClassOv = { ...(mergedFull.classParentOverrides || {}) };
+        Object.entries(rc.classParentOverrides || {}).forEach(([clsKey, rOv]) => {
+          const lOv = nextClassOv[clsKey];
+          if (!lOv || (rOv?.unlockedAt || "") > (lOv.unlockedAt || "")) {
+            nextClassOv[clsKey] = rOv;
+          }
+        });
+        Object.entries(lc.classParentOverrides || {}).forEach(([clsKey, lOv]) => {
+          const rOv = nextClassOv[clsKey];
+          if (!rOv || (lOv?.unlockedAt || "") > (rOv.unlockedAt || "")) {
+            nextClassOv[clsKey] = lOv;
+          }
+        });
+
+        const nextStudentOv = { ...(mergedFull.unlockedParentStudentIds || {}) };
+        Object.entries(rc.unlockedParentStudentIds || {}).forEach(([stuId, rOv]) => {
+          const lOv = nextStudentOv[stuId];
+          if (!lOv || (rOv?.unlockedAt || "") > (lOv.unlockedAt || "")) {
+            nextStudentOv[stuId] = rOv;
+          }
+        });
+        Object.entries(lc.unlockedParentStudentIds || {}).forEach(([stuId, lOv]) => {
+          const rOv = nextStudentOv[stuId];
+          if (!rOv || (lOv?.unlockedAt || "") > (rOv.unlockedAt || "")) {
+            nextStudentOv[stuId] = lOv;
+          }
+        });
+
+        cycleMap.set(rc.id, {
+          ...mergedFull,
+          classParentOverrides: nextClassOv,
+          unlockedParentStudentIds: nextStudentOv,
         });
       }
-    } catch {}
+    });
+
+    saved = saveTarbiyahV2StoreLocally(params.madrasaId, {
+      ...saved,
+      deletedIds: mergedDeletedIds,
+      cycles: Array.from(cycleMap.values()),
+    });
 
     let studentsList = params.students || [];
     if (studentsList.length === 0 && typeof window !== "undefined") {
@@ -504,12 +527,44 @@ export async function persistTarbiyahV2Store(params: {
         if (rawSt) studentsList = JSON.parse(rawSt);
       } catch {}
     }
-    await pushTarbiyahAllToSheet(cfg.spreadsheetId, saved.cycles, studentsList, null, {
-      madrasaId: params.madrasaId,
-      bridgeUrl: cfg.bridgeUrl,
-    });
+
+    await withSyncRetry(
+      () =>
+        pushTarbiyahAllToSheet(cfg.spreadsheetId, saved.cycles, studentsList, null, {
+          madrasaId: params.madrasaId,
+          bridgeUrl: cfg.bridgeUrl,
+        }),
+      { maxRetries: 2, baseDelayMs: 900 }
+    );
+
+    // Sync deletedCycleIds to Meta_Profile whenever new deletions exist so other devices respect them immediately
+    const remoteDeletedSet = new Set(remoteDeletedIds);
+    const hasNewDeletion = mergedDeletedIds.some((id) => !remoteDeletedSet.has(id));
+    if (hasNewDeletion && remoteSnap?.meta) {
+      await withSyncRetry(
+        () =>
+          pushMetaProfileToSheet(
+            cfg.spreadsheetId,
+            {
+              ...remoteSnap.meta,
+              deletedCycleIds: mergedDeletedIds,
+              updatedAt: remoteSnap.meta.updatedAt || new Date().toISOString(),
+            },
+            null,
+            { madrasaId: params.madrasaId, bridgeUrl: cfg.bridgeUrl }
+          ),
+        { maxRetries: 1, baseDelayMs: 800 }
+      ).catch(() => {
+        addDirtyScopes(["meta"]);
+      });
+    }
+
     return { saved, success: true, error: null };
   } catch (err: any) {
+    try {
+      const { addDirtyScopes } = await import("./multiDeviceSync");
+      addDirtyScopes(["tarbiyah"]);
+    } catch {}
     return {
       saved,
       success: false,

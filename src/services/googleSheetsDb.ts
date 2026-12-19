@@ -166,12 +166,16 @@ export interface SheetWorkspaceMeta {
   siblingSecurityMode: SiblingSecurityMode;
   requireParentCaptcha?: boolean;
   autoCalculateMeeladCategory: boolean;
+  meeladRuleConfig?: any;
+  madrasaTeams?: any[];
+  teamSpiritConfig?: any;
   classDivisionsMap: Record<string, ClassDivisionEntry[]>;
   deletedStudentIds: TombstoneEntry[];
   deletedUsthadIds?: UsthadTombstoneEntry[];
   deletedCycleIds: string[];
   activeCycleId: string | null;
   appsScriptBridgeUrl?: string;
+  metaFieldTimestamps?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -694,6 +698,15 @@ function parseTabValuesToSnapshot(
     ...(metaMap.autoCalculateMeeladCategory !== undefined
       ? { autoCalculateMeeladCategory: metaMap.autoCalculateMeeladCategory !== "false" }
       : {}),
+    ...(metaMap.meeladRuleConfig
+      ? { meeladRuleConfig: safeJsonParse(metaMap.meeladRuleConfig, null) }
+      : {}),
+    ...(metaMap.madrasaTeams
+      ? { madrasaTeams: safeJsonParse(metaMap.madrasaTeams, []) }
+      : {}),
+    ...(metaMap.teamSpiritConfig
+      ? { teamSpiritConfig: safeJsonParse(metaMap.teamSpiritConfig, null) }
+      : {}),
     ...(metaMap.classDivisionsMap
       ? { classDivisionsMap: safeJsonParse(metaMap.classDivisionsMap, {}) }
       : {}),
@@ -711,6 +724,9 @@ function parseTabValuesToSnapshot(
       : {}),
     ...(metaMap.appsScriptBridgeUrl
       ? { appsScriptBridgeUrl: metaMap.appsScriptBridgeUrl }
+      : {}),
+    ...(metaMap.metaFieldTimestamps
+      ? { metaFieldTimestamps: safeJsonParse<Record<string, string>>(metaMap.metaFieldTimestamps, {}) }
       : {}),
     ...(metaMap.updatedAt ? { updatedAt: metaMap.updatedAt } : {}),
   };
@@ -998,11 +1014,19 @@ function buildMetaRows(meta: Partial<SheetWorkspaceMeta>, madrasaId: string): (s
     ["siblingSecurityMode", String(meta.siblingSecurityMode || "strict_family_phone")],
     ["requireParentCaptcha", String(Boolean(meta.requireParentCaptcha))],
     ["autoCalculateMeeladCategory", String(meta.autoCalculateMeeladCategory !== false)],
+    ...(meta.meeladRuleConfig ? ([["meeladRuleConfig", JSON.stringify(meta.meeladRuleConfig)]] as [string, string][]) : []),
+    ...(Array.isArray(meta.madrasaTeams) && meta.madrasaTeams.length > 0
+      ? ([["madrasaTeams", JSON.stringify(meta.madrasaTeams)]] as [string, string][])
+      : []),
+    ...(meta.teamSpiritConfig ? ([["teamSpiritConfig", JSON.stringify(meta.teamSpiritConfig)]] as [string, string][]) : []),
     ["classDivisionsMap", JSON.stringify(meta.classDivisionsMap || {})],
     ["deletedStudentIds", JSON.stringify(meta.deletedStudentIds || [])],
     ["deletedUsthadIds", JSON.stringify(meta.deletedUsthadIds || [])],
     ["deletedCycleIds", JSON.stringify(meta.deletedCycleIds || [])],
     ["activeCycleId", String(meta.activeCycleId || "")],
+    ...(meta.metaFieldTimestamps && Object.keys(meta.metaFieldTimestamps).length > 0
+      ? ([["metaFieldTimestamps", JSON.stringify(meta.metaFieldTimestamps)]] as [string, string][])
+      : []),
     ["updatedAt", meta.updatedAt || now],
   ];
   return entries.map(([k, v]) => [madrasaId, k, v, now]);
@@ -1433,6 +1457,57 @@ export async function pushFullWorkspaceToSheet(
     },
     { ...options, accessToken }
   );
+
+  const cfg = loadSheetsConfig();
+  if (cfg && cfg.spreadsheetId === spreadsheetId) {
+    saveSheetsConfig({
+      ...cfg,
+      lastSyncedAt: new Date().toISOString(),
+    });
+  }
+}
+
+export async function pushSelectiveWorkspaceToSheet(
+  spreadsheetId: string,
+  scopes: Array<"meta" | "students" | "usthads" | "tarbiyah">,
+  payload: {
+    meta?: Partial<SheetWorkspaceMeta>;
+    students?: Student[];
+    usthads?: CentralUsthad[];
+    cycles?: TarbiyahCycle[];
+  },
+  accessToken?: string | null,
+  options?: SheetWriteOptions
+): Promise<void> {
+  const scopeSet = new Set(scopes);
+  if (scopeSet.size === 0) return;
+
+  const madrasaId = resolveEffectiveMadrasaId(options?.madrasaId);
+  const tabsPayload: Record<string, (string | number | boolean)[][]> = {};
+
+  if (scopeSet.has("meta") && payload.meta) {
+    tabsPayload[SHEET_TABS.META] = buildMetaRows(payload.meta, madrasaId);
+  }
+  if (scopeSet.has("students") && payload.students) {
+    tabsPayload[SHEET_TABS.STUDENTS] = buildStudentRows(payload.students, madrasaId);
+  }
+  if (scopeSet.has("usthads") && payload.usthads) {
+    tabsPayload[SHEET_TABS.USTHADS] = buildUsthadRows(payload.usthads, madrasaId);
+  }
+  if (scopeSet.has("tarbiyah") && payload.cycles) {
+    const { cycleRows, questionRows, recordRows } = buildTarbiyahRows(
+      payload.cycles,
+      payload.students || [],
+      madrasaId
+    );
+    tabsPayload[SHEET_TABS.CYCLES] = cycleRows;
+    tabsPayload[SHEET_TABS.QUESTIONS] = questionRows;
+    tabsPayload[SHEET_TABS.RECORDS] = recordRows;
+  }
+
+  if (Object.keys(tabsPayload).length === 0) return;
+
+  await pushTabsGeneric(spreadsheetId, madrasaId, tabsPayload, { ...options, accessToken });
 
   const cfg = loadSheetsConfig();
   if (cfg && cfg.spreadsheetId === spreadsheetId) {

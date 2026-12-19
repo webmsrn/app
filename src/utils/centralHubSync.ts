@@ -823,10 +823,18 @@ export function reconcileTarbiyahWithMasterStudents(
 // =========================================================================
 // UNIFIED STORAGE, MIGRATION, USTHAD DIRECTORY & EVENT BUS
 // =========================================================================
-export function dispatchHubSyncEvent(source: string, type: string = "hub_updated"): void {
+export function dispatchHubSyncEvent(
+  source: string,
+  type: string = "hub_updated",
+  meta?: Record<string, any>
+): void {
   if (typeof window === "undefined") return;
   try {
-    window.dispatchEvent(new CustomEvent("madrasa_hub_sync", { detail: { source, type, ts: Date.now() } }));
+    window.dispatchEvent(
+      new CustomEvent("madrasa_hub_sync", {
+        detail: { source, type, ts: Date.now(), ...(meta || {}) },
+      })
+    );
   } catch {}
 }
 

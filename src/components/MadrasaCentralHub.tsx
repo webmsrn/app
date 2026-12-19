@@ -122,6 +122,8 @@ export interface MadrasaCentralHubProps {
   isCloudSyncPending?: boolean;
   onRetryCloudSync?: () => void;
   lastSyncedTime?: string;
+  hasSyncConflict?: boolean;
+  onOpenSyncConflict?: () => void;
   isDark?: boolean;
 
   onBackToLanding: () => void;
@@ -190,6 +192,8 @@ export default function MadrasaCentralHub({
   isCloudSyncPending = false,
   onRetryCloudSync,
   lastSyncedTime,
+  hasSyncConflict = false,
+  onOpenSyncConflict,
   isDark = false,
   onBackToLanding,
   onLaunchSuite,
@@ -956,6 +960,17 @@ export default function MadrasaCentralHub({
     (profileForm.academicYear || "").trim() !== (academicYear || "").trim()
   );
 
+  const pendingProfileFlushRef = useRef<{
+    hasUnsaved: boolean;
+    isSadar: boolean;
+    form: typeof profileForm;
+  }>({ hasUnsaved: false, isSadar: false, form: profileForm });
+  pendingProfileFlushRef.current = {
+    hasUnsaved: hasUnsavedProfile,
+    isSadar: isSadarView,
+    form: profileForm,
+  };
+
   // Auto-save profile changes with debounce silently without interrupting user
   useEffect(() => {
     if (!isSadarView || !hasUnsavedProfile) return;
@@ -965,6 +980,22 @@ export default function MadrasaCentralHub({
     }, 800);
     return () => clearTimeout(t);
   }, [profileForm, hasUnsavedProfile, isSadarView]);
+
+  // Flush any pending profile edit if user leaves the tab/page before debounce finishes
+  useEffect(() => {
+    return () => {
+      const snap = pendingProfileFlushRef.current;
+      if (!snap.isSadar || !snap.hasUnsaved) return;
+      onUpdateMadrasaProfile({
+        madrasaName: snap.form.madrasaName.trim() || madrasaName,
+        madrasaRegNo: snap.form.madrasaRegNo.trim(),
+        madrasaPlace: snap.form.madrasaPlace.trim(),
+        madrasaWhatsapp: snap.form.madrasaWhatsapp.trim(),
+        academicYear: snap.form.academicYear.trim() || "2025-2026",
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const exitUsthadPreview = () => {
     onUsthadSessionChange(null);
@@ -1096,6 +1127,37 @@ export default function MadrasaCentralHub({
         </nav>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {sheetsConnected && !isDemoMode && onPullFromCloud && (
+            <button
+              type="button"
+              disabled={isCloudSyncing}
+              onClick={() => onPullFromCloud()}
+              className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 ${
+                isDark
+                  ? "border-slate-700 bg-slate-900 text-sky-300 hover:bg-slate-800"
+                  : "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100"
+              }`}
+              title="മറ്റു ഡിവൈസുകളിലെ മാറ്റങ്ങൾ ഇപ്പോൾ ലോഡ് ചെയ്യുക"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isCloudSyncing ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">{isCloudSyncing ? "പുതുക്കുന്നു..." : "പുതുക്കുക"}</span>
+            </button>
+          )}
+          {hasSyncConflict && onOpenSyncConflict && (
+            <button
+              type="button"
+              onClick={onOpenSyncConflict}
+              className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                isDark
+                  ? "border-amber-700 bg-amber-950/60 text-amber-300 hover:bg-amber-900/60"
+                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+              }`}
+              title="സിങ്ക് കോൺഫ്ലിക്റ്റ് വിവരങ്ങൾ കാണുക"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">സിങ്ക് വിവരങ്ങൾ</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onBackToLanding}
@@ -1165,19 +1227,30 @@ export default function MadrasaCentralHub({
                 </p>
               </div>
             </div>
-            {(onRetryCloudSync || onSyncToCloud) && (
-              <button
-                type="button"
-                disabled={isCloudSyncing}
-                onClick={() => {
-                  if (onRetryCloudSync) onRetryCloudSync();
-                  else onSyncToCloud?.();
-                }}
-                className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer shrink-0"
-              >
-                {isCloudSyncing ? "സിങ്ക് ചെയ്യുന്നു..." : "ഇപ്പോൾ സിങ്ക് ചെയ്യുക"}
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {hasSyncConflict && onOpenSyncConflict && (
+                <button
+                  type="button"
+                  onClick={onOpenSyncConflict}
+                  className="min-h-[36px] px-3 rounded-xl border border-amber-400 bg-white hover:bg-amber-100 text-amber-950 text-xs font-extrabold cursor-pointer shrink-0"
+                >
+                  വിവരങ്ങൾ കാണുക
+                </button>
+              )}
+              {(onRetryCloudSync || onSyncToCloud) && (
+                <button
+                  type="button"
+                  disabled={isCloudSyncing}
+                  onClick={() => {
+                    if (onRetryCloudSync) onRetryCloudSync();
+                    else onSyncToCloud?.();
+                  }}
+                  className="min-h-[36px] px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-extrabold cursor-pointer shrink-0"
+                >
+                  {isCloudSyncing ? "സിങ്ക് ചെയ്യുന്നു..." : "ഇപ്പോൾ സിങ്ക് ചെയ്യുക"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1541,8 +1614,24 @@ export default function MadrasaCentralHub({
                 <p className={`text-[11px] sm:text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                   ക്ലൗഡ് സിങ്ക് & രജിസ്റ്റർ
                 </p>
-                <p className={`text-sm sm:text-base font-black mt-1 truncate ${sheetsConnected ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
-                  {sheetsConnected ? "സെർവർ സിങ്ക് സജീവം" : "ലോക്കൽ മോഡ്"}
+                <p
+                  className={`text-sm sm:text-base font-black mt-1 truncate ${
+                    !sheetsConnected
+                      ? "text-amber-600 dark:text-amber-400"
+                      : isCloudSyncing
+                      ? "text-sky-600 dark:text-sky-400"
+                      : isCloudSyncPending
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {!sheetsConnected
+                    ? "ലോക്കൽ മോഡ്"
+                    : isCloudSyncing
+                    ? "സിങ്ക് ചെയ്യുന്നു..."
+                    : isCloudSyncPending
+                    ? "സിങ്ക് ബാക്കി (ടാപ്പ് ചെയ്യുക)"
+                    : "സെർവർ സിങ്ക് സജീവം"}
                 </p>
                 <p className={`text-[10px] sm:text-[11px] mt-0.5 tabular-nums ${isDark ? "text-slate-400" : "text-slate-500"}`}>
                   {deletedStudentIds.length} നീക്കം · {stats.archivedCount} ആർക്കൈവ്
@@ -1952,7 +2041,14 @@ export default function MadrasaCentralHub({
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                 <h3 className="text-sm font-bold">ആപ്പുകളും പോർട്ടലുകളും (Tarbiyah & Portals)</h3>
                 <span className={`text-[11px] font-semibold tabular-nums ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  {stats.totalActive} കുട്ടികൾ · {sheetsConnected ? "ക്ലൗഡ് സിങ്ക്ഡ്" : "ലോക്കൽ മോഡ്"}
+                  {stats.totalActive} കുട്ടികൾ ·{" "}
+                  {!sheetsConnected
+                    ? "ലോക്കൽ മോഡ്"
+                    : isCloudSyncing
+                    ? "സിങ്ക് ചെയ്യുന്നു..."
+                    : isCloudSyncPending
+                    ? "സിങ്ക് ബാക്കി"
+                    : "ക്ലൗഡ് സിങ്ക്ഡ്"}
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
@@ -3360,7 +3456,11 @@ export default function MadrasaCentralHub({
         lockedDivision={lockedDiv}
         onUpsertStudents={(upserted) => {
           onUpsertStudents(upserted);
-          showToast(`${upserted.length} വിദ്യാർത്ഥികളുടെ വിവരങ്ങൾ എല്ലാ ആപ്പുകളിലേക്കും സിങ്ക് ചെയ്തു!`);
+          showToast(
+            sheetsConnected
+              ? `${upserted.length} വിദ്യാർത്ഥികളുടെ വിവരങ്ങൾ സേവ് ചെയ്തു · ക്ലൗഡിലേക്ക് അപ്‌ഡേറ്റ് ചെയ്യുന്നു...`
+              : `${upserted.length} വിദ്യാർത്ഥികളുടെ വിവരങ്ങൾ ഈ ഉപകരണത്തിൽ സേവ് ചെയ്തു!`
+          );
         }}
         onUpdateClassDivisions={onUpdateClassDivisions}
         onOpenSamasthaImporter={() => {

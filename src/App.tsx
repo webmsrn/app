@@ -39,6 +39,15 @@ import {
   dispatchHubSyncEvent,
 } from "./utils/centralHubSync";
 import {
+  MEELAD_STORAGE_KEYS,
+  getStoredMeeladRuleConfig,
+  getStoredMadrasaTeams,
+  getStoredTeamSpiritConfig,
+  saveStoredMeeladRuleConfig,
+  saveStoredMadrasaTeams,
+  saveStoredTeamSpiritConfig,
+} from "./utils/meeladTeamEngine";
+import {
   loadTarbiyahV2Store,
   saveTarbiyahV2StoreLocally,
   mergeTarbiyahCyclesClient,
@@ -64,6 +73,7 @@ import {
   loadSheetsConfig,
   saveSheetsConfig,
   pushFullWorkspaceToSheet,
+  pushSelectiveWorkspaceToSheet,
   pullFullWorkspaceFromSheet,
   pushStudentsToSheet,
   pushUsthadsToSheet,
@@ -72,6 +82,23 @@ import {
   applySheetPatchesToWorkspace,
   migrateLegacyTarbiyahCyclesFromSheet,
 } from "./services/googleSheetsDb";
+import {
+  SyncScope,
+  MetaFieldKey,
+  META_FIELD_LABELS_ML,
+  SCOPE_LABELS_ML,
+  loadDirtyScopes,
+  addDirtyScopes,
+  removeDirtyScopes,
+  clearDirtyScopes,
+  loadMetaFieldTimestamps,
+  saveMetaFieldTimestamps,
+  stampMetaFields,
+  detectClockSkew,
+  withSyncRetry,
+  isTransientLockOrNetworkError,
+  SyncConflictReport,
+} from "./utils/multiDeviceSync";
 import { ErrorBoundary } from "./ErrorBoundary";
 import MadrasaCentralHub, { HubTab, MadrasaSectionKey } from "./components/MadrasaCentralHub";
 import TarbiyahManager from "./components/TarbiyahManager";
@@ -80,6 +107,7 @@ import ParentPortal from "./components/ParentPortal";
 import SamasthaCsvImporterModal from "./components/SamasthaCsvImporterModal";
 import SadarLoginGate from "./components/SadarLoginGate";
 import ConfirmModal, { ConfirmDialogOptions } from "./components/ConfirmModal";
+import SyncConflictModal from "./components/SyncConflictModal";
 import { Users, GraduationCap, Building2, X } from "lucide-react";
 
 type ActiveAppView = "workspace" | "tarbiyah" | "usthad" | "parent";
@@ -217,6 +245,8 @@ export default function App() {
   const [lastSyncedTime, setLastSyncedTime] = useState<string>("");
   const [isSamasthaModalOpen, setIsSamasthaModalOpen] = useState<boolean>(false);
   const [confirmOptions, setConfirmOptions] = useState<ConfirmDialogOptions | null>(null);
+  const [syncConflictReport, setSyncConflictReport] = useState<SyncConflictReport | null>(null);
+  const [lastConflictReport, setLastConflictReport] = useState<SyncConflictReport | null>(null);
   const [appToast, setAppToast] = useState<{ text: string; type: "ok" | "err" } | null>(null);
 
   const isCloudSyncingRef = useRef<boolean>(false);
@@ -224,6 +254,8 @@ export default function App() {
   const localMutationVersionRef = useRef<number>(0);
   const lastCloudActivityTsRef = useRef<number>(0);
   const pushQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const dirtyScopesRef = useRef<SyncScope[]>(loadDirtyScopes());
+  const metaFieldTsRef = useRef<Partial<Record<MetaFieldKey, string>>>(loadMetaFieldTimestamps());
   const metaUpdatedAtRef = useRef<string>(
     (() => {
       try {
@@ -281,19 +313,56 @@ export default function App() {
     setIsCloudSyncPending(value);
   }, []);
 
-  const markLocalMutation = useCallback(() => {
-    localMutationVersionRef.current += 1;
-    updateCloudSyncPending(true);
-  }, [updateCloudSyncPending]);
+  const reportSyncConflict = useCallback((report: SyncConflictReport, autoOpen = true) => {
+    setLastConflictReport(report);
+    if (autoOpen) setSyncConflictReport(report);
+  }, []);
 
-  const markMetaModifiedNow = useCallback(() => {
-    const now = new Date().toISOString();
-    metaUpdatedAtRef.current = now;
-    try {
-      localStorage.setItem("madrasa_meta_updated_at", now);
-    } catch {}
-    markLocalMutation();
-  }, [markLocalMutation]);
+  const markLocalMutation = useCallback(
+    (scopes?: SyncScope[]) => {
+      localMutationVersionRef.current += 1;
+      if (scopes && scopes.length > 0) {
+        dirtyScopesRef.current = addDirtyScopes(scopes);
+      }
+      updateCloudSyncPending(true);
+    },
+    [updateCloudSyncPending]
+  );
+
+  const markMetaModifiedNow = useCallback(
+    (fields?: MetaFieldKey[]) => {
+      const now = new Date().toISOString();
+      metaUpdatedAtRef.current = now;
+      if (fields && fields.length > 0) {
+        const stamped = stampMetaFields(metaFieldTsRef.current, fields, now);
+        metaFieldTsRef.current = stamped.next;
+      }
+      try {
+        localStorage.setItem("madrasa_meta_updated_at", now);
+      } catch {}
+      markLocalMutation(["meta"]);
+    },
+    [markLocalMutation]
+  );
+
+  // Mark metadata dirty whenever Team Studio / Meelad rules / Team Spirit configs are saved locally
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHubSync = (e: Event) => {
+      const detail = (e as CustomEvent<{ source?: string; type?: string; field?: MetaFieldKey }>)?.detail;
+      if (detail?.source === "central_hub" && detail?.type === "profile_updated") {
+        const validFields: MetaFieldKey[] = [
+          "meeladRuleConfig",
+          "madrasaTeams",
+          "teamSpiritConfig",
+        ];
+        const field = detail.field && validFields.includes(detail.field) ? [detail.field] : undefined;
+        markMetaModifiedNow(field);
+      }
+    };
+    window.addEventListener("madrasa_hub_sync", onHubSync);
+    return () => window.removeEventListener("madrasa_hub_sync", onHubSync);
+  }, [markMetaModifiedNow]);
 
   const showAppToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
     setAppToast({ text, type });
@@ -318,37 +387,44 @@ export default function App() {
       academicYear?: string;
       autoCalculateMeeladCategory?: boolean;
     }) => {
+      const changedMetaFields: MetaFieldKey[] = [];
       if (patch.madrasaName !== undefined) {
         latestWorkspaceRef.current.madrasaName = patch.madrasaName;
         setMadrasaName(patch.madrasaName);
         localStorage.setItem(HUB_KEYS.MADRASA_NAME, patch.madrasaName);
+        changedMetaFields.push("madrasaName");
       }
       if (patch.madrasaRegNo !== undefined) {
         latestWorkspaceRef.current.madrasaRegNo = patch.madrasaRegNo;
         setMadrasaRegNo(patch.madrasaRegNo);
         localStorage.setItem(HUB_KEYS.MADRASA_REG_NO, patch.madrasaRegNo);
+        changedMetaFields.push("madrasaRegNo");
       }
       if (patch.madrasaPlace !== undefined) {
         latestWorkspaceRef.current.madrasaPlace = patch.madrasaPlace;
         setMadrasaPlace(patch.madrasaPlace);
         localStorage.setItem(HUB_KEYS.MADRASA_PLACE, patch.madrasaPlace);
+        changedMetaFields.push("madrasaPlace");
       }
       if (patch.madrasaWhatsapp !== undefined) {
         latestWorkspaceRef.current.madrasaWhatsapp = patch.madrasaWhatsapp;
         setMadrasaWhatsapp(patch.madrasaWhatsapp);
         localStorage.setItem(HUB_KEYS.MADRASA_PHONE, patch.madrasaWhatsapp);
+        changedMetaFields.push("madrasaWhatsapp");
       }
       if (patch.academicYear !== undefined) {
         latestWorkspaceRef.current.academicYear = patch.academicYear;
         setAcademicYear(patch.academicYear);
         localStorage.setItem(HUB_KEYS.ACADEMIC_YEAR, patch.academicYear);
+        changedMetaFields.push("academicYear");
       }
       if (patch.autoCalculateMeeladCategory !== undefined) {
         latestWorkspaceRef.current.autoCalculateMeeladCategory = patch.autoCalculateMeeladCategory;
         setAutoCalculateMeeladCategoryState(patch.autoCalculateMeeladCategory);
         setAutoMeeladCategorySetting(patch.autoCalculateMeeladCategory);
+        changedMetaFields.push("autoCalculateMeeladCategory");
       }
-      markMetaModifiedNow();
+      markMetaModifiedNow(changedMetaFields);
       dispatchHubSyncEvent("app", "profile_updated");
     },
     [markMetaModifiedNow]
@@ -356,13 +432,13 @@ export default function App() {
 
   // Students CRUD
   const persistStudents = useCallback(
-    (nextList: Student[]) => {
+    (nextList: Student[], alsoDirtyMeta = false) => {
       latestWorkspaceRef.current.students = nextList;
       setStudents(nextList);
       try {
         localStorage.setItem(HUB_KEYS.STUDENTS, JSON.stringify(nextList));
       } catch {}
-      markLocalMutation();
+      markLocalMutation(alsoDirtyMeta ? ["students", "meta"] : ["students"]);
       dispatchHubSyncEvent("app", "students_updated");
     },
     [markLocalMutation]
@@ -403,7 +479,10 @@ export default function App() {
         ]);
         latestWorkspaceRef.current.deletedStudentIds = nextTomb;
         setDeletedStudentIds(nextTomb);
-        persistStudents(latestWorkspaceRef.current.students.filter((s) => s.id !== studentId));
+        persistStudents(
+          latestWorkspaceRef.current.students.filter((s) => s.id !== studentId),
+          true
+        );
       } else {
         persistStudents(
           latestWorkspaceRef.current.students.map((s) =>
@@ -428,7 +507,10 @@ export default function App() {
       );
       latestWorkspaceRef.current.deletedStudentIds = nextTomb;
       setDeletedStudentIds(nextTomb);
-      persistStudents(latestWorkspaceRef.current.students.filter((s) => !idSet.has(s.id)));
+      persistStudents(
+        latestWorkspaceRef.current.students.filter((s) => !idSet.has(s.id)),
+        true
+      );
     },
     [persistStudents]
   );
@@ -443,7 +525,8 @@ export default function App() {
       persistStudents(
         latestWorkspaceRef.current.students.map((s) =>
           s.id === studentId ? { ...s, isActive: true, updatedAt: now } : s
-        )
+        ),
+        true
       );
     },
     [persistStudents]
@@ -486,7 +569,7 @@ export default function App() {
       const saved = saveCentralUsthads(next, canonicalInstId);
       latestWorkspaceRef.current.usthads = saved;
       setUsthads(saved);
-      markLocalMutation();
+      markLocalMutation(removed.length > 0 ? ["usthads", "meta"] : ["usthads"]);
     },
     [canonicalInstId, markLocalMutation]
   );
@@ -498,19 +581,31 @@ export default function App() {
       try {
         localStorage.setItem(HUB_KEYS.CLASS_DIVISIONS_MAP, JSON.stringify(nextMap));
       } catch {}
-      markMetaModifiedNow();
+      markMetaModifiedNow(["classDivisionsMap"]);
     },
     [markMetaModifiedNow]
   );
 
-  // --- MULTI-TENANT CLOUD PUSH & PULL VIA GAS BRIDGE ---
+  // --- MULTI-TENANT CLOUD PUSH & PULL VIA GAS BRIDGE (WITH SAFE PRE-PULL ABORT + PER-FIELD MERGE + DIRTY SCOPES) ---
   const executePushAllToSheet = useCallback(
-    async (spreadsheetId: string, madrasaIdOverride?: string) => {
+    async (
+      spreadsheetId: string,
+      madrasaIdOverride?: string,
+      options?: { forceFullPush?: boolean; silentConflictPopup?: boolean }
+    ) => {
       const cfg = loadSheetsConfig();
       const targetId = madrasaIdOverride || canonicalInstId;
       const bridgeUrl = cfg?.bridgeUrl || sheetsConfig?.bridgeUrl || "";
       const pushStartVersion = localMutationVersionRef.current;
       const pushStartMetaTs = Date.parse(metaUpdatedAtRef.current || "") || 0;
+      const initialDirty = options?.forceFullPush
+        ? (["meta", "students", "usthads", "tarbiyah"] as SyncScope[])
+        : loadDirtyScopes();
+      const scopesRequested: SyncScope[] =
+        initialDirty.length > 0 ? initialDirty : (["meta", "students", "usthads"] as SyncScope[]);
+
+      let totalRetriesUsed = 0;
+      let reportedPause = false;
       updateCloudSyncing(true);
       try {
         const snapLocal = latestWorkspaceRef.current;
@@ -524,13 +619,21 @@ export default function App() {
           siblingSecurityMode: snapLocal.siblingSecurityMode,
           requireParentCaptcha: snapLocal.requireParentCaptcha,
           autoCalculateMeeladCategory: snapLocal.autoCalculateMeeladCategory,
+          meeladRuleConfig: getStoredMeeladRuleConfig(),
+          madrasaTeams: getStoredMadrasaTeams(),
+          teamSpiritConfig: getStoredTeamSpiritConfig(),
           classDivisionsMap: snapLocal.classDivisionsMap,
+        };
+        let mergedMetaFieldTs: Partial<Record<MetaFieldKey, string>> = {
+          ...metaFieldTsRef.current,
         };
         let mergedStudents = [...(snapLocal.students || [])];
         let mergedUsthads = [...(snapLocal.usthads || [])];
         let mergedDeletedStudentIds = [...(snapLocal.deletedStudentIds || [])];
         let mergedDeletedUsthadIds = [...(snapLocal.deletedUsthadIds || [])];
         let appliedPatchIdsToAck: string[] = [];
+        const conflictNotes: string[] = [];
+        let maxClockSkewMinutes = 0;
 
         let tarStore = migrateLegacyTarbiyahLocalStores(
           targetId,
@@ -539,194 +642,354 @@ export default function App() {
         ).store;
         if (tarStore.cycles.length === 0) tarStore = loadTarbiyahV2Store(targetId);
 
-        // Best-effort remote pre-pull so multi-device Sadar edits, students, usthads, and live Parent/Usthad marks aren't overwritten
+        // Mandatory pre-pull guard: ABORT push on failure so stale local data NEVER overwrites newer cloud data!
         if (bridgeUrl) {
+          let remoteSnap;
           try {
-            const remoteSnap = await pullFullWorkspaceFromSheet(spreadsheetId, {
-              bridgeUrl,
-              madrasaId: targetId,
-            });
-
-            // 1. Merge deleted tombstones + Students & Usthads using per-record timestamps
-            const candidateStudents = [...mergedStudents, ...(remoteSnap?.students || [])];
-            mergedDeletedStudentIds = mergeStudentTombstones(
-              mergedDeletedStudentIds,
-              remoteSnap?.meta?.deletedStudentIds || [],
-              candidateStudents
+            const retried = await withSyncRetry(
+              () =>
+                pullFullWorkspaceFromSheet(spreadsheetId, {
+                  bridgeUrl,
+                  madrasaId: targetId,
+                }),
+              { maxRetries: 2, baseDelayMs: 900 }
             );
-            saveDeletedTombstones(mergedDeletedStudentIds);
-            latestWorkspaceRef.current.deletedStudentIds = mergedDeletedStudentIds;
-            setDeletedStudentIds(mergedDeletedStudentIds);
-
-            mergedStudents = mergeWorkspaceStudentsForSync(
-              mergedStudents,
-              remoteSnap?.students || [],
-              mergedDeletedStudentIds,
-              { autoCalculateMeeladCategory: effectiveMeta.autoCalculateMeeladCategory }
+            remoteSnap = retried.result;
+            totalRetriesUsed += retried.retriesUsed;
+          } catch (err: any) {
+            const retriesUsed = Number(err?.retriesUsed) || 0;
+            const isBusy = isTransientLockOrNetworkError(err);
+            const scopeLabels = scopesRequested.map((s) => SCOPE_LABELS_ML[s]);
+            reportedPause = true;
+            reportSyncConflict(
+              {
+                id: `pause_${Date.now()}`,
+                kind: isBusy ? "paused_prepull" : "server_busy",
+                title: "ക്ലൗഡ് സിങ്ക് താൽക്കാലികമായി നിർത്തി",
+                summary:
+                  "മറ്റു ഡിവൈസുകളിലെ പുതിയ മാറ്റങ്ങൾ വായിക്കാൻ കഴിയാത്തതിനാൽ, ഡാറ്റ നഷ്ടപ്പെടാതിരിക്കാൻ പുഷ് നിർത്തിവെച്ചു. നിങ്ങളുടെ മാറ്റങ്ങൾ ഈ ഫോണിൽ സുരക്ഷിതമാണ്.",
+                details: [
+                  err?.message || "നെറ്റ്‌വർക്ക് തടസ്സമോ സെർവർ തിരക്കോ ഉണ്ടായി.",
+                  "ഇന്റർനെറ്റ് തിരിച്ചെത്തുമ്പോൾ ആപ്പ് സ്വയമേവ വീണ്ടും ശ്രമിക്കും.",
+                ],
+                affectedScopes: scopeLabels,
+                retriesUsed,
+                timestamp: new Date().toISOString(),
+                canRetryPush: true,
+                canPull: false,
+              },
+              !options?.silentConflictPopup
             );
+            throw err;
+          }
 
-            const candidateUsthads = [...mergedUsthads, ...(remoteSnap?.usthads || [])];
-            mergedDeletedUsthadIds = mergeUsthadTombstones(
-              mergedDeletedUsthadIds,
-              remoteSnap?.meta?.deletedUsthadIds || [],
-              candidateUsthads
+          // Clock-skew detection across remote timestamps
+          const remoteTsPool: Array<string | undefined> = [
+            remoteSnap?.meta?.updatedAt,
+            ...Object.values(remoteSnap?.meta?.metaFieldTimestamps || {}),
+            ...(remoteSnap?.students || []).slice(0, 50).map((s) => s.updatedAt),
+            ...(remoteSnap?.usthads || []).map((u) => u.updatedAt),
+            ...(remoteSnap?.cycles || []).map((c) => c.updatedAt),
+          ];
+          const skew = detectClockSkew(remoteTsPool);
+          if (skew.hasSkew) {
+            maxClockSkewMinutes = skew.maxAheadMinutes;
+            conflictNotes.push(
+              `ഫോണിന്റെ തീയതി/സമയം ക്ലൗഡ് സമയത്തേക്കാൾ ${skew.maxAheadMinutes} മിനിറ്റ് പിന്നിലാണെന്ന് സംശയിക്കുന്നു.`
             );
-            saveDeletedUsthadTombstones(mergedDeletedUsthadIds);
-            latestWorkspaceRef.current.deletedUsthadIds = mergedDeletedUsthadIds;
-            setDeletedUsthadIds(mergedDeletedUsthadIds);
+          }
 
-            mergedUsthads = mergeMasterUsthads(
-              mergedUsthads,
-              remoteSnap?.usthads || [],
-              mergedDeletedUsthadIds
-            );
+          // 1. Merge deleted tombstones + Students & Usthads using per-record timestamps
+          const candidateStudents = [...mergedStudents, ...(remoteSnap?.students || [])];
+          mergedDeletedStudentIds = mergeStudentTombstones(
+            mergedDeletedStudentIds,
+            remoteSnap?.meta?.deletedStudentIds || [],
+            candidateStudents
+          );
+          saveDeletedTombstones(mergedDeletedStudentIds);
+          latestWorkspaceRef.current.deletedStudentIds = mergedDeletedStudentIds;
+          setDeletedStudentIds(mergedDeletedStudentIds);
 
-            // 2. Preserve newer remote Madrasa Meta if another device modified settings more recently
-            const remoteMetaTs = Date.parse(remoteSnap?.meta?.updatedAt || "") || 0;
-            const localMetaTs = Date.parse(metaUpdatedAtRef.current || "") || 0;
-            if (remoteMetaTs > localMetaTs && remoteSnap?.meta) {
-              if (remoteSnap.meta.madrasaName !== undefined) {
-                effectiveMeta.madrasaName = remoteSnap.meta.madrasaName;
-                latestWorkspaceRef.current.madrasaName = remoteSnap.meta.madrasaName;
-                setMadrasaName(remoteSnap.meta.madrasaName);
-                localStorage.setItem(HUB_KEYS.MADRASA_NAME, remoteSnap.meta.madrasaName);
+          mergedStudents = mergeWorkspaceStudentsForSync(
+            mergedStudents,
+            remoteSnap?.students || [],
+            mergedDeletedStudentIds,
+            { autoCalculateMeeladCategory: effectiveMeta.autoCalculateMeeladCategory }
+          );
+
+          const candidateUsthads = [...mergedUsthads, ...(remoteSnap?.usthads || [])];
+          mergedDeletedUsthadIds = mergeUsthadTombstones(
+            mergedDeletedUsthadIds,
+            remoteSnap?.meta?.deletedUsthadIds || [],
+            candidateUsthads
+          );
+          saveDeletedUsthadTombstones(mergedDeletedUsthadIds);
+          latestWorkspaceRef.current.deletedUsthadIds = mergedDeletedUsthadIds;
+          setDeletedUsthadIds(mergedDeletedUsthadIds);
+
+          mergedUsthads = mergeMasterUsthads(
+            mergedUsthads,
+            remoteSnap?.usthads || [],
+            mergedDeletedUsthadIds
+          );
+
+          // 2. Per-field Madrasa Meta merge (so Device A editing Teams & Device B editing Divisions both win!)
+          const remoteMeta = remoteSnap?.meta;
+          if (remoteMeta) {
+            const remoteGlobalTs = Date.parse(remoteMeta.updatedAt || "") || 0;
+            const localGlobalTs = Date.parse(metaUpdatedAtRef.current || "") || 0;
+            const remoteFieldTsMap = remoteMeta.metaFieldTimestamps || {};
+
+            const resolveMetaFieldWinner = (key: MetaFieldKey, localVal: any, remoteVal: any) => {
+              if (remoteVal === undefined) return "local" as const;
+              const rTsStr = remoteFieldTsMap[key] || remoteMeta.updatedAt || "";
+              const lTsStr = mergedMetaFieldTs[key] || metaUpdatedAtRef.current || "";
+              const rTs = Date.parse(rTsStr) || remoteGlobalTs;
+              const lTs = Date.parse(lTsStr) || localGlobalTs;
+
+              if (rTs > lTs) {
+                mergedMetaFieldTs[key] = rTsStr || remoteMeta.updatedAt || "";
+                const differs = JSON.stringify(localVal) !== JSON.stringify(remoteVal);
+                if (differs && Boolean(mergedMetaFieldTs[key] && lTs > 0)) {
+                  conflictNotes.push(
+                    `${META_FIELD_LABELS_ML[key]}: മറ്റൊരു ഡിവൈസിലെ പുതിയ മാറ്റം നിലനിർത്തി.`
+                  );
+                }
+                return "remote" as const;
               }
-              if (remoteSnap.meta.madrasaRegNo !== undefined) {
-                effectiveMeta.madrasaRegNo = remoteSnap.meta.madrasaRegNo;
-                latestWorkspaceRef.current.madrasaRegNo = remoteSnap.meta.madrasaRegNo;
-                setMadrasaRegNo(remoteSnap.meta.madrasaRegNo);
-                localStorage.setItem(HUB_KEYS.MADRASA_REG_NO, remoteSnap.meta.madrasaRegNo);
+              if (lTs > 0 && !mergedMetaFieldTs[key]) {
+                mergedMetaFieldTs[key] = lTsStr;
               }
-              if (remoteSnap.meta.madrasaPlace !== undefined) {
-                effectiveMeta.madrasaPlace = remoteSnap.meta.madrasaPlace;
-                latestWorkspaceRef.current.madrasaPlace = remoteSnap.meta.madrasaPlace;
-                setMadrasaPlace(remoteSnap.meta.madrasaPlace);
-                localStorage.setItem(HUB_KEYS.MADRASA_PLACE, remoteSnap.meta.madrasaPlace);
-              }
-              if (remoteSnap.meta.madrasaWhatsapp !== undefined) {
-                effectiveMeta.madrasaWhatsapp = remoteSnap.meta.madrasaWhatsapp;
-                latestWorkspaceRef.current.madrasaWhatsapp = remoteSnap.meta.madrasaWhatsapp;
-                setMadrasaWhatsapp(remoteSnap.meta.madrasaWhatsapp);
-                localStorage.setItem(HUB_KEYS.MADRASA_PHONE, remoteSnap.meta.madrasaWhatsapp);
-              }
-              if (remoteSnap.meta.academicYear !== undefined) {
-                effectiveMeta.academicYear = remoteSnap.meta.academicYear;
-                latestWorkspaceRef.current.academicYear = remoteSnap.meta.academicYear;
-                setAcademicYear(remoteSnap.meta.academicYear);
-                localStorage.setItem(HUB_KEYS.ACADEMIC_YEAR, remoteSnap.meta.academicYear);
-              }
-              if (remoteSnap.meta.studentPinSource) {
-                effectiveMeta.studentPinSource = remoteSnap.meta.studentPinSource;
-                latestWorkspaceRef.current.studentPinSource = remoteSnap.meta.studentPinSource;
-                setStudentPinSource(remoteSnap.meta.studentPinSource);
-                localStorage.setItem("madrasa_student_pin_source", remoteSnap.meta.studentPinSource);
-              }
-              if (remoteSnap.meta.siblingSecurityMode) {
-                effectiveMeta.siblingSecurityMode = remoteSnap.meta.siblingSecurityMode;
-                latestWorkspaceRef.current.siblingSecurityMode = remoteSnap.meta.siblingSecurityMode;
-                setSiblingSecurityMode(remoteSnap.meta.siblingSecurityMode);
-                localStorage.setItem("madrasa_sibling_security_mode", remoteSnap.meta.siblingSecurityMode);
-              }
-              if (remoteSnap.meta.requireParentCaptcha !== undefined) {
-                effectiveMeta.requireParentCaptcha = remoteSnap.meta.requireParentCaptcha;
-                latestWorkspaceRef.current.requireParentCaptcha = remoteSnap.meta.requireParentCaptcha;
-                setRequireParentCaptcha(remoteSnap.meta.requireParentCaptcha);
-                localStorage.setItem(
-                  "madrasa_require_parent_captcha",
-                  String(remoteSnap.meta.requireParentCaptcha)
-                );
-              }
-              if (remoteSnap.meta.classDivisionsMap) {
-                effectiveMeta.classDivisionsMap = remoteSnap.meta.classDivisionsMap;
-                latestWorkspaceRef.current.classDivisionsMap = remoteSnap.meta.classDivisionsMap;
-                setClassDivisionsMap(remoteSnap.meta.classDivisionsMap);
-                localStorage.setItem(
-                  HUB_KEYS.CLASS_DIVISIONS_MAP,
-                  JSON.stringify(remoteSnap.meta.classDivisionsMap)
-                );
-              }
-              if (remoteSnap.meta.updatedAt) {
-                metaUpdatedAtRef.current = remoteSnap.meta.updatedAt;
-                try {
-                  localStorage.setItem("madrasa_meta_updated_at", remoteSnap.meta.updatedAt);
-                } catch {}
-              }
+              return "local" as const;
+            };
+
+            if (
+              resolveMetaFieldWinner("madrasaName", effectiveMeta.madrasaName, remoteMeta.madrasaName) ===
+                "remote" &&
+              remoteMeta.madrasaName !== undefined
+            ) {
+              effectiveMeta.madrasaName = remoteMeta.madrasaName;
+              latestWorkspaceRef.current.madrasaName = remoteMeta.madrasaName;
+              setMadrasaName(remoteMeta.madrasaName);
+              localStorage.setItem(HUB_KEYS.MADRASA_NAME, remoteMeta.madrasaName);
+            }
+            if (
+              resolveMetaFieldWinner("madrasaRegNo", effectiveMeta.madrasaRegNo, remoteMeta.madrasaRegNo) ===
+                "remote" &&
+              remoteMeta.madrasaRegNo !== undefined
+            ) {
+              effectiveMeta.madrasaRegNo = remoteMeta.madrasaRegNo;
+              latestWorkspaceRef.current.madrasaRegNo = remoteMeta.madrasaRegNo;
+              setMadrasaRegNo(remoteMeta.madrasaRegNo);
+              localStorage.setItem(HUB_KEYS.MADRASA_REG_NO, remoteMeta.madrasaRegNo);
+            }
+            if (
+              resolveMetaFieldWinner("madrasaPlace", effectiveMeta.madrasaPlace, remoteMeta.madrasaPlace) ===
+                "remote" &&
+              remoteMeta.madrasaPlace !== undefined
+            ) {
+              effectiveMeta.madrasaPlace = remoteMeta.madrasaPlace;
+              latestWorkspaceRef.current.madrasaPlace = remoteMeta.madrasaPlace;
+              setMadrasaPlace(remoteMeta.madrasaPlace);
+              localStorage.setItem(HUB_KEYS.MADRASA_PLACE, remoteMeta.madrasaPlace);
+            }
+            if (
+              resolveMetaFieldWinner(
+                "madrasaWhatsapp",
+                effectiveMeta.madrasaWhatsapp,
+                remoteMeta.madrasaWhatsapp
+              ) === "remote" &&
+              remoteMeta.madrasaWhatsapp !== undefined
+            ) {
+              effectiveMeta.madrasaWhatsapp = remoteMeta.madrasaWhatsapp;
+              latestWorkspaceRef.current.madrasaWhatsapp = remoteMeta.madrasaWhatsapp;
+              setMadrasaWhatsapp(remoteMeta.madrasaWhatsapp);
+              localStorage.setItem(HUB_KEYS.MADRASA_PHONE, remoteMeta.madrasaWhatsapp);
+            }
+            if (
+              resolveMetaFieldWinner("academicYear", effectiveMeta.academicYear, remoteMeta.academicYear) ===
+                "remote" &&
+              remoteMeta.academicYear !== undefined
+            ) {
+              effectiveMeta.academicYear = remoteMeta.academicYear;
+              latestWorkspaceRef.current.academicYear = remoteMeta.academicYear;
+              setAcademicYear(remoteMeta.academicYear);
+              localStorage.setItem(HUB_KEYS.ACADEMIC_YEAR, remoteMeta.academicYear);
+            }
+            if (
+              resolveMetaFieldWinner(
+                "studentPinSource",
+                effectiveMeta.studentPinSource,
+                remoteMeta.studentPinSource
+              ) === "remote" &&
+              remoteMeta.studentPinSource
+            ) {
+              effectiveMeta.studentPinSource = remoteMeta.studentPinSource;
+              latestWorkspaceRef.current.studentPinSource = remoteMeta.studentPinSource;
+              setStudentPinSource(remoteMeta.studentPinSource);
+              localStorage.setItem("madrasa_student_pin_source", remoteMeta.studentPinSource);
+            }
+            if (
+              resolveMetaFieldWinner(
+                "siblingSecurityMode",
+                effectiveMeta.siblingSecurityMode,
+                remoteMeta.siblingSecurityMode
+              ) === "remote" &&
+              remoteMeta.siblingSecurityMode
+            ) {
+              effectiveMeta.siblingSecurityMode = remoteMeta.siblingSecurityMode;
+              latestWorkspaceRef.current.siblingSecurityMode = remoteMeta.siblingSecurityMode;
+              setSiblingSecurityMode(remoteMeta.siblingSecurityMode);
+              localStorage.setItem("madrasa_sibling_security_mode", remoteMeta.siblingSecurityMode);
+            }
+            if (
+              resolveMetaFieldWinner(
+                "requireParentCaptcha",
+                effectiveMeta.requireParentCaptcha,
+                remoteMeta.requireParentCaptcha
+              ) === "remote" &&
+              remoteMeta.requireParentCaptcha !== undefined
+            ) {
+              effectiveMeta.requireParentCaptcha = remoteMeta.requireParentCaptcha;
+              latestWorkspaceRef.current.requireParentCaptcha = remoteMeta.requireParentCaptcha;
+              setRequireParentCaptcha(remoteMeta.requireParentCaptcha);
+              localStorage.setItem(
+                "madrasa_require_parent_captcha",
+                String(remoteMeta.requireParentCaptcha)
+              );
+            }
+            if (
+              resolveMetaFieldWinner(
+                "autoCalculateMeeladCategory",
+                effectiveMeta.autoCalculateMeeladCategory,
+                remoteMeta.autoCalculateMeeladCategory
+              ) === "remote" &&
+              remoteMeta.autoCalculateMeeladCategory !== undefined
+            ) {
+              effectiveMeta.autoCalculateMeeladCategory = remoteMeta.autoCalculateMeeladCategory;
+              latestWorkspaceRef.current.autoCalculateMeeladCategory = remoteMeta.autoCalculateMeeladCategory;
+              setAutoCalculateMeeladCategoryState(remoteMeta.autoCalculateMeeladCategory);
+              setAutoMeeladCategorySetting(remoteMeta.autoCalculateMeeladCategory);
+            }
+            if (
+              resolveMetaFieldWinner(
+                "meeladRuleConfig",
+                effectiveMeta.meeladRuleConfig,
+                remoteMeta.meeladRuleConfig
+              ) === "remote" &&
+              remoteMeta.meeladRuleConfig
+            ) {
+              effectiveMeta.meeladRuleConfig = remoteMeta.meeladRuleConfig;
+              saveStoredMeeladRuleConfig(remoteMeta.meeladRuleConfig, { skipDispatch: true });
+            }
+            if (
+              resolveMetaFieldWinner(
+                "madrasaTeams",
+                effectiveMeta.madrasaTeams,
+                Array.isArray(remoteMeta.madrasaTeams) && remoteMeta.madrasaTeams.length > 0
+                  ? remoteMeta.madrasaTeams
+                  : undefined
+              ) === "remote" &&
+              Array.isArray(remoteMeta.madrasaTeams) &&
+              remoteMeta.madrasaTeams.length > 0
+            ) {
+              effectiveMeta.madrasaTeams = remoteMeta.madrasaTeams;
+              saveStoredMadrasaTeams(remoteMeta.madrasaTeams, { skipDispatch: true });
+            }
+            if (
+              resolveMetaFieldWinner(
+                "teamSpiritConfig",
+                effectiveMeta.teamSpiritConfig,
+                remoteMeta.teamSpiritConfig
+              ) === "remote" &&
+              remoteMeta.teamSpiritConfig
+            ) {
+              effectiveMeta.teamSpiritConfig = remoteMeta.teamSpiritConfig;
+              saveStoredTeamSpiritConfig(remoteMeta.teamSpiritConfig, { skipDispatch: true });
+            }
+            if (
+              resolveMetaFieldWinner(
+                "classDivisionsMap",
+                effectiveMeta.classDivisionsMap,
+                remoteMeta.classDivisionsMap
+              ) === "remote" &&
+              remoteMeta.classDivisionsMap
+            ) {
+              effectiveMeta.classDivisionsMap = remoteMeta.classDivisionsMap;
+              latestWorkspaceRef.current.classDivisionsMap = remoteMeta.classDivisionsMap;
+              setClassDivisionsMap(remoteMeta.classDivisionsMap);
+              localStorage.setItem(
+                HUB_KEYS.CLASS_DIVISIONS_MAP,
+                JSON.stringify(remoteMeta.classDivisionsMap)
+              );
             }
 
-            // 3. Merge Tarbiyah cycles & records
-            const deletedCycleSet = new Set([
-              ...(tarStore.deletedIds || []),
-              ...(remoteSnap?.meta?.deletedCycleIds || []),
-            ]);
-            const cycleMap = new Map<string, TarbiyahCycle>();
-            (tarStore.cycles || []).forEach((lc) => {
-              if (lc?.id && !deletedCycleSet.has(lc.id)) cycleMap.set(lc.id, lc);
-            });
-            (remoteSnap?.cycles || []).forEach((rc) => {
-              if (!rc?.id || deletedCycleSet.has(rc.id)) return;
-              const lc = cycleMap.get(rc.id);
-              if (!lc) {
-                cycleMap.set(rc.id, rc);
-              } else {
-                const mergedRecs: Record<string, Record<string, any>> = {};
-                const allCls = new Set([
-                  ...Object.keys(rc.records || {}),
-                  ...Object.keys(lc.records || {}),
-                ]);
-                allCls.forEach((cls) => {
-                  const rCls = rc.records?.[cls] || {};
-                  const lCls = lc.records?.[cls] || {};
-                  const allSids = new Set([...Object.keys(rCls), ...Object.keys(lCls)]);
-                  const nextCls: Record<string, any> = {};
-                  allSids.forEach((sid) => {
-                    const rR = rCls[sid];
-                    const lR = lCls[sid];
-                    if (!lR) {
-                      if (rR) nextCls[sid] = rR;
-                    } else if (!rR) {
-                      nextCls[sid] = lR;
-                    } else {
-                      nextCls[sid] = mergeTarbiyahStudentRecords(rR, lR, lc.questions, lc);
-                    }
-                  });
-                  if (Object.keys(nextCls).length > 0) mergedRecs[cls] = nextCls;
-                });
-                cycleMap.set(rc.id, { ...lc, records: mergedRecs });
-              }
-            });
-            const mergedCycles = Array.from(cycleMap.values());
-
-            // 4. Apply any pending Parent/Usthad Portal patches before pushing back
-            const patched = applySheetPatchesToWorkspace({
-              students: mergedStudents,
-              usthads: mergedUsthads,
-              cycles: mergedCycles,
-              patches: remoteSnap?.patches || [],
-              deletedStudentIds: mergedDeletedStudentIds,
-            });
-            mergedStudents = patched.students;
-            mergedUsthads = patched.usthads;
-            appliedPatchIdsToAck = patched.appliedPatchIds;
-
-            tarStore = saveTarbiyahV2StoreLocally(targetId, {
-              ...tarStore,
-              deletedIds: Array.from(deletedCycleSet),
-              cycles: patched.cycles,
-            });
-
-            // Only apply pre-pull merge to live React state if no newer local edits happened while pre-pulling
-            if (localMutationVersionRef.current === pushStartVersion) {
-              latestWorkspaceRef.current.students = mergedStudents;
-              setStudents(mergedStudents);
+            metaFieldTsRef.current = mergedMetaFieldTs;
+            saveMetaFieldTimestamps(mergedMetaFieldTs);
+            if (remoteGlobalTs > localGlobalTs && remoteMeta.updatedAt) {
+              metaUpdatedAtRef.current = remoteMeta.updatedAt;
               try {
-                localStorage.setItem(HUB_KEYS.STUDENTS, JSON.stringify(mergedStudents));
+                localStorage.setItem("madrasa_meta_updated_at", remoteMeta.updatedAt);
               } catch {}
-              const savedUsthads = saveCentralUsthads(mergedUsthads, targetId);
-              mergedUsthads = savedUsthads;
-              latestWorkspaceRef.current.usthads = savedUsthads;
-              setUsthads(savedUsthads);
             }
-          } catch {}
+          }
+
+          // 3. Merge Tarbiyah cycles, questions, overrides & records safely
+          const deletedCycleSet = new Set([
+            ...(tarStore.deletedIds || []),
+            ...(remoteSnap?.meta?.deletedCycleIds || []),
+          ]);
+          const cycleMap = new Map<string, TarbiyahCycle>();
+          (tarStore.cycles || []).forEach((lc) => {
+            if (lc?.id && !deletedCycleSet.has(lc.id)) cycleMap.set(lc.id, lc);
+          });
+          (remoteSnap?.cycles || []).forEach((rc) => {
+            if (!rc?.id || deletedCycleSet.has(rc.id)) return;
+            const lc = cycleMap.get(rc.id);
+            cycleMap.set(rc.id, lc ? mergeTarbiyahCyclesClient(lc, rc) : rc);
+          });
+          const mergedCycles = Array.from(cycleMap.values());
+
+          // 4. Apply any pending Parent/Usthad Portal patches before pushing back
+          const patched = applySheetPatchesToWorkspace({
+            students: mergedStudents,
+            usthads: mergedUsthads,
+            cycles: mergedCycles,
+            patches: remoteSnap?.patches || [],
+            deletedStudentIds: mergedDeletedStudentIds,
+          });
+          mergedStudents = patched.students;
+          mergedUsthads = patched.usthads;
+          appliedPatchIdsToAck = patched.appliedPatchIds;
+
+          if (patched.changedStudents && !scopesRequested.includes("students")) {
+            scopesRequested.push("students");
+          }
+          if (patched.changedUsthads && !scopesRequested.includes("usthads")) {
+            scopesRequested.push("usthads");
+          }
+          if (patched.changedCycles && !scopesRequested.includes("tarbiyah")) {
+            scopesRequested.push("tarbiyah");
+          }
+
+          tarStore = saveTarbiyahV2StoreLocally(targetId, {
+            ...tarStore,
+            deletedIds: Array.from(deletedCycleSet),
+            cycles: patched.cycles,
+          });
+
+          // Only apply pre-pull merge to live React state if no newer local edits happened while pre-pulling
+          if (localMutationVersionRef.current === pushStartVersion) {
+            latestWorkspaceRef.current.students = mergedStudents;
+            setStudents(mergedStudents);
+            try {
+              localStorage.setItem(HUB_KEYS.STUDENTS, JSON.stringify(mergedStudents));
+            } catch {}
+            const savedUsthads = saveCentralUsthads(mergedUsthads, targetId);
+            mergedUsthads = savedUsthads;
+            latestWorkspaceRef.current.usthads = savedUsthads;
+            setUsthads(savedUsthads);
+          }
         }
 
         // If another local edit occurred while pre-pulling, re-merge latest local state before pushing
@@ -764,31 +1027,62 @@ export default function App() {
               siblingSecurityMode: freshLocal.siblingSecurityMode,
               requireParentCaptcha: freshLocal.requireParentCaptcha,
               autoCalculateMeeladCategory: freshLocal.autoCalculateMeeladCategory,
+              meeladRuleConfig: getStoredMeeladRuleConfig(),
+              madrasaTeams: getStoredMadrasaTeams(),
+              teamSpiritConfig: getStoredTeamSpiritConfig(),
               classDivisionsMap: freshLocal.classDivisionsMap,
             };
+            mergedMetaFieldTs = { ...mergedMetaFieldTs, ...metaFieldTsRef.current };
           }
+          loadDirtyScopes().forEach((s) => {
+            if (!scopesRequested.includes(s)) scopesRequested.push(s);
+          });
         }
 
         const metaNow = metaUpdatedAtRef.current || new Date().toISOString();
-        await pushFullWorkspaceToSheet(
-          spreadsheetId,
-          {
-            meta: {
-              ...effectiveMeta,
-              deletedStudentIds: mergedDeletedStudentIds,
-              deletedUsthadIds: mergedDeletedUsthadIds,
-              deletedCycleIds: tarStore.deletedIds || [],
-              activeCycleId: tarStore.activeCycleId || null,
-              appsScriptBridgeUrl: bridgeUrl,
-              updatedAt: metaNow,
-            },
-            students: mergedStudents,
-            usthads: mergedUsthads,
-            cycles: tarStore.cycles || [],
+        const pushMetaPayload = {
+          ...effectiveMeta,
+          deletedStudentIds: mergedDeletedStudentIds,
+          deletedUsthadIds: mergedDeletedUsthadIds,
+          deletedCycleIds: tarStore.deletedIds || [],
+          activeCycleId: tarStore.activeCycleId || null,
+          appsScriptBridgeUrl: bridgeUrl,
+          metaFieldTimestamps: mergedMetaFieldTs as Record<string, string>,
+          updatedAt: metaNow,
+        };
+
+        const pushRes = await withSyncRetry(
+          async () => {
+            if (options?.forceFullPush) {
+              await pushFullWorkspaceToSheet(
+                spreadsheetId,
+                {
+                  meta: pushMetaPayload,
+                  students: mergedStudents,
+                  usthads: mergedUsthads,
+                  cycles: tarStore.cycles || [],
+                },
+                null,
+                { madrasaId: targetId, bridgeUrl }
+              );
+            } else {
+              await pushSelectiveWorkspaceToSheet(
+                spreadsheetId,
+                scopesRequested,
+                {
+                  meta: pushMetaPayload,
+                  students: mergedStudents,
+                  usthads: mergedUsthads,
+                  cycles: tarStore.cycles || [],
+                },
+                null,
+                { madrasaId: targetId, bridgeUrl }
+              );
+            }
           },
-          null,
-          { madrasaId: targetId, bridgeUrl }
+          { maxRetries: 2, baseDelayMs: 1000 }
         );
+        totalRetriesUsed += pushRes.retriesUsed;
 
         // Acknowledge patches ONLY AFTER the updated workspace is durably written to Sheets
         if (appliedPatchIdsToAck.length > 0 && bridgeUrl) {
@@ -798,25 +1092,82 @@ export default function App() {
         }
 
         if (localMutationVersionRef.current === pushStartVersion) {
+          clearDirtyScopes();
+          dirtyScopesRef.current = [];
           updateCloudSyncPending(false);
+        } else {
+          dirtyScopesRef.current = removeDirtyScopes(scopesRequested);
+          if (dirtyScopesRef.current.length === 0) updateCloudSyncPending(false);
         }
+
+        if (conflictNotes.length > 0) {
+          reportSyncConflict(
+            {
+              id: `merge_${Date.now()}`,
+              kind: maxClockSkewMinutes >= 5 ? "clock_skew" : "field_conflict",
+              title:
+                maxClockSkewMinutes >= 5
+                  ? "ഫോൺ സമയം ശ്രദ്ധിക്കുക · സിങ്ക് പൂർത്തിയായി"
+                  : "മൾട്ടി-ഡിവൈസ് കോൺഫ്ലിക്റ്റ് പരിഹരിച്ചു",
+              summary:
+                maxClockSkewMinutes >= 5
+                  ? "സിങ്ക് വിജയകരമായി പൂർത്തിയായി, പക്ഷേ ഈ ഫോണിന്റെ സമയം തെറ്റാണെന്ന് സൂചനയുണ്ട്."
+                  : "മറ്റൊരു ഡിവൈസിലും മാറ്റങ്ങൾ ഉണ്ടായിരുന്നതിനാൽ ഏറ്റവും പുതിയ ഫീൽഡുകൾ സുരക്ഷിതമായി ലയിപ്പിച്ചു.",
+              details: conflictNotes,
+              affectedScopes: scopesRequested.map((s) => SCOPE_LABELS_ML[s]),
+              clockSkewMinutes: maxClockSkewMinutes >= 5 ? maxClockSkewMinutes : undefined,
+              retriesUsed: totalRetriesUsed,
+              timestamp: new Date().toISOString(),
+              canPull: true,
+            },
+            !options?.silentConflictPopup
+          );
+        } else {
+          setLastConflictReport(null);
+        }
+
         lastCloudActivityTsRef.current = Date.now();
         setLastSyncedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
         const latestCfg = loadSheetsConfig();
         if (latestCfg) setSheetsConfig(latestCfg);
+      } catch (err: any) {
+        if (!reportedPause) {
+          const isBusy = isTransientLockOrNetworkError(err);
+          reportSyncConflict(
+            {
+              id: `push_err_${Date.now()}`,
+              kind: isBusy ? "server_busy" : "paused_prepull",
+              title: "സിങ്ക് പൂർത്തിയാക്കാൻ കഴിഞ്ഞില്ല",
+              summary:
+                "നിങ്ങളുടെ മാറ്റങ്ങൾ ഈ ഫോണിൽ സുരക്ഷിതമായി സൂക്ഷിച്ചിട്ടുണ്ട്. ഇന്റർനെറ്റ് ശരിയാകുമ്പോൾ വീണ്ടും ശ്രമിക്കാം.",
+              details: [err?.message || "സെർവർ തിരക്കിലോ കണക്ഷൻ തകരാറിലോ ആണ്."],
+              affectedScopes: scopesRequested.map((s) => SCOPE_LABELS_ML[s]),
+              retriesUsed: Number(err?.retriesUsed) || totalRetriesUsed,
+              timestamp: new Date().toISOString(),
+              canRetryPush: true,
+              canPull: false,
+            },
+            !options?.silentConflictPopup
+          );
+        }
+        throw err;
       } finally {
         updateCloudSyncing(false);
       }
     },
-    [canonicalInstId, sheetsConfig?.bridgeUrl, updateCloudSyncing, updateCloudSyncPending]
+    [canonicalInstId, sheetsConfig?.bridgeUrl, updateCloudSyncing, updateCloudSyncPending, reportSyncConflict]
   );
 
   // Serialize push calls so rapid Usthad/Student edits wait in order and never drop the latest state
   const handlePushAllToSheet = useCallback(
-    (spreadsheetId: string, madrasaIdOverride?: string) => {
+    (
+      spreadsheetId: string,
+      madrasaIdOverride?: string,
+      options?: { forceFullPush?: boolean; silentConflictPopup?: boolean }
+    ) => {
       const nextPromise = pushQueueRef.current
         .catch(() => {})
-        .then(() => executePushAllToSheet(spreadsheetId, madrasaIdOverride));
+        .then(() => executePushAllToSheet(spreadsheetId, madrasaIdOverride, options));
       pushQueueRef.current = nextPromise;
       return nextPromise;
     },
@@ -831,10 +1182,24 @@ export default function App() {
       const pullStartVersion = localMutationVersionRef.current;
       updateCloudSyncing(true);
       try {
-        const snap = await pullFullWorkspaceFromSheet(spreadsheetId, {
-          bridgeUrl,
-          madrasaId: targetId,
-        });
+        const snapRetried = await withSyncRetry(
+          () =>
+            pullFullWorkspaceFromSheet(spreadsheetId, {
+              bridgeUrl,
+              madrasaId: targetId,
+            }),
+          { maxRetries: 2, baseDelayMs: 900 }
+        );
+        const snap = snapRetried.result;
+
+        // Clock-skew detection during pull
+        const skew = detectClockSkew([
+          snap?.meta?.updatedAt,
+          ...Object.values(snap?.meta?.metaFieldTimestamps || {}),
+          ...(snap?.students || []).slice(0, 50).map((s) => s.updatedAt),
+          ...(snap?.usthads || []).map((u) => u.updatedAt),
+          ...(snap?.cycles || []).map((c) => c.updatedAt),
+        ]);
 
         // Re-check pending status & mutation version AFTER await so an edit made while pulling is never overwritten
         const hasLocalPendingChanges =
@@ -842,66 +1207,122 @@ export default function App() {
           (isCloudSyncPendingRef.current || localMutationVersionRef.current !== pullStartVersion);
         const remoteMetaTs = Date.parse(snap.meta.updatedAt || "") || 0;
         const localMetaTs = Date.parse(metaUpdatedAtRef.current || "") || 0;
-        const shouldApplyRemoteMeta = !hasLocalPendingChanges || remoteMetaTs >= localMetaTs;
+        const remoteFieldTsMap = snap.meta.metaFieldTimestamps || {};
+        const nextFieldTs: Partial<Record<MetaFieldKey, string>> = { ...metaFieldTsRef.current };
+        const pullConflictNotes: string[] = [];
 
-        if (shouldApplyRemoteMeta) {
-          if (snap.meta.madrasaName !== undefined) {
-            latestWorkspaceRef.current.madrasaName = snap.meta.madrasaName;
-            setMadrasaName(snap.meta.madrasaName);
-            localStorage.setItem(HUB_KEYS.MADRASA_NAME, snap.meta.madrasaName);
+        const shouldApplyField = (key: MetaFieldKey, remoteVal: any, localVal: any): boolean => {
+          if (remoteVal === undefined) return false;
+          if (!hasLocalPendingChanges) {
+            if (remoteFieldTsMap[key] || snap.meta.updatedAt) {
+              nextFieldTs[key] = remoteFieldTsMap[key] || snap.meta.updatedAt || "";
+            }
+            return true;
           }
-          if (snap.meta.madrasaRegNo !== undefined) {
-            latestWorkspaceRef.current.madrasaRegNo = snap.meta.madrasaRegNo;
-            setMadrasaRegNo(snap.meta.madrasaRegNo);
-            localStorage.setItem(HUB_KEYS.MADRASA_REG_NO, snap.meta.madrasaRegNo);
+          const rTsStr = remoteFieldTsMap[key] || snap.meta.updatedAt || "";
+          const lTsStr = metaFieldTsRef.current[key] || metaUpdatedAtRef.current || "";
+          const rTs = Date.parse(rTsStr) || remoteMetaTs;
+          const lTs = Date.parse(lTsStr) || localMetaTs;
+          if (rTs > lTs) {
+            if (JSON.stringify(remoteVal) !== JSON.stringify(localVal)) {
+              pullConflictNotes.push(
+                `${META_FIELD_LABELS_ML[key]}: ക്ലൗഡിലെ പുതിയ മാറ്റം ലോഡ് ചെയ്തു.`
+              );
+            }
+            nextFieldTs[key] = rTsStr;
+            return true;
           }
-          if (snap.meta.madrasaPlace !== undefined) {
-            latestWorkspaceRef.current.madrasaPlace = snap.meta.madrasaPlace;
-            setMadrasaPlace(snap.meta.madrasaPlace);
-            localStorage.setItem(HUB_KEYS.MADRASA_PLACE, snap.meta.madrasaPlace);
-          }
-          if (snap.meta.madrasaWhatsapp !== undefined) {
-            latestWorkspaceRef.current.madrasaWhatsapp = snap.meta.madrasaWhatsapp;
-            setMadrasaWhatsapp(snap.meta.madrasaWhatsapp);
-            localStorage.setItem(HUB_KEYS.MADRASA_PHONE, snap.meta.madrasaWhatsapp);
-          }
-          if (snap.meta.academicYear !== undefined) {
-            latestWorkspaceRef.current.academicYear = snap.meta.academicYear;
-            setAcademicYear(snap.meta.academicYear);
-            localStorage.setItem(HUB_KEYS.ACADEMIC_YEAR, snap.meta.academicYear);
-          }
-          if (snap.meta.studentPinSource) {
-            latestWorkspaceRef.current.studentPinSource = snap.meta.studentPinSource;
-            setStudentPinSource(snap.meta.studentPinSource);
-            localStorage.setItem("madrasa_student_pin_source", snap.meta.studentPinSource);
-          }
-          if (snap.meta.siblingSecurityMode) {
-            latestWorkspaceRef.current.siblingSecurityMode = snap.meta.siblingSecurityMode;
-            setSiblingSecurityMode(snap.meta.siblingSecurityMode);
-            localStorage.setItem("madrasa_sibling_security_mode", snap.meta.siblingSecurityMode);
-          }
-          if (snap.meta.requireParentCaptcha !== undefined) {
-            latestWorkspaceRef.current.requireParentCaptcha = snap.meta.requireParentCaptcha;
-            setRequireParentCaptcha(snap.meta.requireParentCaptcha);
-            localStorage.setItem(
-              "madrasa_require_parent_captcha",
-              String(snap.meta.requireParentCaptcha)
-            );
-          }
-          if (snap.meta.classDivisionsMap) {
-            latestWorkspaceRef.current.classDivisionsMap = snap.meta.classDivisionsMap;
-            setClassDivisionsMap(snap.meta.classDivisionsMap);
-            localStorage.setItem(
-              HUB_KEYS.CLASS_DIVISIONS_MAP,
-              JSON.stringify(snap.meta.classDivisionsMap)
-            );
-          }
-          if (snap.meta.updatedAt) {
-            metaUpdatedAtRef.current = snap.meta.updatedAt;
-            try {
-              localStorage.setItem("madrasa_meta_updated_at", snap.meta.updatedAt);
-            } catch {}
-          }
+          return false;
+        };
+
+        if (shouldApplyField("madrasaName", snap.meta.madrasaName, latestWorkspaceRef.current.madrasaName) && snap.meta.madrasaName !== undefined) {
+          latestWorkspaceRef.current.madrasaName = snap.meta.madrasaName;
+          setMadrasaName(snap.meta.madrasaName);
+          localStorage.setItem(HUB_KEYS.MADRASA_NAME, snap.meta.madrasaName);
+        }
+        if (shouldApplyField("madrasaRegNo", snap.meta.madrasaRegNo, latestWorkspaceRef.current.madrasaRegNo) && snap.meta.madrasaRegNo !== undefined) {
+          latestWorkspaceRef.current.madrasaRegNo = snap.meta.madrasaRegNo;
+          setMadrasaRegNo(snap.meta.madrasaRegNo);
+          localStorage.setItem(HUB_KEYS.MADRASA_REG_NO, snap.meta.madrasaRegNo);
+        }
+        if (shouldApplyField("madrasaPlace", snap.meta.madrasaPlace, latestWorkspaceRef.current.madrasaPlace) && snap.meta.madrasaPlace !== undefined) {
+          latestWorkspaceRef.current.madrasaPlace = snap.meta.madrasaPlace;
+          setMadrasaPlace(snap.meta.madrasaPlace);
+          localStorage.setItem(HUB_KEYS.MADRASA_PLACE, snap.meta.madrasaPlace);
+        }
+        if (shouldApplyField("madrasaWhatsapp", snap.meta.madrasaWhatsapp, latestWorkspaceRef.current.madrasaWhatsapp) && snap.meta.madrasaWhatsapp !== undefined) {
+          latestWorkspaceRef.current.madrasaWhatsapp = snap.meta.madrasaWhatsapp;
+          setMadrasaWhatsapp(snap.meta.madrasaWhatsapp);
+          localStorage.setItem(HUB_KEYS.MADRASA_PHONE, snap.meta.madrasaWhatsapp);
+        }
+        if (shouldApplyField("academicYear", snap.meta.academicYear, latestWorkspaceRef.current.academicYear) && snap.meta.academicYear !== undefined) {
+          latestWorkspaceRef.current.academicYear = snap.meta.academicYear;
+          setAcademicYear(snap.meta.academicYear);
+          localStorage.setItem(HUB_KEYS.ACADEMIC_YEAR, snap.meta.academicYear);
+        }
+        if (shouldApplyField("studentPinSource", snap.meta.studentPinSource, latestWorkspaceRef.current.studentPinSource) && snap.meta.studentPinSource) {
+          latestWorkspaceRef.current.studentPinSource = snap.meta.studentPinSource;
+          setStudentPinSource(snap.meta.studentPinSource);
+          localStorage.setItem("madrasa_student_pin_source", snap.meta.studentPinSource);
+        }
+        if (shouldApplyField("siblingSecurityMode", snap.meta.siblingSecurityMode, latestWorkspaceRef.current.siblingSecurityMode) && snap.meta.siblingSecurityMode) {
+          latestWorkspaceRef.current.siblingSecurityMode = snap.meta.siblingSecurityMode;
+          setSiblingSecurityMode(snap.meta.siblingSecurityMode);
+          localStorage.setItem("madrasa_sibling_security_mode", snap.meta.siblingSecurityMode);
+        }
+        if (shouldApplyField("requireParentCaptcha", snap.meta.requireParentCaptcha, latestWorkspaceRef.current.requireParentCaptcha) && snap.meta.requireParentCaptcha !== undefined) {
+          latestWorkspaceRef.current.requireParentCaptcha = snap.meta.requireParentCaptcha;
+          setRequireParentCaptcha(snap.meta.requireParentCaptcha);
+          localStorage.setItem(
+            "madrasa_require_parent_captcha",
+            String(snap.meta.requireParentCaptcha)
+          );
+        }
+        if (
+          shouldApplyField(
+            "autoCalculateMeeladCategory",
+            snap.meta.autoCalculateMeeladCategory,
+            latestWorkspaceRef.current.autoCalculateMeeladCategory
+          ) &&
+          snap.meta.autoCalculateMeeladCategory !== undefined
+        ) {
+          latestWorkspaceRef.current.autoCalculateMeeladCategory = snap.meta.autoCalculateMeeladCategory;
+          setAutoCalculateMeeladCategoryState(snap.meta.autoCalculateMeeladCategory);
+          setAutoMeeladCategorySetting(snap.meta.autoCalculateMeeladCategory);
+        }
+        if (shouldApplyField("meeladRuleConfig", snap.meta.meeladRuleConfig, getStoredMeeladRuleConfig()) && snap.meta.meeladRuleConfig) {
+          saveStoredMeeladRuleConfig(snap.meta.meeladRuleConfig, { skipDispatch: true });
+        }
+        if (
+          Array.isArray(snap.meta.madrasaTeams) &&
+          snap.meta.madrasaTeams.length > 0 &&
+          shouldApplyField("madrasaTeams", snap.meta.madrasaTeams, getStoredMadrasaTeams())
+        ) {
+          saveStoredMadrasaTeams(snap.meta.madrasaTeams, { skipDispatch: true });
+        }
+        if (shouldApplyField("teamSpiritConfig", snap.meta.teamSpiritConfig, getStoredTeamSpiritConfig()) && snap.meta.teamSpiritConfig) {
+          saveStoredTeamSpiritConfig(snap.meta.teamSpiritConfig, { skipDispatch: true });
+        }
+        if (shouldApplyField("classDivisionsMap", snap.meta.classDivisionsMap, latestWorkspaceRef.current.classDivisionsMap) && snap.meta.classDivisionsMap) {
+          latestWorkspaceRef.current.classDivisionsMap = snap.meta.classDivisionsMap;
+          setClassDivisionsMap(snap.meta.classDivisionsMap);
+          localStorage.setItem(
+            HUB_KEYS.CLASS_DIVISIONS_MAP,
+            JSON.stringify(snap.meta.classDivisionsMap)
+          );
+        }
+        metaFieldTsRef.current = nextFieldTs;
+        saveMetaFieldTimestamps(nextFieldTs);
+        if ((!hasLocalPendingChanges || remoteMetaTs >= localMetaTs) && snap.meta.updatedAt) {
+          metaUpdatedAtRef.current = snap.meta.updatedAt;
+          try {
+            localStorage.setItem("madrasa_meta_updated_at", snap.meta.updatedAt);
+          } catch {}
+        }
+        if (skew.hasSkew) {
+          pullConflictNotes.unshift(
+            `ഫോണിന്റെ തീയതി/സമയം ക്ലൗഡ് സമയത്തേക്കാൾ ${skew.maxAheadMinutes} മിനിറ്റ് പിന്നിലാണെന്ന് സംശയിക്കുന്നു.`
+          );
         }
 
         const resolvedReg = snap.meta.madrasaRegNo ?? latestWorkspaceRef.current.madrasaRegNo;
@@ -1058,7 +1479,30 @@ export default function App() {
         }
 
         if (!preserveLocalNow) {
+          clearDirtyScopes();
+          dirtyScopesRef.current = [];
           updateCloudSyncPending(false);
+        }
+        if (pullConflictNotes.length > 0 || skew.hasSkew) {
+          reportSyncConflict(
+            {
+              id: `pull_${Date.now()}`,
+              kind: skew.hasSkew ? "clock_skew" : "field_conflict",
+              title: skew.hasSkew
+                ? "ഫോൺ സമയം ശ്രദ്ധിക്കുക · ഡാറ്റ പുതുക്കി"
+                : "ക്ലൗഡ് മാറ്റങ്ങൾ ലയിപ്പിച്ചു",
+              summary: skew.hasSkew
+                ? "ക്ലൗഡിൽ നിന്നുള്ള ഡാറ്റ ലോഡ് ചെയ്തു. എന്നാൽ ഈ ഫോണിന്റെ തീയതി/സമയം തെറ്റാണെന്ന് സൂചനയുണ്ട്."
+                : "ഈ ഡിവൈസിലെ സേവ് ചെയ്യാത്ത മാറ്റങ്ങൾ സംരക്ഷിച്ചുകൊണ്ട് ക്ലൗഡിലെ പുതിയ വിവരങ്ങൾ ലയിപ്പിച്ചു.",
+              details: pullConflictNotes,
+              affectedScopes: ["മദ്റസ സെറ്റിംഗ്സ് & ടീമുകൾ"],
+              clockSkewMinutes: skew.hasSkew ? skew.maxAheadMinutes : undefined,
+              retriesUsed: snapRetried.retriesUsed,
+              timestamp: new Date().toISOString(),
+              canRetryPush: preserveLocalNow,
+            },
+            true
+          );
         }
         lastCloudActivityTsRef.current = Date.now();
         setLastSyncedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
@@ -1067,44 +1511,58 @@ export default function App() {
         updateCloudSyncing(false);
       }
     },
-    [sheetsConfig?.bridgeUrl, canonicalInstId, updateCloudSyncing, updateCloudSyncPending]
+    [sheetsConfig?.bridgeUrl, canonicalInstId, updateCloudSyncing, updateCloudSyncPending, reportSyncConflict]
   );
 
-  // Auto-pull when authenticated Sadar enters workspace/tarbiyah OR returns to an already open tab/device
+  // Manual refresh only policy: no automatic focus/visibility background pulls.
+  // Debounced auto-push runs ONLY for local edits with mandatory safe pre-pull guard!
   useEffect(() => {
+    if (!isCloudSyncPending || isDemoMode || !sadarSession?.madrasaId) return;
+    if (activeView !== "workspace" && activeView !== "tarbiyah") return;
     const cfg = loadSheetsConfig();
-    if (
-      cfg?.spreadsheetId &&
-      cfg?.bridgeUrl &&
-      sadarSession?.madrasaId &&
-      !isDemoMode &&
-      (activeView === "workspace" || activeView === "tarbiyah")
-    ) {
-      void handlePullAllFromSheet(cfg.spreadsheetId, sadarSession.madrasaId).catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sadarSession?.madrasaId, activeView]);
+    if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) return;
+    const timer = setTimeout(() => {
+      if (!isCloudSyncPendingRef.current || isCloudSyncingRef.current) return;
+      void handlePushAllToSheet(cfg.spreadsheetId, canonicalInstId).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [
+    isCloudSyncPending,
+    isDemoMode,
+    sadarSession?.madrasaId,
+    activeView,
+    canonicalInstId,
+    handlePushAllToSheet,
+    students,
+    usthads,
+    classDivisionsMap,
+    madrasaName,
+    madrasaRegNo,
+    madrasaPlace,
+    madrasaWhatsapp,
+    academicYear,
+    studentPinSource,
+    siblingSecurityMode,
+    requireParentCaptcha,
+    autoCalculateMeeladCategory,
+  ]);
 
+  // Listen ONLY to 'online' event to safely retry a paused/pending push when internet returns
   useEffect(() => {
-    if (typeof window === "undefined" || typeof document === "undefined") return;
-    const maybePullOnResume = () => {
-      if (document.visibilityState === "hidden") return;
+    if (typeof window === "undefined") return;
+    const retryPausedPushOnOnline = () => {
       if (isDemoMode || !sadarSession?.madrasaId) return;
       if (activeView !== "workspace" && activeView !== "tarbiyah") return;
-      if (isCloudSyncingRef.current || isCloudSyncPendingRef.current) return;
-      if (Date.now() - lastCloudActivityTsRef.current < 15000) return;
+      if (!isCloudSyncPendingRef.current || isCloudSyncingRef.current) return;
       const cfg = loadSheetsConfig();
-      if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
-        void handlePullAllFromSheet(cfg.spreadsheetId, sadarSession.madrasaId).catch(() => {});
-      }
+      if (!cfg?.spreadsheetId || !cfg?.bridgeUrl) return;
+      void handlePushAllToSheet(cfg.spreadsheetId, canonicalInstId, {
+        silentConflictPopup: false,
+      }).catch(() => {});
     };
-    window.addEventListener("focus", maybePullOnResume);
-    document.addEventListener("visibilitychange", maybePullOnResume);
-    return () => {
-      window.removeEventListener("focus", maybePullOnResume);
-      document.removeEventListener("visibilitychange", maybePullOnResume);
-    };
-  }, [isDemoMode, sadarSession?.madrasaId, activeView, handlePullAllFromSheet]);
+    window.addEventListener("online", retryPausedPushOnOnline);
+    return () => window.removeEventListener("online", retryPausedPushOnOnline);
+  }, [isDemoMode, sadarSession?.madrasaId, activeView, canonicalInstId, handlePushAllToSheet]);
 
   const triggerManualSyncToSheets = useCallback(() => {
     const cfg = loadSheetsConfig();
@@ -1160,7 +1618,13 @@ export default function App() {
         localStorage.setItem("last_sadar_madrasa_id", session.madrasaId);
       } catch {}
       if (switchingMadrasa) {
+        clearDirtyScopes();
+        dirtyScopesRef.current = [];
+        metaFieldTsRef.current = {};
+        saveMetaFieldTimestamps({});
         updateCloudSyncPending(false);
+        setSyncConflictReport(null);
+        setLastConflictReport(null);
         metaUpdatedAtRef.current = "";
         latestWorkspaceRef.current.students = [];
         latestWorkspaceRef.current.usthads = [];
@@ -1175,6 +1639,9 @@ export default function App() {
           localStorage.removeItem(HUB_KEYS.CENTRAL_USTHADS);
           localStorage.removeItem(HUB_KEYS.DELETED_TOMBSTONES);
           localStorage.removeItem(HUB_KEYS.DELETED_USTHAD_TOMBSTONES);
+          localStorage.removeItem(MEELAD_STORAGE_KEYS.RULES);
+          localStorage.removeItem(MEELAD_STORAGE_KEYS.TEAMS);
+          localStorage.removeItem(MEELAD_STORAGE_KEYS.TEAM_SPIRIT);
           localStorage.removeItem("madrasa_meta_updated_at");
         } catch {}
       }
@@ -1221,6 +1688,10 @@ export default function App() {
     setSadarSession(null);
     setActiveUsthadSession(null);
     localStorage.removeItem(HUB_KEYS.ACTIVE_USTHAD_SESSION);
+    clearDirtyScopes();
+    dirtyScopesRef.current = [];
+    setSyncConflictReport(null);
+    setLastConflictReport(null);
     updateCloudSyncPending(false);
     if (isDemoMode) {
       clearDemoRelatedStores();
@@ -1315,12 +1786,25 @@ export default function App() {
             latestWorkspaceRef.current.requireParentCaptcha = req;
             setRequireParentCaptcha(req);
             localStorage.setItem("madrasa_require_parent_captcha", String(req));
-            markMetaModifiedNow();
+            markMetaModifiedNow(["requireParentCaptcha"]);
           }}
           isCloudSyncing={isCloudSyncing}
           isCloudSyncPending={isCloudSyncPending}
-          onRetryCloudSync={triggerManualSyncToSheets}
+          onRetryCloudSync={() => {
+            const cfg = loadSheetsConfig();
+            if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+              void handlePushAllToSheet(cfg.spreadsheetId, canonicalInstId)
+                .then(() => showAppToast("✅ ക്ലൗഡ് സിങ്ക് പൂർത്തിയായി!"))
+                .catch(() => {});
+            } else {
+              showAppToast("സെർവർ കണക്ഷൻ ലഭ്യമല്ല.", "err");
+            }
+          }}
           lastSyncedTime={lastSyncedTime}
+          hasSyncConflict={Boolean(lastConflictReport)}
+          onOpenSyncConflict={() => {
+            if (lastConflictReport) setSyncConflictReport(lastConflictReport);
+          }}
           onBackToLanding={() => setIsPortalSwitcherOpen(true)}
           onLaunchSuite={(suite) => {
             if (suite === "tarbiyah") navigateToView("tarbiyah");
@@ -1334,13 +1818,13 @@ export default function App() {
             latestWorkspaceRef.current.studentPinSource = src;
             setStudentPinSource(src);
             localStorage.setItem("madrasa_student_pin_source", src);
-            markMetaModifiedNow();
+            markMetaModifiedNow(["studentPinSource"]);
           }}
           onUpdateSiblingSecurityMode={(mode) => {
             latestWorkspaceRef.current.siblingSecurityMode = mode;
             setSiblingSecurityMode(mode);
             localStorage.setItem("madrasa_sibling_security_mode", mode);
-            markMetaModifiedNow();
+            markMetaModifiedNow(["siblingSecurityMode"]);
           }}
           onEnsureSnapshotPublished={async () => {
             const cfg = loadSheetsConfig();
@@ -1421,7 +1905,7 @@ export default function App() {
             try {
               localStorage.setItem("madrasa_student_pin_source", src);
             } catch {}
-            markMetaModifiedNow();
+            markMetaModifiedNow(["studentPinSource"]);
           }}
         />
       )}
@@ -1577,6 +2061,23 @@ export default function App() {
         options={confirmOptions}
         onClose={() => setConfirmOptions(null)}
         lang="ml"
+      />
+
+      <SyncConflictModal
+        report={syncConflictReport}
+        isBusy={isCloudSyncing}
+        onClose={() => setSyncConflictReport(null)}
+        onRetryPush={() => {
+          const cfg = loadSheetsConfig();
+          if (cfg?.spreadsheetId && cfg?.bridgeUrl) {
+            void handlePushAllToSheet(cfg.spreadsheetId, canonicalInstId)
+              .then(() => showAppToast("✅ സിങ്ക് വിജയകരമായി പൂർത്തിയായി!"))
+              .catch(() => {});
+          }
+        }}
+        onPullCloud={() => {
+          triggerManualPullFromSheets();
+        }}
       />
     </ErrorBoundary>
   );

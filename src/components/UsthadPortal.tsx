@@ -1667,13 +1667,20 @@ export default function UsthadPortal({
         return;
       }
 
-      // Best-effort remote pre-pull so concurrent Parent marks in Tarbiyah_Records are preserved
+      // Mandatory pre-pull guard so concurrent Parent marks in Tarbiyah_Records are preserved
       let mergedPatch: Record<string, StudentTarbiyahRecord> = { ...recordsPatch };
+      let prePullFailed = false;
       try {
-        const remoteSnap = await pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
-          bridgeUrl: cfg.bridgeUrl,
-          madrasaId: instId,
-        });
+        const { withSyncRetry } = await import("../utils/multiDeviceSync");
+        const retried = await withSyncRetry(
+          () =>
+            pullFullWorkspaceFromSheet(cfg.spreadsheetId, {
+              bridgeUrl: cfg.bridgeUrl,
+              madrasaId: instId,
+            }),
+          { maxRetries: 1, baseDelayMs: 650 }
+        );
+        const remoteSnap = retried.result;
         const remoteCycle = (remoteSnap?.cycles || []).find((c) => c.id === targetCycleId);
         const remoteClsRecs = remoteCycle?.records?.[assignedClass] || {};
         const qs = remoteCycle?.questions || activeTarbiyahCycle?.questions;
@@ -1688,9 +1695,36 @@ export default function UsthadPortal({
             );
           }
         });
-      } catch {}
+      } catch {
+        prePullFailed = true;
+      }
 
       saveLocallyToTarbiyahStore(targetCycleId, mergedPatch);
+
+      if (prePullFailed) {
+        upsertUsthadOutbox(instId, loggedInUsthad.id, {
+          id: `${Date.now()}_tar`,
+          dedupKey: getUsthadOutboxDedupKey("tarbiyah_class_save", assignedClass, {
+            cycleId: targetCycleId,
+          }),
+          kind: "tarbiyah_class_save",
+          classKey: assignedClass,
+          payload: {
+            cycleId: targetCycleId,
+            division: assignedDiv,
+            records: mergedPatch,
+          },
+          createdAt: new Date().toISOString(),
+          retryPending: true,
+        });
+        syncOutboxState(loggedInUsthad.id);
+        setHasUnsavedTarbiyah(false);
+        showToast(
+          "മറ്റു ഡിവൈസുകളിലെ മാർക്ക് വായിക്കാൻ കഴിയാത്തതിനാൽ ഫോണിൽ സുരക്ഷിതമായി സേവ് ചെയ്തു — ഇന്റർനെറ്റ് വരുമ്പോൾ സിങ്ക് ചെയ്യുക.",
+          "error"
+        );
+        return;
+      }
 
       const entries = Object.entries(mergedPatch);
       const failedRecords: Record<string, StudentTarbiyahRecord> = {};

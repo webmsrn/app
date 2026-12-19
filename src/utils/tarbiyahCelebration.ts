@@ -57,3 +57,69 @@ export const triggerCelebrationDebounced = () => {
   lastCelebrationTapTs = now;
   triggerCelebration();
 };
+
+export const triggerVictoryConfetti = (isPerfectScore: boolean) => {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    try {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    } catch {}
+  }
+
+  if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+    try {
+      navigator.vibrate(isPerfectScore ? [60, 40, 120, 40, 220] : [45, 35, 90]);
+    } catch {}
+  }
+
+  const palette = isPerfectScore
+    ? ["#fbbf24", "#f59e0b", "#10b981", "#34d399", "#fef08a", "#ffffff"]
+    : ["#10b981", "#34d399", "#fbbf24", "#38bdf8", "#a7f3d0"];
+
+  try {
+    confetti({
+      particleCount: isPerfectScore ? 85 : 50,
+      angle: 60,
+      spread: isPerfectScore ? 75 : 62,
+      startVelocity: isPerfectScore ? 46 : 38,
+      origin: { x: 0.08, y: 0.62 },
+      colors: palette,
+    });
+    confetti({
+      particleCount: isPerfectScore ? 85 : 50,
+      angle: 120,
+      spread: isPerfectScore ? 75 : 62,
+      startVelocity: isPerfectScore ? 46 : 38,
+      origin: { x: 0.92, y: 0.62 },
+      colors: palette,
+    });
+
+    if (isPerfectScore) {
+      setTimeout(() => {
+        confetti({
+          particleCount: 110,
+          spread: 110,
+          startVelocity: 42,
+          origin: { x: 0.5, y: 0.35 },
+          colors: palette,
+        });
+      }, 240);
+      setTimeout(() => {
+        confetti({
+          particleCount: 65,
+          spread: 85,
+          origin: { x: 0.5, y: 0.28 },
+          colors: ["#fbbf24", "#fef08a", "#10b981"],
+        });
+      }, 540);
+    } else {
+      setTimeout(() => {
+        confetti({
+          particleCount: 55,
+          spread: 90,
+          origin: { x: 0.5, y: 0.4 },
+          colors: palette,
+        });
+      }, 220);
+    }
+  } catch {}
+};
