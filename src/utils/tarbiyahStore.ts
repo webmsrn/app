@@ -328,8 +328,14 @@ export function mergeTarbiyahStudentRecords(
     ...(tSrc.teacherBonusScores || {}),
   };
   const sumVals = (m: Record<string, number>) =>
-    Object.values(m).reduce((s, v) => s + (Number(v) || 0), 0);
-  const fallbackBonusTotal = sumVals(nextParentBonus) + sumVals(nextTeacherBonus);
+    Number(Object.values(m).reduce((s, v) => s + (Math.max(0, Number(v) || 0)), 0).toFixed(2));
+  const fallbackParentBonus = sumVals(nextParentBonus);
+  const fallbackTeacherBonus = sumVals(nextTeacherBonus);
+  const fallbackBonusTotal = Number((fallbackParentBonus + fallbackTeacherBonus).toFixed(2));
+  const fallbackParentTotal = Number((sumVals(mergedParentScores) + fallbackParentBonus).toFixed(2));
+  const fallbackTeacherTotal = Number((sumVals(mergedTeacherScores) + fallbackTeacherBonus).toFixed(2));
+  const fallbackMaxParent = Math.max(Number(pSrc.maxParentPoints) || 0, Number(pOther.maxParentPoints) || 0, fallbackParentTotal);
+  const fallbackMaxTeacher = Math.max(Number(tSrc.maxTeacherPoints) || 0, Number(tOther.maxTeacherPoints) || 0, fallbackTeacherTotal);
 
   const base: StudentTarbiyahRecord = {
     ...inRec,
@@ -341,20 +347,20 @@ export function mergeTarbiyahStudentRecords(
     parentEvaluatedAt: pSrc.parentEvaluatedAt || pOther.parentEvaluatedAt,
     termEvaluatedAt: pSrc.termEvaluatedAt || pOther.termEvaluatedAt,
     parentEvaluatorName: pSrc.parentEvaluatorName || pOther.parentEvaluatorName,
-    totalParentPoints: Number(pSrc.totalParentPoints) || 0,
-    maxParentPoints: Number(pSrc.maxParentPoints) || 0,
+    totalParentPoints: fallbackParentTotal,
+    maxParentPoints: Number(fallbackMaxParent.toFixed(2)),
     teacherScores: mergedTeacherScores,
     ...(Object.keys(nextTeacherBonus).length > 0 ? { teacherBonusScores: nextTeacherBonus } : {}),
     ...(mergedTeacherChecklist ? { teacherChecklistSelections: mergedTeacherChecklist } : {}),
     ...(mergedTeacherNamaz ? { teacherNamazDetails: mergedTeacherNamaz } : {}),
     teacherEvaluatedAt: tSrc.teacherEvaluatedAt || tOther.teacherEvaluatedAt,
     teacherEvaluatorName: tSrc.teacherEvaluatorName || tOther.teacherEvaluatorName,
-    totalTeacherPoints: Number(tSrc.totalTeacherPoints) || 0,
-    maxTeacherPoints: Number(tSrc.maxTeacherPoints) || 0,
+    totalTeacherPoints: fallbackTeacherTotal,
+    maxTeacherPoints: Number(fallbackMaxTeacher.toFixed(2)),
     ...(mergedPeriodLogs ? { periodLogs: mergedPeriodLogs } : {}),
     bonusPointsTotal: fallbackBonusTotal,
-    totalScore: (Number(pSrc.totalParentPoints) || 0) + (Number(tSrc.totalTeacherPoints) || 0),
-    maxTotalScore: (Number(pSrc.maxParentPoints) || 0) + (Number(tSrc.maxTeacherPoints) || 0),
+    totalScore: Number((fallbackParentTotal + fallbackTeacherTotal).toFixed(2)),
+    maxTotalScore: Number((fallbackMaxParent + fallbackMaxTeacher).toFixed(2)),
     remarks: pSrc.remarks ?? tSrc.remarks ?? inRec.remarks ?? exRec.remarks,
     customPin: exRec.customPin ?? inRec.customPin,
     accessPin: exRec.accessPin ?? inRec.accessPin,
@@ -365,7 +371,10 @@ export function mergeTarbiyahStudentRecords(
   }
   return {
     ...base,
-    percentage: base.maxTotalScore > 0 ? Math.round((base.totalScore / base.maxTotalScore) * 100) : 0,
+    percentage:
+      base.maxTotalScore > 0
+        ? Math.min(100, Math.max(0, Math.round((base.totalScore / base.maxTotalScore) * 100)))
+        : 0,
   };
 }
 

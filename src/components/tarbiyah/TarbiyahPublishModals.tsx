@@ -579,11 +579,11 @@ export function CheckpointDetailModal({
       const pSnap = periodMap[sid];
       const periodScore = pSnap ? pSnap.totalScore : totals.totalScore;
       const periodMax = pSnap ? Math.max(1, pSnap.maxTotalScore) : Math.max(1, totals.maxTotalScore);
-      const periodPct = Math.round((periodScore / periodMax) * 100);
+      const periodPct = Math.min(100, Math.max(0, Math.round((periodScore / periodMax) * 100)));
 
       const totalScore = totals.totalScore;
       const totalMax = Math.max(1, totals.maxTotalScore);
-      const totalPct = Math.round((totalScore / totalMax) * 100);
+      const totalPct = Math.min(100, Math.max(0, Math.round((totalScore / totalMax) * 100)));
 
       list.push({
         studentId: sid,
@@ -598,7 +598,11 @@ export function CheckpointDetailModal({
       });
     });
 
-    list.sort((a, b) => b.totalScore - a.totalScore);
+    list.sort((a, b) => {
+      if (b.totalPct !== a.totalPct) return b.totalPct - a.totalPct;
+      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+      return a.studentName.localeCompare(b.studentName);
+    });
     return list;
   }, [checkpoint, studentMap]);
 
@@ -778,8 +782,10 @@ export function CalculationAuditModal({
               ശതമാനം (%) = Math.round((ആകെ സ്കോർ / പരമാവധി സാധ്യമായ സ്കോർ) × 100)
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              പരമാവധി സ്കോർ കണക്കാക്കുമ്പോൾ, സദർ ഉസ്താദ് ഒഴിവാക്കിയ അവധി ദിവസങ്ങൾ (Skipped Holidays) കിഴിച്ച് ബാക്കിയുള്ള
-              സജീവ ദിവസങ്ങൾ മാത്രമേ പരമാവധി മാർക്കായി കണക്കാക്കൂ.
+              <strong>കുട്ടിയുടെ സ്വന്തം കാർഡിൽ</strong> അവൻ സമർപ്പിച്ച (അവധിയില്ലാത്ത) ദിവസങ്ങളുടെ പരമാവധി മാർക്കാണ് കാണിക്കുന്നത്.
+              എന്നാൽ <strong>റാങ്ക് പട്ടികയിലും ടീം സ്പിരിറ്റിലും</strong> എല്ലാവർക്കും പൊതുവായ <strong>Fair Cycle Max (Max Parent + Max Teacher)</strong> ആണ് ഉപയോഗിക്കുന്നത് —
+              അതിനാൽ ക്ലാസ് ഫിൽട്ടർ മാറ്റുമ്പോഴോ കുറച്ച് ദിവസം മാത്രം എൻട്രി ചെയ്യുമ്പോഴോ അന്യായമായ മാറ്റം വരില്ല. അവധി ദിവസങ്ങളിലെ (Skipped Holidays)
+              മാർക്കുകളും ഓഫ് ചെയ്ത ബോണസും ആകെ തുകയിൽ നിന്നും ഒഴിവാക്കപ്പെടും.
             </p>
           </div>
 
@@ -790,13 +796,13 @@ export function CalculationAuditModal({
               <span>2. തീയതി പരിധിയിലെ സ്കോർ (Date Between Period Score)</span>
             </h4>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              സദർ ഉസ്താദ് നിശ്ചയിക്കുന്ന ആരംഭ തീയതിയും (From Date) അവസാന തീയതിയും (To Date) പരിശോധിച്ചാണ് ഓരോ ചെക്ക്പോയിന്റിലെയും
-              പിരീഡ് സ്കോർ കണക്കാക്കുന്നത്.
+              സദർ ഉസ്താദ് നിശ്ചയിക്കുന്ന ആരംഭ തീയതിക്കും (From Date) അവസാന തീയതിക്കും (To Date, ഇന്നത്തെ തീയതിയിൽ പരിമിതപ്പെടുത്തിയത്) ഇടയിലുള്ള
+              എല്ലാ ചോദ്യങ്ങളും ചെക്ക്പോയിന്റിൽ ഉൾപ്പെടുത്തുന്നു.
             </p>
             <ul className="list-disc list-inside space-y-1 text-xs text-slate-600 dark:text-slate-400">
-              <li>ആ തീയതികൾക്കിടയിലെ ദിവസേനയുള്ള ലോഗുകൾ (Daily Logs) പ്രത്യേകമായി പരിശോധിക്കുന്നു.</li>
-              <li>രക്ഷിതാവിന്റെയും അധ്യാപകന്റെയും ദിവസേനയുള്ള പോയിന്റുകൾ ഒന്നിച്ച് ചേർക്കുന്നു.</li>
-              <li>മുൻ ചെക്ക്പോയിന്റിൽ നിന്നുള്ള പുരോഗതി (Delta Progress) രക്ഷിതാക്കൾക്ക് വ്യക്തമായി കാണാൻ സാധിക്കും.</li>
+              <li>ദൈനംദിന, ആഴ്ച, കസ്റ്റം ഇന്റർവൽ, മാസ, ടേം ചോദ്യങ്ങൾ എല്ലാം ഒരേപോലെ കണക്കാക്കുന്നു (വരാത്ത ഭാവി ദിവസങ്ങൾക്ക് പെനാൽറ്റി ഇല്ല).</li>
+              <li>രക്ഷിതാവിന്റെയും അധ്യാപകന്റെയും പോയിന്റുകളും ഓണായ ബോണസും ഒന്നിച്ച് ചേർക്കുന്നു.</li>
+              <li>പബ്ലിഷ് ചെയ്ത ശേഷം മാർക്ക് തിരുത്തിയാൽ (കൂട്ടിയാലും കുറച്ചാലും) ഏറ്റവും പുതിയ തത്സമയ സ്കോർ ഡെൽറ്റ കാണാം.</li>
             </ul>
           </div>
 
@@ -807,10 +813,10 @@ export function CalculationAuditModal({
               <span>3. റാങ്ക് നിർണ്ണയവും ടൈ-ബ്രേക്കിംഗും (Ranks & Ties)</span>
             </h4>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              ഓരോ ക്ലാസിലെയും കുട്ടികളെ ശതമാനത്തിന്റെയും ആകെ സ്കോറിന്റെയും അടിസ്ഥാനത്തിലാണ് തരംതിരിക്കുന്നത്:
+              Fair Cycle Max അടിസ്ഥാനമാക്കി എല്ലാവരെയും ഒരേ അളവുകോലിലാണ് റാങ്ക് ചെയ്യുന്നത്:
             </p>
             <div className="font-mono bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs">
-              മുൻഗണന 1: സ്കോർ ശതമാനം (Score %) → മുൻഗണന 2: ആകെ മാർക്ക് → മുൻഗണന 3: പേരിന്റെ അക്ഷരമാലാക്രമം
+              മുൻഗണന 1: സ്കോർ ശതമാനം (Fair %) → മുൻഗണന 2: ആകെ മാർക്ക് → മുൻഗണന 3: പേരിന്റെ അക്ഷരമാലാക്രമം
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               തുല്യ മാർക്കുകൾ നേടുന്ന കുട്ടികൾക്ക് ഒരേ റാങ്ക് (#1, #1) ലഭിക്കുകയും, തുടർന്ന് അടുത്ത റാങ്കിലേക്ക് (#3)

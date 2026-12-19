@@ -126,7 +126,9 @@ export default function SadarRanksPublishTab({
       students.filter((s) => s.isActive !== false),
       cycle.records || {},
       teams,
-      teamConfig.separateGenderTeams
+      teamConfig.separateGenderTeams,
+      cycle.questions || [],
+      cycle
     );
   }, [cycle, students, teamConfig.enableInTarbiyah, teamConfig.separateGenderTeams]);
 
@@ -150,7 +152,7 @@ export default function SadarRanksPublishTab({
       if (options.lockDates && options.cutoffYmd) {
         next = applyDateLockCutoffToCycle(next, options.cutoffYmd, options.role);
       }
-      return stampTarbiyahClassRanksInCycle(next);
+      return stampTarbiyahClassRanksInCycle(next, { students, madrasaKey });
     });
   };
 
@@ -191,7 +193,14 @@ export default function SadarRanksPublishTab({
     const studentTotals: TarbiyahPublishCheckpoint["studentTotals"] = {};
     const periodTotals: NonNullable<TarbiyahPublishCheckpoint["periodTotals"]> = {};
 
-    standings.forEach((row) => {
+    const checkpointStandings = computeBestStudentStandings({
+      cycle,
+      students,
+      madrasaKey,
+      classFilter: options.classLevel,
+    });
+
+    checkpointStandings.forEach((row) => {
       const cumBonus = row.record?.bonusPointsTotal || 0;
       studentTotals[row.studentId] = {
         parentPoints: row.parentPoints,
@@ -243,7 +252,7 @@ export default function SadarRanksPublishTab({
       if (options.lockDates && options.toDate) {
         next = applyDateLockCutoffToCycle(next, options.toDate, options.lockRole);
       }
-      return stampTarbiyahClassRanksInCycle(next);
+      return stampTarbiyahClassRanksInCycle(next, { students, madrasaKey });
     });
 
     setCheckpointSavedMsg(true);
@@ -629,8 +638,8 @@ export default function SadarRanksPublishTab({
                           {(cycle.publishHistory?.length || 0) > 0 && (
                             <td className="py-2.5 pr-3 text-right font-mono text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                               {pubBk
-                                ? pubBk.unPublishedDeltaScore > 0 || pubBk.unPublishedDeltaMaxScore > 0
-                                  ? `${pubBk.unPublishedDeltaScore}/${pubBk.unPublishedDeltaMaxScore}`
+                                ? pubBk.unPublishedDeltaScore !== 0 || pubBk.unPublishedDeltaMaxScore !== 0
+                                  ? `${pubBk.unPublishedDeltaScore > 0 ? "+" : ""}${pubBk.unPublishedDeltaScore}/${pubBk.unPublishedDeltaMaxScore}`
                                   : `${pubBk.latestDeltaScore}/${pubBk.latestDeltaMaxScore}`
                                 : "—"}
                             </td>
@@ -677,6 +686,11 @@ export default function SadarRanksPublishTab({
                       {ch.topStudents.map((ts) => (
                         <div key={ts.studentId} className="truncate font-medium">
                           ★ {ts.studentName} ({ts.classLevel})
+                          {typeof ts.daysLogged === "number" && ts.daysLogged > 1 ? (
+                            <span className="text-[11px] font-mono text-slate-500 ml-1 tabular-nums">
+                              · {ts.daysLogged} ദി.
+                            </span>
+                          ) : null}
                         </div>
                       ))}
                     </div>

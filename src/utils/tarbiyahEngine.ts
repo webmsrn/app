@@ -130,8 +130,8 @@ export const DEFAULT_TARBIYAH_QUESTIONS: TarbiyahQuestion[] = [
     },
     options: [
       { label: "jamaath", labelMl: "ജമാഅത്തായി പള്ളിയിൽ", points: 10 },
-      { label: "adaa", labelMl: "കൃത്യസമയത്ത് അദാആയി", points: 7 },
-      { label: "qaza", labelMl: "ഖളാആയി നിസ്കരിച്ചു", points: 4 },
+      { label: "adaa", labelMl: "കൃത്യസമയത്ത് അദാആയി", points: 7.5 },
+      { label: "qaza", labelMl: "ഖളാആയി നിസ്കരിച്ചു", points: 5 },
       { label: "missed", labelMl: "ഉപേക്ഷിച്ചു / നിർവ്വഹിച്ചില്ല", points: 0 },
     ],
     category: "worship",
@@ -764,34 +764,42 @@ export function computeBestStudentStandings(params: {
     } catch {}
   }
 
-  const eligible = (students || []).filter((st) => {
+  const allApplicable = (students || []).filter((st) => {
     if (!st || st.isActive === false) return false;
-    if (!isClassApplicableToTarbiyahCycle(cycle, st.classLevel)) return false;
+    return isClassApplicableToTarbiyahCycle(cycle, st.classLevel);
+  });
+
+  const eligible = allApplicable.filter((st) => {
     if (classFilter && classFilter !== "ALL") {
       if (normalizeTarbiyahClassName(st.classLevel) !== normalizeTarbiyahClassName(classFilter)) return false;
     }
     return true;
   });
 
-  const list: RankedTarbiyahStudent[] = eligible.map((st) => {
-    const cls = normalizeTarbiyahClassName(st.classLevel);
-    const rawRec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
-    const rec = rawRec ? recalculateStudentTarbiyahRecord(rawRec, qs, cycle) : undefined;
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+  const { fairParentMax, fairTeacherMax, fairCycleMax, recalcByStudentId } = computeCycleFairMaxes(
+    cycle,
+    allApplicable
+  );
 
-    const tarbiyahScore = rec?.totalScore || 0;
-    const tarbiyahMaxScore = rec?.maxTotalScore || computeCycleMaxPoints(qs).totalMax || 1;
-    const tarbiyahPct = tarbiyahMaxScore > 0 ? Math.round((tarbiyahScore / tarbiyahMaxScore) * 100) : 0;
+  const rawRows = eligible.map((st) => {
+    const cls = normalizeTarbiyahClassName(st.classLevel);
+    const rec = recalcByStudentId.get(st.id);
+
+    const tarbiyahScore = round2(rec?.totalScore || 0);
 
     let examPct: number | null = null;
-    if (includeExam && examRes?.classes?.[cls]) {
-      const entry = examRes.classes[cls].find((e) => e.studentId === st.id);
+    const classExamRows = includeExam ? examRes?.classes?.[cls] : undefined;
+    const classHasExamData = Boolean(Array.isArray(classExamRows) && classExamRows.length > 0);
+    if (classHasExamData && classExamRows) {
+      const entry = classExamRows.find((e) => e.studentId === st.id);
       if (entry) {
         if (typeof entry.percentage === "number") {
           examPct = entry.percentage;
         } else {
           const calc = calculateStudentOverallResult(
             entry.subjectMarks || {},
-            examRes.settings,
+            examRes!.settings,
             undefined,
             entry.absentSubjects || [],
             cls,
@@ -802,8 +810,27 @@ export function computeBestStudentStandings(params: {
       }
     }
 
+    return {
+      st,
+      cls,
+      rec,
+      tarbiyahScore,
+      examPct,
+      classHasExamData,
+    };
+  });
+
+  const list: RankedTarbiyahStudent[] = rawRows.map(({ st, cls, rec, tarbiyahScore, examPct, classHasExamData }) => {
+    const tarbiyahMaxScore = fairCycleMax;
+    const tarbiyahPct =
+      tarbiyahMaxScore > 0
+        ? Math.min(100, Math.max(0, Math.round((tarbiyahScore / tarbiyahMaxScore) * 100)))
+        : 0;
+
     const compositeScore =
-      includeExam && examPct !== null ? Math.round((tarbiyahPct + examPct) / 2) : tarbiyahPct;
+      includeExam && classHasExamData
+        ? Math.round((tarbiyahPct + (examPct ?? 0)) / 2)
+        : tarbiyahPct;
 
     return {
       studentId: st.id,
@@ -811,10 +838,10 @@ export function computeBestStudentStandings(params: {
       classLevel: cls,
       division: String(st.division || "A").toUpperCase(),
       rollNo: String(st.rollNo ?? st.rollNumber ?? ""),
-      parentPoints: rec?.totalParentPoints || 0,
-      maxParentPoints: rec?.maxParentPoints || computeCycleMaxPoints(qs).parentMax,
-      teacherPoints: rec?.totalTeacherPoints || 0,
-      maxTeacherPoints: rec?.maxTeacherPoints || computeCycleMaxPoints(qs).teacherMax,
+      parentPoints: round2(rec?.totalParentPoints || 0),
+      maxParentPoints: fairParentMax,
+      teacherPoints: round2(rec?.totalTeacherPoints || 0),
+      maxTeacherPoints: fairTeacherMax,
       tarbiyahScore,
       tarbiyahMaxScore,
       tarbiyahPct,
@@ -852,7 +879,7 @@ export interface QuestionChampion {
   questionId: string;
   questionTitleMl: string;
   target: string;
-  topStudents: Array<{ studentId: string; studentName: string; classLevel: string; score: number }>;
+  topStudents: Array<{ studentId: string; studentName: string; classLevel: string; score: number; daysLogged?: number }>;
   highestScore: number;
 }
 
@@ -871,25 +898,44 @@ export function computeQuestionChampions(
     return true;
   });
 
+  const skippedDatesSet = new Set(cycle.cadenceSchedules?.daily?.skippedDates || []);
+  const skippedWeeksSet = new Set(cycle.cadenceSchedules?.weekly?.skippedWeeks || []);
+
   return qs
     .map((q) => {
       let bestScore = 0;
-      const scoresList: Array<{ studentId: string; studentName: string; classLevel: string; score: number }> = [];
+      const scoresList: Array<{ studentId: string; studentName: string; classLevel: string; score: number; daysLogged?: number }> = [];
 
       eligible.forEach((st) => {
         const cls = normalizeTarbiyahClassName(st.classLevel);
-        const rec = cycle.records?.[cls]?.[st.id];
-        if (!rec) return;
-        const pVal = isTarbiyahParentQuestion(q) ? Number(rec.parentScores?.[q.id] || 0) : 0;
-        const tVal = isTarbiyahTeacherQuestion(q) ? Number(rec.teacherScores?.[q.id] || 0) : 0;
-        const val = q.target === "both" ? pVal + tVal : q.target === "parent" ? pVal : tVal;
+        const rawRec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
+        if (!rawRec) return;
+        const rec = recalculateStudentTarbiyahRecord(rawRec, cycle.questions || [], cycle);
+        const bonusOn = Boolean(q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0);
+        const pVal = isTarbiyahParentQuestion(q)
+          ? (Number(rec.parentScores?.[q.id] || 0) + (bonusOn ? Number(rec.parentBonusScores?.[q.id] || 0) : 0))
+          : 0;
+        const tVal = isTarbiyahTeacherQuestion(q)
+          ? (Number(rec.teacherScores?.[q.id] || 0) + (bonusOn ? Number(rec.teacherBonusScores?.[q.id] || 0) : 0))
+          : 0;
+        const val = Number((q.target === "both" ? pVal + tVal : q.target === "parent" ? pVal : tVal).toFixed(2));
         if (val > 0) {
-          scoresList.push({ studentId: st.id, studentName: st.name, classLevel: cls, score: val });
+          const pks = new Set<string>();
+          const countSide = (sideMap?: Record<string, Record<string, unknown>>) => {
+            Object.entries(sideMap || {}).forEach(([pk, qMap]) => {
+              if (skippedDatesSet.has(pk) || skippedWeeksSet.has(pk)) return;
+              if (qMap?.[q.id]) pks.add(pk);
+            });
+          };
+          if (isTarbiyahParentQuestion(q)) countSide(rec.periodLogs?.parent);
+          if (isTarbiyahTeacherQuestion(q)) countSide(rec.periodLogs?.teacher);
+          const daysLogged = pks.size > 0 ? pks.size : 1;
+          scoresList.push({ studentId: st.id, studentName: st.name, classLevel: cls, score: val, daysLogged });
           if (val > bestScore) bestScore = val;
         }
       });
 
-      const topStudents = bestScore > 0 ? scoresList.filter((s) => s.score === bestScore).slice(0, 5) : [];
+      const topStudents = bestScore > 0 ? scoresList.filter((s) => s.score === bestScore) : [];
       return {
         questionId: q.id,
         questionTitleMl: q.titleMl || q.title,
@@ -918,8 +964,21 @@ export function computeMasterTermSummary(
   cycles: TarbiyahCycle[],
   students: Student[]
 ): MasterTermSummaryRow[] {
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
   const nonArchived = (cycles || []).filter((c) => !c.isArchived && c.status !== "archived");
   const activeStudents = (students || []).filter((s) => s && s.isActive !== false);
+
+  // Precompute recalculated records and unified Fair Cycle Max (fairParentMax + fairTeacherMax) per cycle
+  const cycleFairMax = new Map<string, number>();
+  const recalcCache = new Map<string, StudentTarbiyahRecord>();
+  nonArchived.forEach((c) => {
+    const applicable = activeStudents.filter((st) => isClassApplicableToTarbiyahCycle(c, st.classLevel));
+    const { fairCycleMax, recalcByStudentId } = computeCycleFairMaxes(c, applicable);
+    recalcByStudentId.forEach((rec, sid) => {
+      recalcCache.set(`${c.id}::${sid}`, rec);
+    });
+    cycleFairMax.set(c.id, fairCycleMax);
+  });
 
   const rows: MasterTermSummaryRow[] = activeStudents.map((st) => {
     const cls = normalizeTarbiyahClassName(st.classLevel);
@@ -930,10 +989,10 @@ export function computeMasterTermSummary(
 
     nonArchived.forEach((c) => {
       if (!isClassApplicableToTarbiyahCycle(c, cls)) return;
-      const rec = c.records?.[cls]?.[st.id] || c.records?.[st.classLevel]?.[st.id];
+      const rec = recalcCache.get(`${c.id}::${st.id}`);
       if (!rec) return;
-      const cScore = Number(rec.totalScore) || 0;
-      const cMax = Number(rec.maxTotalScore) || computeCycleMaxPoints(c.questions).totalMax || 0;
+      const cScore = round2(Number(rec.totalScore) || 0);
+      const cMax = round2(cycleFairMax.get(c.id) || Number(rec.maxTotalScore) || 0);
       if (cScore > 0 || rec.parentVerified || hasTarbiyahTeacherProgress(rec, c.questions)) {
         termsParticipated++;
         totalScore += cScore;
@@ -942,19 +1001,21 @@ export function computeMasterTermSummary(
           title: c.title,
           score: cScore,
           maxScore: cMax,
-          pct: cMax > 0 ? Math.round((cScore / cMax) * 100) : 0,
+          pct: cMax > 0 ? Math.min(100, Math.max(0, Math.round((cScore / cMax) * 100))) : 0,
         };
       }
     });
 
+    const rTotal = round2(totalScore);
+    const rMax = round2(maxScore);
     return {
       studentId: st.id,
       studentName: st.name,
       classLevel: cls,
       division: String(st.division || "A").toUpperCase(),
-      totalScore,
-      maxScore,
-      percentage: maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0,
+      totalScore: rTotal,
+      maxScore: rMax,
+      percentage: rMax > 0 ? Math.min(100, Math.max(0, Math.round((rTotal / rMax) * 100))) : 0,
       termsParticipated,
       perTerm,
       rank: 0,
@@ -1026,7 +1087,7 @@ export function scrubRecordForParentView(
       maxTotalScore: record.maxParentPoints || 0,
       percentage:
         (record.maxParentPoints || 0) > 0
-          ? Math.round(((record.totalParentPoints || 0) / record.maxParentPoints) * 100)
+          ? Math.min(100, Math.max(0, Math.round(((record.totalParentPoints || 0) / record.maxParentPoints) * 100)))
           : 0,
       rank: undefined,
       questionRanks: undefined,
@@ -1048,9 +1109,9 @@ export function scrubRecordForParentView(
     totalScore: pub.showTeacherMarks ? record.totalScore : record.totalParentPoints || 0,
     maxTotalScore: pub.showTeacherMarks ? record.maxTotalScore : record.maxParentPoints || 0,
     percentage: pub.showTeacherMarks
-      ? record.percentage
+      ? Math.min(100, Math.max(0, record.percentage || 0))
       : (record.maxParentPoints || 0) > 0
-      ? Math.round(((record.totalParentPoints || 0) / record.maxParentPoints) * 100)
+      ? Math.min(100, Math.max(0, Math.round(((record.totalParentPoints || 0) / record.maxParentPoints) * 100)))
       : 0,
     rank: pub.showRank ? record.rank : undefined,
     questionRanks: pub.showRank && pub.showQuestionBreakdown ? record.questionRanks : undefined,
@@ -1058,32 +1119,159 @@ export function scrubRecordForParentView(
   };
 }
 
-export function stampTarbiyahClassRanksInCycle(cycle: TarbiyahCycle): TarbiyahCycle {
+function computeCycleFairMaxes(
+  cycle: TarbiyahCycle,
+  students?: Student[]
+): {
+  fairParentMax: number;
+  fairTeacherMax: number;
+  fairCycleMax: number;
+  recalcByStudentId: Map<string, StudentTarbiyahRecord>;
+  recalcByClassStudent: Map<string, StudentTarbiyahRecord>;
+} {
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+  const qs = cycle.questions || [];
+  const baseMax = computeCycleMaxPoints(qs);
+  let fairParentMax = round2(baseMax.parentMax || 0);
+  let fairTeacherMax = round2(baseMax.teacherMax || 0);
+  const recalcByStudentId = new Map<string, StudentTarbiyahRecord>();
+  const recalcByClassStudent = new Map<string, StudentTarbiyahRecord>();
+
+  const registerRecord = (clsKey: string, sid: string, rawRec: StudentTarbiyahRecord | undefined) => {
+    if (!rawRec) return;
+    const rec = recalculateStudentTarbiyahRecord(rawRec, qs, cycle);
+    recalcByStudentId.set(sid, rec);
+    recalcByClassStudent.set(`${clsKey}::${sid}`, rec);
+    if ((rec.maxParentPoints || 0) > fairParentMax) fairParentMax = round2(rec.maxParentPoints);
+    if ((rec.maxTeacherPoints || 0) > fairTeacherMax) fairTeacherMax = round2(rec.maxTeacherPoints);
+  };
+
+  if (Array.isArray(students) && students.length > 0) {
+    students.forEach((st) => {
+      if (!st || st.isActive === false) return;
+      const cls = normalizeTarbiyahClassName(st.classLevel);
+      const rawKey = cycle.records?.[cls]?.[st.id] ? cls : st.classLevel;
+      registerRecord(rawKey, st.id, cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id]);
+    });
+  } else {
+    Object.entries(cycle.records || {}).forEach(([clsKey, clsRecs]) => {
+      Object.entries(clsRecs || {}).forEach(([sid, rawRec]) => {
+        registerRecord(clsKey, sid, rawRec);
+      });
+    });
+  }
+
+  return {
+    fairParentMax,
+    fairTeacherMax,
+    fairCycleMax: round2(Math.max(1, fairParentMax + fairTeacherMax)),
+    recalcByStudentId,
+    recalcByClassStudent,
+  };
+}
+
+export function stampTarbiyahClassRanksInCycle(
+  cycle: TarbiyahCycle,
+  options?: {
+    students?: Student[];
+    madrasaKey?: string;
+    examTerm?: ExamTermType;
+  }
+): TarbiyahCycle {
   if (!cycle || !cycle.records) return cycle;
   const nextRecords: Record<string, Record<string, StudentTarbiyahRecord>> = {};
 
+  const hasStudentsList = Array.isArray(options?.students) && options.students.length > 0;
+  const activeApplicable = hasStudentsList
+    ? options!.students!.filter(
+        (st) => st && st.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, st.classLevel)
+      )
+    : undefined;
+  const activeStudentById = new Map<string, Student>();
+  (activeApplicable || []).forEach((st) => activeStudentById.set(st.id, st));
+
+  const includeExam = Boolean(cycle.includeExamMarksInBestStudent && options?.madrasaKey);
+  const examTerm: ExamTermType = options?.examTerm || "annual";
+  let examRes: MadrasaExamResult | null = null;
+  if (includeExam && typeof window !== "undefined") {
+    try {
+      examRes = getLocalMadrasaResults(options!.madrasaKey!, "default", examTerm);
+    } catch {}
+  }
+
+  // Use the exact same unified Fair Cycle Max (fairParentMax + fairTeacherMax) as standings
+  const {
+    fairCycleMax: fairClassMax,
+    recalcByStudentId,
+    recalcByClassStudent,
+  } = computeCycleFairMaxes(cycle, activeApplicable);
+
   Object.entries(cycle.records).forEach(([clsKey, clsRecs]) => {
     if (!clsRecs || typeof clsRecs !== "object") return;
+    const normCls = normalizeTarbiyahClassName(clsKey);
+    const classExamRows = includeExam ? examRes?.classes?.[normCls] : undefined;
+    const classHasExamData = Boolean(Array.isArray(classExamRows) && classExamRows.length > 0);
     const nextClsRecs: Record<string, StudentTarbiyahRecord> = {};
+
     const evaluated: Array<{
       sid: string;
       rec: StudentTarbiyahRecord;
-      pct: number;
+      composite: number;
       score: number;
       name: string;
     }> = [];
 
-    Object.entries(clsRecs).forEach(([sid, rec]) => {
-      if (!rec) return;
+    Object.entries(clsRecs).forEach(([sid, rawRec]) => {
+      if (!rawRec) return;
+      const rec =
+        recalcByClassStudent.get(`${clsKey}::${sid}`) ||
+        recalcByStudentId.get(sid) ||
+        recalculateStudentTarbiyahRecord(rawRec, cycle.questions || [], cycle);
+
+      // Skip inactive/deleted students or stale records from a student's previous class
+      if (hasStudentsList) {
+        const activeSt = activeStudentById.get(sid);
+        if (!activeSt || normalizeTarbiyahClassName(activeSt.classLevel) !== normCls) {
+          nextClsRecs[sid] = { ...rec, rank: undefined };
+          return;
+        }
+      }
+
       const hasEval = Boolean(
         (rec.totalScore || 0) > 0 || rec.parentVerified || rec.teacherEvaluatedAt
       );
       if (hasEval) {
+        const sc = Number(rec.totalScore) || 0;
+        const fairPct = fairClassMax > 0 ? Math.min(100, Math.max(0, Math.round((sc / fairClassMax) * 100))) : 0;
+
+        let examPct: number | null = null;
+        if (classHasExamData && classExamRows) {
+          const entry = classExamRows.find((e) => e.studentId === sid);
+          if (entry) {
+            if (typeof entry.percentage === "number") {
+              examPct = entry.percentage;
+            } else {
+              const calc = calculateStudentOverallResult(
+                entry.subjectMarks || {},
+                examRes!.settings,
+                undefined,
+                entry.absentSubjects || [],
+                normCls,
+                examTerm
+              );
+              examPct = calc.percentage;
+            }
+          }
+        }
+
+        const composite =
+          includeExam && classHasExamData ? Math.round((fairPct + (examPct ?? 0)) / 2) : fairPct;
+
         evaluated.push({
           sid,
           rec,
-          pct: Number(rec.percentage) || 0,
-          score: Number(rec.totalScore) || 0,
+          composite,
+          score: sc,
           name: String(rec.studentName || ""),
         });
       } else {
@@ -1092,18 +1280,18 @@ export function stampTarbiyahClassRanksInCycle(cycle: TarbiyahCycle): TarbiyahCy
     });
 
     evaluated.sort((a, b) => {
-      if (b.pct !== a.pct) return b.pct - a.pct;
+      if (b.composite !== a.composite) return b.composite - a.composite;
       if (b.score !== a.score) return b.score - a.score;
       return a.name.localeCompare(b.name);
     });
 
     let currentRank = 0;
-    let prevPct = -1;
+    let prevComposite = -1;
     let prevScore = -1;
     evaluated.forEach((item, idx) => {
-      if (idx === 0 || item.pct !== prevPct || item.score !== prevScore) {
+      if (idx === 0 || item.composite !== prevComposite || item.score !== prevScore) {
         currentRank = idx + 1;
-        prevPct = item.pct;
+        prevComposite = item.composite;
         prevScore = item.score;
       }
       nextClsRecs[item.sid] = { ...item.rec, rank: currentRank };

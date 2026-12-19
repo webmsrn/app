@@ -478,7 +478,9 @@ export default function TarbiyahManager({
   };
 
   const executeSaveAll = async (): Promise<boolean> => {
-    const stampedActiveCycle = activeCycle ? stampTarbiyahClassRanksInCycle(activeCycle) : null;
+    const stampedActiveCycle = activeCycle
+      ? stampTarbiyahClassRanksInCycle(activeCycle, { students: workspaceStudents, madrasaKey: canonicalId })
+      : null;
     if (stampedActiveCycle) {
       const val = validateTarbiyahCycleDeadlines(stampedActiveCycle, {
         requireQuestions: stampedActiveCycle.status !== "draft",
@@ -642,7 +644,9 @@ export default function TarbiyahManager({
   useEffect(() => {
     const onOnlineRetry = async () => {
       if (!pendingServerSync) return;
-      const stamped = activeCycle ? stampTarbiyahClassRanksInCycle(activeCycle) : null;
+      const stamped = activeCycle
+        ? stampTarbiyahClassRanksInCycle(activeCycle, { students: workspaceStudents, madrasaKey: canonicalId })
+        : null;
       const storeToPersist: TarbiyahV2Store = stamped
         ? {
             ...store,

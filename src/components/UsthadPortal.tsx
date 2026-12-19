@@ -1516,11 +1516,19 @@ export default function UsthadPortal({
           ? parentPendEval.isDone
           : Boolean(rec?.parentVerified);
 
-      const maxTeacherActual = Math.max(maxTeacherPts, previewMerged?.maxTeacherPoints || 0);
-      const maxParentActual = Math.max(maxParentPts, rec?.maxParentPoints || 0);
-      const maxTotal = maxTeacherActual + maxParentActual;
-      const totalScore = teacherPts + parentPts;
-      const percentage = maxTotal > 0 ? Math.round((totalScore / maxTotal) * 100) : 0;
+      const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+      const maxTeacherActual =
+        previewMerged && previewMerged.maxTeacherPoints > 0
+          ? previewMerged.maxTeacherPoints
+          : maxTeacherPts;
+      const maxParentActual =
+        rec && rec.maxParentPoints > 0
+          ? rec.maxParentPoints
+          : maxParentPts;
+      const maxTotal = round2(maxTeacherActual + maxParentActual);
+      const totalScore = round2(teacherPts + parentPts);
+      const percentage =
+        maxTotal > 0 ? Math.min(100, Math.max(0, Math.round((totalScore / maxTotal) * 100))) : 0;
       const breakdown = computeStudentPublishBreakdown(
         checkpoints,
         assignedClass,
@@ -3748,7 +3756,7 @@ export default function UsthadPortal({
                               </strong>
                               {" · "}രക്ഷിതാവ്:{" "}
                               <strong className="text-indigo-700">
-                                {row.parentPts}/{tarbiyahAnalytics.maxParentPts}
+                                {row.parentPts}/{row.record?.maxParentPoints && row.record.maxParentPoints > 0 ? row.record.maxParentPoints : tarbiyahAnalytics.maxParentPts}
                               </strong>
                               {" · "}
                               <strong

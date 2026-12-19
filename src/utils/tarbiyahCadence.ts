@@ -955,6 +955,17 @@ export function mergeSidePeriodSubmission(params: {
     ...(side === "parent" ? existingRec?.parentNamazDetails : existingRec?.teacherNamazDetails),
   };
 
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+  const skippedDatesSet = new Set(params.skippedDates || params.cycle?.cadenceSchedules?.daily?.skippedDates || []);
+  const skippedWeeksSet = new Set(params.skippedWeeks || params.cycle?.cadenceSchedules?.weekly?.skippedWeeks || []);
+
+  const isSlotSkippedForBucket = (bucket: TarbiyahCadenceBucketKey, pk: string): boolean => {
+    if (bucket === "daily") return skippedDatesSet.has(pk);
+    if (bucket === "weekly") return skippedWeeksSet.has(pk);
+    const customSkips = params.cycle?.cadenceSchedules?.[bucket]?.skippedSlots;
+    return Array.isArray(customSkips) && customSkips.includes(pk);
+  };
+
   let touchedParentTerm = false;
 
   activeQuestions.forEach((q) => {
@@ -969,10 +980,11 @@ export function mergeSidePeriodSubmission(params: {
       if (!matchesFilter) return;
     }
 
+    const qBonusMax = computeQuestionBonusMaxPoints(q);
     const hasIncomingScore = periodBaseScores[q.id] !== undefined;
-    const baseScore = Number(periodBaseScores[q.id] ?? 0) || 0;
+    const baseScore = Math.max(0, Number(periodBaseScores[q.id] ?? 0) || 0);
     const bonusPts =
-      q.bonusConfig?.enabled && periodBonusChecked[q.id] ? Number(q.bonusConfig.points) || 0 : 0;
+      qBonusMax > 0 && periodBonusChecked[q.id] ? qBonusMax : 0;
     const incomingChecklist = periodChecklistSelections?.[q.id];
     const incomingNamazDetail = periodNamazDetails?.[q.id];
 
@@ -986,44 +998,59 @@ export function mergeSidePeriodSubmission(params: {
       if (hasIncomingScore || periodBonusChecked[q.id] !== undefined || incomingChecklist !== undefined || incomingNamazDetail !== undefined) {
         const resolvedChecklist = incomingChecklist !== undefined ? incomingChecklist : prevEntry?.selectedChecklist;
         const resolvedNamazDetail = incomingNamazDetail !== undefined ? incomingNamazDetail : prevEntry?.namazDetail;
+        const nextBonusVal =
+          qBonusMax > 0
+            ? periodBonusChecked[q.id] !== undefined
+              ? bonusPts
+              : Math.min(qBonusMax, Math.max(0, Number(prevEntry?.bonusScore) || 0))
+            : 0;
         nextSidePeriodLogs[pk] = {
           ...(nextSidePeriodLogs[pk] || {}),
           [q.id]: {
-            score: hasIncomingScore ? baseScore : (Number(prevEntry?.score) || 0),
-            bonusScore: periodBonusChecked[q.id] !== undefined ? bonusPts : (Number(prevEntry?.bonusScore) || 0),
+            score: round2(hasIncomingScore ? baseScore : Math.max(0, Number(prevEntry?.score) || 0)),
+            bonusScore: round2(nextBonusVal),
             ...(resolvedChecklist ? { selectedChecklist: resolvedChecklist } : {}),
             ...(resolvedNamazDetail ? { namazDetail: resolvedNamazDetail } : {}),
             updatedAt: nowIso,
           },
         };
       }
-      // Sum across all matching periods in nextSidePeriodLogs
+      // Sum across all non-skipped matching periods in nextSidePeriodLogs
       let sumBase = 0;
       let sumBonus = 0;
       let foundPeriod = false;
       Object.entries(nextSidePeriodLogs).forEach(([logKey, qMap]) => {
         if (doesPeriodKeyMatchBucket(bucket, logKey) && qMap?.[q.id]) {
           foundPeriod = true;
-          sumBase += Number(qMap[q.id].score) || 0;
-          sumBonus += Number(qMap[q.id].bonusScore) || 0;
+          if (isSlotSkippedForBucket(bucket, logKey)) return;
+          sumBase += Math.max(0, Number(qMap[q.id].score) || 0);
+          if (qBonusMax > 0) {
+            sumBonus += Math.min(qBonusMax, Math.max(0, Number(qMap[q.id].bonusScore) || 0));
+          }
         }
       });
       if (foundPeriod) {
-        nextScores[q.id] = sumBase;
-        if (q.bonusConfig?.enabled) {
-          nextBonusScores[q.id] = sumBonus;
-        }
+        nextScores[q.id] = round2(sumBase);
+        if (qBonusMax > 0) nextBonusScores[q.id] = round2(sumBonus);
+        else delete nextBonusScores[q.id];
       } else if (hasIncomingScore) {
-        nextScores[q.id] = baseScore;
-        if (q.bonusConfig?.enabled) nextBonusScores[q.id] = bonusPts;
+        nextScores[q.id] = round2(baseScore);
+        if (qBonusMax > 0) nextBonusScores[q.id] = round2(bonusPts);
+        else delete nextBonusScores[q.id];
+      } else if (qBonusMax === 0) {
+        delete nextBonusScores[q.id];
       }
     } else {
       if (side === "parent") touchedParentTerm = true;
       if (hasIncomingScore) {
-        nextScores[q.id] = baseScore;
+        nextScores[q.id] = round2(baseScore);
       }
-      if (q.bonusConfig?.enabled && periodBonusChecked[q.id] !== undefined) {
-        nextBonusScores[q.id] = bonusPts;
+      if (qBonusMax > 0) {
+        if (periodBonusChecked[q.id] !== undefined) {
+          nextBonusScores[q.id] = round2(bonusPts);
+        }
+      } else {
+        delete nextBonusScores[q.id];
       }
       if (incomingChecklist !== undefined) {
         nextChecklistSelections[q.id] = incomingChecklist;
@@ -1048,63 +1075,113 @@ export function mergeSidePeriodSubmission(params: {
   let maxTeacherPoints = 0;
   let bonusPointsTotal = 0;
 
-  const skippedDatesSet = new Set(params.skippedDates || params.cycle?.cadenceSchedules?.daily?.skippedDates || []);
-  const skippedWeeksSet = new Set(params.skippedWeeks || params.cycle?.cadenceSchedules?.weekly?.skippedWeeks || []);
-
-  const isSlotSkippedForBucket = (bucket: TarbiyahCadenceBucketKey, pk: string): boolean => {
-    if (bucket === "daily") return skippedDatesSet.has(pk);
-    if (bucket === "weekly") return skippedWeeksSet.has(pk);
-    const customSkips = params.cycle?.cadenceSchedules?.[bucket]?.skippedSlots;
-    return Array.isArray(customSkips) && customSkips.includes(pk);
-  };
-
   activeQuestions.forEach((q) => {
     const bucket = getQuestionCadenceBucket(q);
     const qBaseMax = computeQuestionBaseMaxPoints(q);
     const qBonusMax = computeQuestionBonusMaxPoints(q);
 
     if (q.target === "parent" || q.target === "both") {
-      const earnedBase = Number(finalParentScores[q.id]) || 0;
-      const earnedBonus = Number(finalParentBonus[q.id]) || 0;
-      totalParentPoints += earnedBase + earnedBonus;
-      bonusPointsTotal += earnedBonus;
-
       if (isPeriodicBucket(bucket)) {
         let pCount = 0;
+        let logBase = 0;
+        let logBonus = 0;
+        let loggedAny = false;
         Object.entries(parentPeriodLogs || {}).forEach(([pk, qMap]) => {
-          if (isSlotSkippedForBucket(bucket, pk)) return;
-          if (doesPeriodKeyMatchBucket(bucket, pk) && qMap?.[q.id]) pCount++;
+          if (doesPeriodKeyMatchBucket(bucket, pk) && qMap?.[q.id]) {
+            loggedAny = true;
+            if (isSlotSkippedForBucket(bucket, pk)) return;
+            pCount++;
+            logBase += Math.max(0, Number(qMap[q.id].score) || 0);
+            if (qBonusMax > 0) {
+              logBonus += Math.min(qBonusMax, Math.max(0, Number(qMap[q.id].bonusScore) || 0));
+            }
+          }
         });
+        if (loggedAny) {
+          finalParentScores[q.id] = round2(logBase);
+          if (qBonusMax > 0) finalParentBonus[q.id] = round2(logBonus);
+          else delete finalParentBonus[q.id];
+        } else if (qBonusMax === 0) {
+          delete finalParentBonus[q.id];
+        }
+        const earnedBase = loggedAny ? logBase : Math.max(0, Number(finalParentScores[q.id]) || 0);
+        const earnedBonus =
+          qBonusMax > 0
+            ? loggedAny
+              ? logBonus
+              : Math.min(qBonusMax, Math.max(0, Number(finalParentBonus[q.id]) || 0))
+            : 0;
+        totalParentPoints += earnedBase + earnedBonus;
+        bonusPointsTotal += earnedBonus;
         const effPeriods = Math.max(1, pCount);
         maxParentPoints += qBaseMax * effPeriods + qBonusMax * effPeriods;
       } else {
+        if (qBonusMax === 0) delete finalParentBonus[q.id];
+        const earnedBase = Math.max(0, Number(finalParentScores[q.id]) || 0);
+        const earnedBonus = qBonusMax > 0 ? Math.min(qBonusMax, Math.max(0, Number(finalParentBonus[q.id]) || 0)) : 0;
+        totalParentPoints += earnedBase + earnedBonus;
+        bonusPointsTotal += earnedBonus;
         maxParentPoints += qBaseMax + qBonusMax;
       }
     }
 
     if (q.target === "teacher" || q.target === "both") {
-      const earnedBase = Number(finalTeacherScores[q.id]) || 0;
-      const earnedBonus = Number(finalTeacherBonus[q.id]) || 0;
-      totalTeacherPoints += earnedBase + earnedBonus;
-      bonusPointsTotal += earnedBonus;
-
       if (isPeriodicBucket(bucket)) {
         let pCount = 0;
+        let logBase = 0;
+        let logBonus = 0;
+        let loggedAny = false;
         Object.entries(teacherPeriodLogs || {}).forEach(([pk, qMap]) => {
-          if (isSlotSkippedForBucket(bucket, pk)) return;
-          if (doesPeriodKeyMatchBucket(bucket, pk) && qMap?.[q.id]) pCount++;
+          if (doesPeriodKeyMatchBucket(bucket, pk) && qMap?.[q.id]) {
+            loggedAny = true;
+            if (isSlotSkippedForBucket(bucket, pk)) return;
+            pCount++;
+            logBase += Math.max(0, Number(qMap[q.id].score) || 0);
+            if (qBonusMax > 0) {
+              logBonus += Math.min(qBonusMax, Math.max(0, Number(qMap[q.id].bonusScore) || 0));
+            }
+          }
         });
+        if (loggedAny) {
+          finalTeacherScores[q.id] = round2(logBase);
+          if (qBonusMax > 0) finalTeacherBonus[q.id] = round2(logBonus);
+          else delete finalTeacherBonus[q.id];
+        } else if (qBonusMax === 0) {
+          delete finalTeacherBonus[q.id];
+        }
+        const earnedBase = loggedAny ? logBase : Math.max(0, Number(finalTeacherScores[q.id]) || 0);
+        const earnedBonus =
+          qBonusMax > 0
+            ? loggedAny
+              ? logBonus
+              : Math.min(qBonusMax, Math.max(0, Number(finalTeacherBonus[q.id]) || 0))
+            : 0;
+        totalTeacherPoints += earnedBase + earnedBonus;
+        bonusPointsTotal += earnedBonus;
         const effPeriods = Math.max(1, pCount);
         maxTeacherPoints += qBaseMax * effPeriods + qBonusMax * effPeriods;
       } else {
+        if (qBonusMax === 0) delete finalTeacherBonus[q.id];
+        const earnedBase = Math.max(0, Number(finalTeacherScores[q.id]) || 0);
+        const earnedBonus = qBonusMax > 0 ? Math.min(qBonusMax, Math.max(0, Number(finalTeacherBonus[q.id]) || 0)) : 0;
+        totalTeacherPoints += earnedBase + earnedBonus;
+        bonusPointsTotal += earnedBonus;
         maxTeacherPoints += qBaseMax + qBonusMax;
       }
     }
   });
 
-  const totalScore = totalParentPoints + totalTeacherPoints;
-  const maxTotalScore = maxParentPoints + maxTeacherPoints;
-  const percentage = maxTotalScore > 0 ? Math.round((totalScore / maxTotalScore) * 100) : 0;
+  const roundedParent = round2(totalParentPoints);
+  const roundedMaxParent = round2(maxParentPoints);
+  const roundedTeacher = round2(totalTeacherPoints);
+  const roundedMaxTeacher = round2(maxTeacherPoints);
+  const roundedBonus = round2(bonusPointsTotal);
+  const totalScore = round2(roundedParent + roundedTeacher);
+  const maxTotalScore = round2(roundedMaxParent + roundedMaxTeacher);
+  const percentage =
+    maxTotalScore > 0
+      ? Math.min(100, Math.max(0, Math.round((totalScore / maxTotalScore) * 100)))
+      : 0;
 
   return {
     ...(existingRec || {
@@ -1154,11 +1231,11 @@ export function mergeSidePeriodSubmission(params: {
           teacherEvaluatedAt: nowIso,
           teacherEvaluatorName: evaluatorName || existingRec?.teacherEvaluatorName || "ഉസ്താദ്",
         }),
-    totalParentPoints,
-    maxParentPoints,
-    totalTeacherPoints,
-    maxTeacherPoints,
-    bonusPointsTotal,
+    totalParentPoints: roundedParent,
+    maxParentPoints: roundedMaxParent,
+    totalTeacherPoints: roundedTeacher,
+    maxTeacherPoints: roundedMaxTeacher,
+    bonusPointsTotal: roundedBonus,
     totalScore,
     maxTotalScore,
     percentage,
@@ -1225,8 +1302,8 @@ export function computeStudentPublishBreakdown(
     const pSnap = cp.periodTotals?.[studentId];
     const snapScore = snap ? Number(snap.totalScore) || 0 : runningPrev;
     const snapMax = snap ? Number(snap.maxTotalScore) || 0 : runningPrevMax;
-    const deltaScore = pSnap ? Number(pSnap.totalScore) || 0 : Math.max(0, snapScore - runningPrev);
-    const deltaMaxScore = pSnap ? Number(pSnap.maxTotalScore) || 0 : Math.max(0, snapMax - runningPrevMax);
+    const deltaScore = pSnap ? Number(pSnap.totalScore) || 0 : Number((snapScore - runningPrev).toFixed(2));
+    const deltaMaxScore = pSnap ? Number(pSnap.maxTotalScore) || 0 : Number((snapMax - runningPrevMax).toFixed(2));
     runningPrev = snapScore;
     runningPrevMax = snapMax;
     return {
@@ -1258,10 +1335,10 @@ export function computeStudentPublishBreakdown(
     previousMaxScore,
     latestDeltaScore,
     latestDeltaMaxScore,
-    totalScore: Math.max(liveTotalScore, latest.totalScore),
-    totalMaxScore: Math.max(liveMaxTotalScore, latest.maxTotalScore),
-    unPublishedDeltaScore: Math.max(0, liveTotalScore - latest.totalScore),
-    unPublishedDeltaMaxScore: Math.max(0, liveMaxTotalScore - latest.maxTotalScore),
+    totalScore: liveTotalScore,
+    totalMaxScore: liveMaxTotalScore,
+    unPublishedDeltaScore: Number((liveTotalScore - latest.totalScore).toFixed(2)),
+    unPublishedDeltaMaxScore: Number((liveMaxTotalScore - latest.maxTotalScore).toFixed(2)),
     lastPublishedAt: latest.publishedAt,
   };
 }
@@ -1300,20 +1377,65 @@ export function computeStudentPeriodMarksBetweenDates(
     };
   }
 
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
   const enabledTeacherQs = questions.filter(isTarbiyahTeacherQuestion);
   const enabledParentQs = questions.filter(isTarbiyahParentQuestion);
 
   const cleanFrom = String(fromYmd || "").trim();
-  const cleanTo = String(toYmd || "").trim();
+  const rawCleanTo = String(toYmd || "").trim();
+  const todayYmd = getLocalPeriodKey("daily", getIstWallDate());
+  const cleanTo = rawCleanTo && rawCleanTo > todayYmd ? todayYmd : rawCleanTo || todayYmd;
 
   const programDays = enumerateProgramDays(cycle.startDate, cycle.endDate);
+  const skippedDatesSet = new Set(cycle.cadenceSchedules?.daily?.skippedDates || []);
+  const skippedWeeksSet = new Set(cycle.cadenceSchedules?.weekly?.skippedWeeks || []);
   const activeDaysInWindow = programDays.filter((d) => {
     if (cleanFrom && d.ymd < cleanFrom) return false;
     if (cleanTo && d.ymd > cleanTo) return false;
-    const skipped = cycle.cadenceSchedules?.daily?.skippedDates;
-    if (Array.isArray(skipped) && skipped.includes(d.ymd)) return false;
+    if (skippedDatesSet.has(d.ymd)) return false;
     return true;
   });
+
+  const activeWeekKeys = new Set<string>();
+  activeDaysInWindow.forEach((d) => {
+    const dt = parseYmdToLocalDate(d.ymd);
+    if (!dt) return;
+    const wk = getLocalIsoWeekKey(dt);
+    if (!skippedWeeksSet.has(wk)) activeWeekKeys.add(wk);
+  });
+
+  const countActiveBucketSlotsInWindow = (bucket: TarbiyahCadenceBucketKey): number => {
+    if (bucket === "weekly") return activeWeekKeys.size;
+    if (!isCustomIntervalBucket(bucket)) return 0;
+    const customSkips = new Set(cycle.cadenceSchedules?.[bucket]?.skippedSlots || []);
+    return enumerateBucketIntervalSlots(cycle, bucket).filter((slot) => {
+      if (customSkips.has(slot.slotKey)) return false;
+      if (cleanFrom && slot.endYmd < cleanFrom) return false;
+      if (cleanTo && slot.startYmd > cleanTo) return false;
+      return true;
+    }).length;
+  };
+
+  const isBucketSlotInWindow = (bucket: TarbiyahCadenceBucketKey, pk: string): boolean => {
+    if (bucket === "daily") {
+      if (skippedDatesSet.has(pk)) return false;
+      if (cleanFrom && pk < cleanFrom) return false;
+      if (cleanTo && pk > cleanTo) return false;
+      return true;
+    }
+    if (bucket === "weekly") {
+      if (skippedWeeksSet.has(pk)) return false;
+      return activeWeekKeys.size === 0 || activeWeekKeys.has(pk);
+    }
+    const customSkips = cycle.cadenceSchedules?.[bucket]?.skippedSlots;
+    if (Array.isArray(customSkips) && customSkips.includes(pk)) return false;
+    const slots = enumerateBucketIntervalSlots(cycle, bucket);
+    const slot = slots.find((s) => s.slotKey === pk);
+    if (!slot) return true;
+    if (cleanFrom && slot.endYmd < cleanFrom) return false;
+    if (cleanTo && slot.startYmd > cleanTo) return false;
+    return true;
+  };
 
   const parentLogs = rec.periodLogs?.parent || {};
   const teacherLogs = rec.periodLogs?.teacher || {};
@@ -1326,50 +1448,89 @@ export function computeStudentPeriodMarksBetweenDates(
   let maxParentPoints = 0;
   let maxTeacherPoints = 0;
 
-  let hasAnyDailyLogsInWindow = false;
+  let hasAnyLogsInWindow = false;
 
-  activeDaysInWindow.forEach((d) => {
-    const ymd = d.ymd;
-    const pDayLog = parentLogs[ymd] || {};
-    const tDayLog = teacherLogs[ymd] || {};
+  const accumulateSide = (
+    qs: TarbiyahQuestion[],
+    logs: Record<string, Record<string, TarbiyahPeriodLogEntry>>,
+    scoresFallback: Record<string, number> | undefined,
+    bonusFallback: Record<string, number> | undefined,
+    isParent: boolean
+  ) => {
+    qs.forEach((q) => {
+      const bucket = getQuestionCadenceBucket(q);
+      const baseMax = computeTarbiyahQuestionMaxPoints(q);
+      const bonMax = computeQuestionBonusMaxPoints(q);
 
-    enabledParentQs.forEach((q) => {
-      const qCad = getQuestionCadence(q);
-      if (qCad === "daily") {
-        const baseMax = computeTarbiyahQuestionMaxPoints(q);
-        const bonMax = q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0;
-        maxParentPoints += baseMax + bonMax;
-        if (pDayLog[q.id]) {
-          hasAnyDailyLogsInWindow = true;
-          parentBaseSum += Number(pDayLog[q.id].score) || 0;
-          parentBonusSum += Number(pDayLog[q.id].bonusScore) || 0;
+      if (bucket === "daily") {
+        activeDaysInWindow.forEach((d) => {
+          const entry = logs[d.ymd]?.[q.id];
+          if (isParent) maxParentPoints += baseMax + bonMax;
+          else maxTeacherPoints += baseMax + bonMax;
+          if (entry) {
+            hasAnyLogsInWindow = true;
+            const b = Math.max(0, Number(entry.score) || 0);
+            const bn = bonMax > 0 ? Math.min(bonMax, Math.max(0, Number(entry.bonusScore) || 0)) : 0;
+            if (isParent) {
+              parentBaseSum += b;
+              parentBonusSum += bn;
+            } else {
+              teacherBaseSum += b;
+              teacherBonusSum += bn;
+            }
+          }
+        });
+      } else if (isPeriodicBucket(bucket)) {
+        let matchedCount = 0;
+        Object.entries(logs).forEach(([pk, qMap]) => {
+          if (!doesPeriodKeyMatchBucket(bucket, pk) || !qMap?.[q.id]) return;
+          if (!isBucketSlotInWindow(bucket, pk)) return;
+          hasAnyLogsInWindow = true;
+          matchedCount++;
+          const b = Math.max(0, Number(qMap[q.id].score) || 0);
+          const bn = bonMax > 0 ? Math.min(bonMax, Math.max(0, Number(qMap[q.id].bonusScore) || 0)) : 0;
+          if (isParent) {
+            parentBaseSum += b;
+            parentBonusSum += bn;
+          } else {
+            teacherBaseSum += b;
+            teacherBonusSum += bn;
+          }
+        });
+        const effSlots = Math.max(matchedCount, countActiveBucketSlotsInWindow(bucket));
+        if (isParent) maxParentPoints += (baseMax + bonMax) * effSlots;
+        else maxTeacherPoints += (baseMax + bonMax) * effSlots;
+      } else {
+        // Non-periodic term question — include if there is a score or when no previous checkpoint already counted it
+        const prevAlreadyCounted = Boolean(fallbackPrevSnap && (fallbackPrevSnap.maxTotalScore || 0) > 0);
+        if (!prevAlreadyCounted && typeof scoresFallback?.[q.id] === "number") {
+          hasAnyLogsInWindow = true;
+          const b = Math.max(0, Number(scoresFallback[q.id]) || 0);
+          const bn = bonMax > 0 ? Math.min(bonMax, Math.max(0, Number(bonusFallback?.[q.id]) || 0)) : 0;
+          if (isParent) {
+            parentBaseSum += b;
+            parentBonusSum += bn;
+            maxParentPoints += baseMax + bonMax;
+          } else {
+            teacherBaseSum += b;
+            teacherBonusSum += bn;
+            maxTeacherPoints += baseMax + bonMax;
+          }
         }
       }
     });
+  };
 
-    enabledTeacherQs.forEach((q) => {
-      const qCad = getQuestionCadence(q);
-      if (qCad === "daily") {
-        const baseMax = computeTarbiyahQuestionMaxPoints(q);
-        const bonMax = q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0;
-        maxTeacherPoints += baseMax + bonMax;
-        if (tDayLog[q.id]) {
-          hasAnyDailyLogsInWindow = true;
-          teacherBaseSum += Number(tDayLog[q.id].score) || 0;
-          teacherBonusSum += Number(tDayLog[q.id].bonusScore) || 0;
-        }
-      }
-    });
-  });
+  accumulateSide(enabledParentQs, parentLogs, rec.parentScores, rec.parentBonusScores, true);
+  accumulateSide(enabledTeacherQs, teacherLogs, rec.teacherScores, rec.teacherBonusScores, false);
 
-  // If daily period logs exist in this exact date window, use the exact sum from logs:
-  if (hasAnyDailyLogsInWindow) {
-    const totalParentPoints = parentBaseSum + parentBonusSum;
-    const totalTeacherPoints = teacherBaseSum + teacherBonusSum;
-    const bonusPoints = parentBonusSum + teacherBonusSum;
-    const totalScore = totalParentPoints + totalTeacherPoints;
-    const maxTotalScore = Math.max(1, maxParentPoints + maxTeacherPoints);
-    const percentage = Math.round((totalScore / maxTotalScore) * 100);
+  if (hasAnyLogsInWindow) {
+    const totalParentPoints = round2(parentBaseSum + parentBonusSum);
+    const totalTeacherPoints = round2(teacherBaseSum + teacherBonusSum);
+    const bonusPoints = round2(parentBonusSum + teacherBonusSum);
+    const totalScore = round2(totalParentPoints + totalTeacherPoints);
+    const maxTotalScore = round2(Math.max(1, maxParentPoints + maxTeacherPoints));
+    const percentage = Math.min(100, Math.max(0, Math.round((totalScore / maxTotalScore) * 100)));
     return {
       parentPoints: totalParentPoints,
       teacherPoints: totalTeacherPoints,
@@ -1387,12 +1548,12 @@ export function computeStudentPeriodMarksBetweenDates(
   const cumTotal = rec.totalScore || 0;
   const cumMaxTotal = rec.maxTotalScore || 1;
 
-  const deltaParent = Math.max(0, cumParent - (fallbackPrevSnap?.parentPoints || 0));
-  const deltaTeacher = Math.max(0, cumTeacher - (fallbackPrevSnap?.teacherPoints || 0));
-  const deltaBonus = Math.max(0, cumBonus - (fallbackPrevSnap?.bonusPoints || 0));
-  const deltaTotal = Math.max(0, cumTotal - (fallbackPrevSnap?.totalScore || 0));
-  const deltaMaxTotal = Math.max(1, cumMaxTotal - (fallbackPrevSnap?.maxTotalScore || 0));
-  const pct = Math.round((deltaTotal / deltaMaxTotal) * 100);
+  const deltaParent = round2(Math.max(0, cumParent - (fallbackPrevSnap?.parentPoints || 0)));
+  const deltaTeacher = round2(Math.max(0, cumTeacher - (fallbackPrevSnap?.teacherPoints || 0)));
+  const deltaBonus = round2(Math.max(0, cumBonus - (fallbackPrevSnap?.bonusPoints || 0)));
+  const deltaTotal = round2(Math.max(0, cumTotal - (fallbackPrevSnap?.totalScore || 0)));
+  const deltaMaxTotal = round2(Math.max(1, cumMaxTotal - (fallbackPrevSnap?.maxTotalScore || 0)));
+  const pct = Math.min(100, Math.max(0, Math.round((deltaTotal / deltaMaxTotal) * 100)));
 
   return {
     parentPoints: deltaParent,

@@ -53,6 +53,7 @@ import {
   computeTarbiyahQuestionMaxPoints,
   evaluateTarbiyahPortalVisibility,
   evaluateTarbiyahResultPublished,
+  recalculateStudentTarbiyahRecord,
   TarbiyahNamazDetailRecord,
 } from "../types";
 import {
@@ -163,6 +164,7 @@ interface TarbiyahCyclePayload extends Partial<TarbiyahCycle> {
     evaluatedCount: number;
     highestScore: number;
     averagePercentage: number;
+    fairMaxScore?: number;
   };
 }
 
@@ -486,28 +488,49 @@ function buildStudentPayloadFromRaw(
       if (visEval.status === "hidden") return null;
 
       const rawRec = tc.records?.[cls]?.[studentObj.id] || null;
+      const recalcOwnRec = rawRec
+        ? recalculateStudentTarbiyahRecord(rawRec, tc.questions || [], tc)
+        : null;
       const lockEval = evaluateParentEntryLockStatus(tc, cls, studentObj.id, today);
       const pubEval = evaluateTarbiyahResultPublished(tc);
       const isPublished = pubEval.isPublished;
-      const hasSubmitted = Boolean(rawRec?.parentVerified);
+      const hasSubmitted = Boolean(recalcOwnRec?.parentVerified);
       if (!isPublished && visEval.status !== "visible" && visEval.status !== "upcoming" && !hasSubmitted) return null;
 
-      const scrubbedRec = rawRec
-        ? scrubRecordForParentView(tc, rawRec)
+      const scrubbedRec = recalcOwnRec
+        ? scrubRecordForParentView(tc, recalcOwnRec)
         : null;
 
-      // Compute classStats safely without leaking private student identities
+      // Compute classStats strictly from recalculated & scrubbed peer records
+      // so unpublished teacher marks NEVER leak and comparisons are apples-to-apples.
       const allClsRecs = Object.values(tc.records?.[cls] || {}).filter(Boolean);
-      const parentSubmittedCount = allClsRecs.filter((r) => r.parentVerified).length;
-      const highestScore = allClsRecs.reduce(
+      const scrubbedPeers = allClsRecs
+        .map((r) => scrubRecordForParentView(tc, recalculateStudentTarbiyahRecord(r, tc.questions || [], tc)))
+        .filter((r): r is StudentTarbiyahRecord => Boolean(r));
+      const evaluatedPeers = scrubbedPeers.filter(
+        (r) => r.parentVerified || r.totalScore > 0 || (isPublished && pubEval.showTeacherMarks && Boolean(r.teacherEvaluatedAt))
+      );
+      const fairClsMax = evaluatedPeers.reduce(
+        (max, r) => Math.max(max, Number(r.maxTotalScore || 0)),
+        0
+      );
+      const highestScore = evaluatedPeers.reduce(
         (max, r) => Math.max(max, Number(r.totalScore || 0)),
         0
       );
       const averagePercentage =
-        allClsRecs.length > 0
-          ? Math.round(
-              allClsRecs.reduce((sum, r) => sum + Number(r.percentage || 0), 0) /
-                allClsRecs.length
+        evaluatedPeers.length > 0 && fairClsMax > 0
+          ? Math.min(
+              100,
+              Math.max(
+                0,
+                Math.round(
+                  evaluatedPeers.reduce(
+                    (sum, r) => sum + Math.min(100, Math.round((Number(r.totalScore || 0) / fairClsMax) * 100)),
+                    0
+                  ) / evaluatedPeers.length
+                )
+              )
             )
           : 0;
 
@@ -523,10 +546,13 @@ function buildStudentPayloadFromRaw(
         portalVisibilityStatus:
           visEval.status === "ended" ? "archived" : visEval.status,
         classStats: {
-          totalStudents: allClsRecs.length,
-          evaluatedCount: parentSubmittedCount,
-          highestScore,
+          totalStudents: allStudents.filter(
+            (s) => s && s.isActive !== false && normalizeHubClass(s.classLevel) === cls
+          ).length || allClsRecs.length,
+          evaluatedCount: evaluatedPeers.length,
+          highestScore: Number(highestScore.toFixed(2)),
           averagePercentage,
+          fairMaxScore: Number(fairClsMax.toFixed(2)),
         },
       };
     })
@@ -2876,7 +2902,7 @@ export default function ParentPortal({
                           <p className="text-xs text-slate-500 tabular-nums mt-0.5">
                             {cyHidePoints
                               ? `ഫലം പ്രസിദ്ധീകരിച്ചു ✓${r?.rank && cyPubEval.showRank ? ` · റാങ്ക് #${r.rank}` : ""}`
-                              : `സ്കോർ: ${r?.totalScore ?? 0} / ${r?.maxTotalScore ?? 0} (${r?.percentage ?? 0}%)${
+                              : `സ്കോർ: ${r?.totalScore ?? 0} / ${r?.maxTotalScore ?? 0} (സമർപ്പിച്ച ദി. ${r?.percentage ?? 0}%)${
                                   r?.rank && cyPubEval.showRank ? ` · റാങ്ക് #${r.rank}` : ""
                                 }`}
                           </p>
@@ -4380,7 +4406,7 @@ export default function ParentPortal({
                         </span>
                       ) : (
                         <span className="font-mono font-bold text-emerald-700 tabular-nums shrink-0">
-                          {item.score + item.bonusEarned} / {item.max + (item.bonusEarned > 0 ? item.bonusEarned : 0)} pt
+                          {Number((item.score + item.bonusEarned).toFixed(2))} / {Number((item.max + (item.bonusMax || 0)).toFixed(2))} pt
                         </span>
                       )}
                     </div>

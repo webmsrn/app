@@ -1,4 +1,12 @@
-import { Student, parseDobParts } from "../types";
+import {
+  Student,
+  StudentTarbiyahRecord,
+  TarbiyahCycle,
+  TarbiyahQuestion,
+  computeTarbiyahQuestionMaxPoints,
+  parseDobParts,
+  recalculateStudentTarbiyahRecord,
+} from "../types";
 import { dispatchHubSyncEvent } from "./centralHubSync";
 
 export type MeeladRuleMode = "class_and_dob" | "class_only" | "dob_only" | "manual";
@@ -954,7 +962,7 @@ export function computeTarbiyahTeamStandings(
     string,
     Record<
       string,
-      {
+      Partial<StudentTarbiyahRecord> & {
         totalScore: number;
         maxTotalScore: number;
         parentVerified?: boolean;
@@ -963,8 +971,11 @@ export function computeTarbiyahTeamStandings(
     >
   >,
   teams: MadrasaTeam[],
-  separateGenderTeams = getStoredTeamSpiritConfig().separateGenderTeams
+  separateGenderTeams = getStoredTeamSpiritConfig().separateGenderTeams,
+  questions?: TarbiyahQuestion[] | null,
+  cycle?: Partial<TarbiyahCycle> | null
 ): TeamStandingRow[] {
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
   const activeTeams = getActiveTeamsForScoreboard(teams, separateGenderTeams);
   const studentMap = new Map<string, Student>();
   workspaceStudents.forEach((s) => studentMap.set(s.id, s));
@@ -984,24 +995,70 @@ export function computeTarbiyahTeamStandings(
     });
   });
 
+  // Count all active students belonging to each team (not only those with a record row)
+  workspaceStudents.forEach((st) => {
+    if (!st || st.isActive === false) return;
+    const team = findTeamForStudent(st, activeTeams);
+    if (!team) return;
+    const entry = bucket.get(team.id);
+    if (entry) entry.studentCount++;
+  });
+
+  const canRecalc = Array.isArray(questions) && questions.length > 0;
+  const evaluatedRows: Array<{
+    teamId: string;
+    totalScore: number;
+    maxTotalScore: number;
+  }> = [];
+
   Object.values(tarbiyahRecords || {}).forEach((clsMap) => {
-    Object.entries(clsMap || {}).forEach(([studentId, rec]) => {
+    Object.entries(clsMap || {}).forEach(([studentId, rawRec]) => {
       const st = studentMap.get(studentId);
+      if (!st || st.isActive === false) return;
       const team = findTeamForStudent(st, activeTeams);
-      if (!team) return;
-      const entry = bucket.get(team.id);
-      if (!entry) return;
-      entry.studentCount++;
+      if (!team || !rawRec) return;
+      const rec = canRecalc
+        ? recalculateStudentTarbiyahRecord(rawRec as StudentTarbiyahRecord, questions!, cycle)
+        : rawRec;
       if (
         rec &&
         rec.maxTotalScore > 0 &&
         (rec.parentVerified || rec.teacherEvaluatedAt || rec.totalScore > 0)
       ) {
-        entry.evaluatedCount++;
-        entry.totalPoints += rec.totalScore || 0;
-        entry.maxPoints += rec.maxTotalScore || 0;
+        evaluatedRows.push({
+          teamId: team.id,
+          totalScore: Number(rec.totalScore) || 0,
+          maxTotalScore: Number(rec.maxTotalScore) || 0,
+        });
       }
     });
+  });
+
+  // Fair cycle-wide denominator per evaluated student (seeded with cycle base max so
+  // partial/zero-bonus rows cannot shrink the denominator below the cycle's enabled questions).
+  const baseTeamMax = canRecalc
+    ? round2(
+        questions!
+          .filter((q) => q && q.enabled !== false)
+          .reduce((sum, q) => {
+            const base = computeTarbiyahQuestionMaxPoints(q);
+            const bonus =
+              q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0
+                ? Number(q.bonusConfig.points)
+                : 0;
+            const mult = q.target === "both" ? 2 : 1;
+            return sum + (base + bonus) * mult;
+          }, 0)
+      )
+    : 0;
+  const fairTeamMax = evaluatedRows.reduce((max, r) => Math.max(max, r.maxTotalScore), baseTeamMax);
+
+  evaluatedRows.forEach((row) => {
+    const entry = bucket.get(row.teamId);
+    if (!entry) return;
+    entry.evaluatedCount++;
+    entry.totalPoints = round2(entry.totalPoints + row.totalScore);
+    entry.maxPoints = round2(entry.maxPoints + (fairTeamMax > 0 ? fairTeamMax : row.maxTotalScore));
   });
 
   return Array.from(bucket.values())
@@ -1009,7 +1066,7 @@ export function computeTarbiyahTeamStandings(
       ...entry,
       averagePercent:
         entry.maxPoints > 0
-          ? Math.round((entry.totalPoints / entry.maxPoints) * 1000) / 10
+          ? Math.min(100, Math.round((entry.totalPoints / entry.maxPoints) * 1000) / 10)
           : 0,
     }))
     .sort((a, b) => b.averagePercent - a.averagePercent || b.totalPoints - a.totalPoints);

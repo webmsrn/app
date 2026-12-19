@@ -34,6 +34,7 @@ export interface VictoryClassStats {
   evaluatedCount: number;
   highestScore: number;
   averagePercentage: number;
+  fairMaxScore?: number;
 }
 
 export interface VictoryMissedItem {
@@ -291,10 +292,15 @@ export function computeTarbiyahVictoryInsights(params: {
     let bonusEarned = 0;
     Object.entries(entries).forEach(([qId, entry]) => {
       const q = questionById.get(qId);
-      const baseEarned = Number(entry?.score ?? 0);
-      const bEarned = Number(entry?.bonusScore ?? 0);
-      const baseMax = q ? computeQuestionBaseMaxPoints(q) : Math.max(0, baseEarned);
-      const bonusMax = q ? computeQuestionBonusMaxPoints(q) : bEarned > 0 ? bEarned : 0;
+      if (!q && parentQuestions.length > 0) return;
+      const baseEarned = Math.max(0, Number(entry?.score ?? 0));
+      const bEarned = q
+        ? computeQuestionBonusMaxPoints(q) > 0
+          ? Math.min(computeQuestionBonusMaxPoints(q), Math.max(0, Number(entry?.bonusScore ?? 0)))
+          : 0
+        : Math.max(0, Number(entry?.bonusScore ?? 0));
+      const baseMax = q ? computeQuestionBaseMaxPoints(q) : baseEarned;
+      const bonusMax = q ? computeQuestionBonusMaxPoints(q) : bEarned;
       earned += baseEarned + bEarned;
       bonusEarned += bEarned;
       max += baseMax + bonusMax;
@@ -310,18 +316,32 @@ export function computeTarbiyahVictoryInsights(params: {
     };
   });
 
+  // Track question IDs already summed via periodLogs so non-periodic flat scores never double-count
+  const loggedTermQuestionIds = new Set<string>();
+  Object.entries(parentLogs).forEach(([, qMap]) => {
+    Object.keys(qMap || {}).forEach((qId) => {
+      const q = questionById.get(qId);
+      if (q && !isPeriodicBucket(getQuestionCadenceBucket(q))) {
+        loggedTermQuestionIds.add(qId);
+      }
+    });
+  });
+
   // Determine cumulative XP and bonus count across all submitted periods + non-periodic term scores
   let totalXp = periodSummaries.reduce((sum, p) => sum + p.earned, 0);
   let totalBonusEarned = periodSummaries.reduce((sum, p) => sum + p.bonusEarned, 0);
 
+  const accountedFlatTermQids = new Set<string>();
   parentQuestions.forEach((q) => {
-    if (!isPeriodicBucket(getQuestionCadenceBucket(q))) {
+    if (!isPeriodicBucket(getQuestionCadenceBucket(q)) && !loggedTermQuestionIds.has(q.id)) {
       const base = record?.parentScores?.[q.id];
-      const bonus = record?.parentBonusScores?.[q.id];
+      const bonusMax = computeQuestionBonusMaxPoints(q);
+      const bonus = bonusMax > 0 ? Math.min(bonusMax, Math.max(0, Number(record?.parentBonusScores?.[q.id] || 0))) : 0;
       if (typeof base === "number") {
-        totalXp += base;
+        totalXp += Math.max(0, base);
+        accountedFlatTermQids.add(q.id);
       }
-      if (typeof bonus === "number" && bonus > 0) {
+      if (bonus > 0) {
         totalXp += bonus;
         totalBonusEarned += bonus;
       }
@@ -332,23 +352,38 @@ export function computeTarbiyahVictoryInsights(params: {
     totalXp = record.totalParentPoints;
   }
 
-  // If the receipt snapshot is for a period not yet present in periodLogs, include it cleanly
+  // If the receipt snapshot is for a period not yet present in periodLogs, include only uncounted items cleanly
   if (lastReceipt && lastReceipt.items.length > 0) {
     const snapKey = lastReceipt.periodKey || todayYmd;
     const existsInLogs = periodSummaries.some((p) => p.periodKey === snapKey);
-    if (!existsInLogs && !lastReceipt.earnedPoints && lastReceipt.maxPoints > 0) {
-      // zero score valid entry
-    }
     if (!existsInLogs) {
-      totalXp += lastReceipt.earnedPoints;
-      const snapBonus = lastReceipt.items.reduce((s, i) => s + Number(i.bonusEarned || 0), 0);
-      totalBonusEarned += snapBonus;
+      let extraReceiptXp = 0;
+      let extraReceiptBonus = 0;
+      lastReceipt.items.forEach((it) => {
+        if (it.questionId && (loggedTermQuestionIds.has(it.questionId) || accountedFlatTermQids.has(it.questionId))) {
+          return;
+        }
+        const q = it.questionId ? questionById.get(it.questionId) : undefined;
+        if (it.questionId && !q && parentQuestions.length > 0) {
+          return;
+        }
+        const bonusMax = q ? computeQuestionBonusMaxPoints(q) : undefined;
+        const s = Math.max(0, Number(it.score || 0));
+        const rawB = Math.max(0, Number(it.bonusEarned || 0));
+        const b = bonusMax !== undefined ? (bonusMax > 0 ? Math.min(bonusMax, rawB) : 0) : rawB;
+        extraReceiptXp += s + b;
+        extraReceiptBonus += b;
+      });
+      totalXp += extraReceiptXp;
+      totalBonusEarned += extraReceiptBonus;
       if (isYmd(snapKey) && !dailyYmds.includes(snapKey) && !skippedDatesSet.has(snapKey)) {
         dailyYmds.push(snapKey);
         dailyYmds.sort();
       }
     }
   }
+  totalXp = round1(totalXp);
+  totalBonusEarned = round1(totalBonusEarned);
 
   // Determine the focal latest entry to showcase
   let entryLabelMl = "ഇന്നത്തെ ദിനം";
@@ -367,17 +402,15 @@ export function computeTarbiyahVictoryInsights(params: {
 
     lastReceipt.items.forEach((it, idx) => {
       const q = it.questionId ? questionById.get(it.questionId) : undefined;
+      if (it.questionId && !q && parentQuestions.length > 0) return;
       const baseMax = q ? computeQuestionBaseMaxPoints(q) : Math.max(0, Number(it.max || 0));
-      const bonusMax =
-        typeof it.bonusMax === "number"
-          ? it.bonusMax
-          : q
-          ? computeQuestionBonusMaxPoints(q)
-          : it.bonusEarned > 0
-          ? it.bonusEarned
-          : 0;
-      const score = Number(it.score || 0);
-      const bEarned = Number(it.bonusEarned || 0);
+      const bonusMax = q
+        ? computeQuestionBonusMaxPoints(q)
+        : typeof it.bonusMax === "number"
+        ? Math.max(0, it.bonusMax)
+        : Math.max(0, Number(it.bonusEarned || 0));
+      const score = Math.max(0, Number(it.score || 0));
+      const bEarned = bonusMax > 0 ? Math.min(bonusMax, Math.max(0, Number(it.bonusEarned || 0))) : 0;
       const qMax = baseMax + bonusMax;
       const qEarned = score + bEarned;
       calcEarned += qEarned;
@@ -418,10 +451,11 @@ export function computeTarbiyahVictoryInsights(params: {
     const entries = parentLogs[chosen.periodKey] || {};
     Object.entries(entries).forEach(([qId, entry]) => {
       const q = questionById.get(qId);
-      const score = Number(entry?.score ?? 0);
-      const bEarned = Number(entry?.bonusScore ?? 0);
-      const baseMax = q ? computeQuestionBaseMaxPoints(q) : Math.max(0, score);
-      const bonusMax = q ? computeQuestionBonusMaxPoints(q) : bEarned > 0 ? bEarned : 0;
+      if (!q && parentQuestions.length > 0) return;
+      const score = Math.max(0, Number(entry?.score ?? 0));
+      const bonusMax = q ? computeQuestionBonusMaxPoints(q) : Math.max(0, Number(entry?.bonusScore ?? 0));
+      const bEarned = bonusMax > 0 ? Math.min(bonusMax, Math.max(0, Number(entry?.bonusScore ?? 0))) : 0;
+      const baseMax = q ? computeQuestionBaseMaxPoints(q) : score;
       const baseGap = round1(Math.max(0, baseMax - score));
       const bonusGap = round1(Math.max(0, bonusMax - bEarned));
       const totalGap = round1(baseGap + bonusGap);
@@ -442,11 +476,12 @@ export function computeTarbiyahVictoryInsights(params: {
     entryLabelMl = cycle.title || "തർബിയ്യത്ത് വിലയിരുത്തൽ";
     entryPeriodKey = "term";
     parentQuestions.forEach((q) => {
-      const base = record.parentScores?.[q.id];
-      const bonus = Number(record.parentBonusScores?.[q.id] ?? 0);
-      if (typeof base !== "number") return;
+      const rawBase = record.parentScores?.[q.id];
+      if (typeof rawBase !== "number") return;
+      const base = Math.max(0, rawBase);
       const baseMax = computeQuestionBaseMaxPoints(q);
       const bonusMax = computeQuestionBonusMaxPoints(q);
+      const bonus = bonusMax > 0 ? Math.min(bonusMax, Math.max(0, Number(record.parentBonusScores?.[q.id] ?? 0))) : 0;
       earnedPoints += base + bonus;
       bonusEarnedPoints += bonus;
       maxPoints += baseMax + bonusMax;
@@ -581,10 +616,13 @@ export function computeTarbiyahVictoryInsights(params: {
   const averagePct = Math.min(100, Math.max(0, Math.round(Number(classStats?.averagePercentage || 0))));
   const highestScore = Math.max(0, round1(Number(classStats?.highestScore || 0)));
   const studentCycleScore = round1(
-    Math.max(Number(record?.totalScore || 0), Number(record?.totalParentPoints || 0), totalXp > 0 ? earnedPoints : 0)
+    Math.max(Number(record?.totalScore || 0), Number(record?.totalParentPoints || 0), totalXp)
   );
+  const fairMaxScore = Number(classStats?.fairMaxScore || 0);
   const studentCyclePct =
-    typeof record?.percentage === "number" && record.percentage > 0
+    fairMaxScore > 0
+      ? Math.min(100, Math.max(0, Math.round((studentCycleScore / fairMaxScore) * 100)))
+      : typeof record?.percentage === "number" && record.percentage > 0
       ? Math.min(100, Math.round(record.percentage))
       : percentage;
   const hasPeerBenchmark = Boolean(classStats && evaluatedCount >= 2 && (averagePct > 0 || highestScore > 0));

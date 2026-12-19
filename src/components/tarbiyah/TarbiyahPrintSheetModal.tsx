@@ -72,15 +72,19 @@ export default function TarbiyahPrintSheetModal({
     year: "numeric",
   });
 
-  const cycleTotalScore = standings.reduce((acc, r) => acc + r.tarbiyahScore, 0);
-  const cycleTotalMax = standings.reduce((acc, r) => acc + r.tarbiyahMaxScore, 0);
+  const evaluatedStandings = standings.filter(
+    (r) => r.parentVerified || r.teacherEvaluated || r.tarbiyahScore > 0
+  );
+  const cycleTotalScore = evaluatedStandings.reduce((acc, r) => acc + r.tarbiyahScore, 0);
+  const cycleTotalMax = evaluatedStandings.reduce((acc, r) => acc + r.tarbiyahMaxScore, 0);
   const cycleAvgPct =
-    cycleTotalMax > 0 ? Math.round((cycleTotalScore / cycleTotalMax) * 100) : 0;
+    cycleTotalMax > 0 ? Math.min(100, Math.round((cycleTotalScore / cycleTotalMax) * 100)) : 0;
 
-  const masterTotalScore = masterRows.reduce((acc, r) => acc + r.totalScore, 0);
-  const masterTotalMax = masterRows.reduce((acc, r) => acc + r.maxScore, 0);
+  const participatedMasterRows = masterRows.filter((r) => r.termsParticipated > 0);
+  const masterTotalScore = participatedMasterRows.reduce((acc, r) => acc + r.totalScore, 0);
+  const masterTotalMax = participatedMasterRows.reduce((acc, r) => acc + r.maxScore, 0);
   const masterAvgPct =
-    masterTotalMax > 0 ? Math.round((masterTotalScore / masterTotalMax) * 100) : 0;
+    masterTotalMax > 0 ? Math.min(100, Math.round((masterTotalScore / masterTotalMax) * 100)) : 0;
 
   const cellPadCls = compactRows ? "px-2 py-1" : "px-2.5 py-1.5";
 

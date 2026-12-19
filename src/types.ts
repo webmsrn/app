@@ -2342,6 +2342,7 @@ export function recalculateStudentTarbiyahRecord(
   questions: TarbiyahQuestion[],
   cycle?: Partial<TarbiyahCycle> | null
 ): StudentTarbiyahRecord {
+  const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
   const enabledTeacherQs = questions.filter(isTarbiyahTeacherQuestion);
   const enabledParentQs = questions.filter(isTarbiyahParentQuestion);
   const qBonus = (q: TarbiyahQuestion) =>
@@ -2381,25 +2382,37 @@ export function recalculateStudentTarbiyahRecord(
       Object.entries(teacherLogs).forEach(([pk, qMap]) => {
         if (doesInlinePeriodKeyMatchBucket(bucket, pk) && qMap?.[q.id]) {
           loggedAllCount++;
-          sumBase += Number(qMap[q.id].score) || 0;
-          sumBon += Number(qMap[q.id].bonusScore) || 0;
-          if (!isSlotSkipped(bucket, pk)) nonSkippedCount++;
+          if (isSlotSkipped(bucket, pk)) return;
+          nonSkippedCount++;
+          sumBase += Math.max(0, Number(qMap[q.id].score) || 0);
+          if (qBonusMax > 0) {
+            sumBon += Math.min(qBonusMax, Math.max(0, Number(qMap[q.id].bonusScore) || 0));
+          }
         }
       });
       if (loggedAllCount > 0) {
-        tScores[q.id] = sumBase;
-        if (qBonusMax > 0 || sumBon > 0) tBonus[q.id] = sumBon;
+        tScores[q.id] = round2(sumBase);
+        if (qBonusMax > 0) tBonus[q.id] = round2(sumBon);
+        else delete tBonus[q.id];
+      } else if (qBonusMax === 0) {
+        delete tBonus[q.id];
       }
       const effPeriods = Math.max(1, nonSkippedCount);
       maxTeacherPoints += qBaseMax * effPeriods + qBonusMax * effPeriods;
-      const earnedB = loggedAllCount > 0 ? sumBase : Number(tScores[q.id]) || 0;
-      const earnedBon = loggedAllCount > 0 ? sumBon : Number(tBonus[q.id]) || 0;
+      const earnedB = loggedAllCount > 0 ? sumBase : Math.max(0, Number(tScores[q.id]) || 0);
+      const earnedBon =
+        qBonusMax > 0
+          ? loggedAllCount > 0
+            ? sumBon
+            : Math.min(qBonusMax, Math.max(0, Number(tBonus[q.id]) || 0))
+          : 0;
       totalTeacherPoints += earnedB + earnedBon;
       teacherBonusSum += earnedBon;
     } else {
+      if (qBonusMax === 0) delete tBonus[q.id];
       maxTeacherPoints += qBaseMax + qBonusMax;
-      const earnedB = typeof tScores[q.id] === "number" ? Number(tScores[q.id]) || 0 : 0;
-      const earnedBon = Number(tBonus[q.id]) || 0;
+      const earnedB = typeof tScores[q.id] === "number" ? Math.max(0, Number(tScores[q.id]) || 0) : 0;
+      const earnedBon = qBonusMax > 0 ? Math.min(qBonusMax, Math.max(0, Number(tBonus[q.id]) || 0)) : 0;
       totalTeacherPoints += earnedB + earnedBon;
       teacherBonusSum += earnedBon;
     }
@@ -2422,45 +2435,64 @@ export function recalculateStudentTarbiyahRecord(
       Object.entries(parentLogs).forEach(([pk, qMap]) => {
         if (doesInlinePeriodKeyMatchBucket(bucket, pk) && qMap?.[q.id]) {
           loggedAllCount++;
-          sumBase += Number(qMap[q.id].score) || 0;
-          sumBon += Number(qMap[q.id].bonusScore) || 0;
-          if (!isSlotSkipped(bucket, pk)) nonSkippedCount++;
+          if (isSlotSkipped(bucket, pk)) return;
+          nonSkippedCount++;
+          sumBase += Math.max(0, Number(qMap[q.id].score) || 0);
+          if (qBonusMax > 0) {
+            sumBon += Math.min(qBonusMax, Math.max(0, Number(qMap[q.id].bonusScore) || 0));
+          }
         }
       });
       if (loggedAllCount > 0) {
-        pScores[q.id] = sumBase;
-        if (qBonusMax > 0 || sumBon > 0) pBonus[q.id] = sumBon;
+        pScores[q.id] = round2(sumBase);
+        if (qBonusMax > 0) pBonus[q.id] = round2(sumBon);
+        else delete pBonus[q.id];
+      } else if (qBonusMax === 0) {
+        delete pBonus[q.id];
       }
       const effPeriods = Math.max(1, nonSkippedCount);
       maxParentPoints += qBaseMax * effPeriods + qBonusMax * effPeriods;
-      const earnedB = loggedAllCount > 0 ? sumBase : Number(pScores[q.id]) || 0;
-      const earnedBon = loggedAllCount > 0 ? sumBon : Number(pBonus[q.id]) || 0;
+      const earnedB = loggedAllCount > 0 ? sumBase : Math.max(0, Number(pScores[q.id]) || 0);
+      const earnedBon =
+        qBonusMax > 0
+          ? loggedAllCount > 0
+            ? sumBon
+            : Math.min(qBonusMax, Math.max(0, Number(pBonus[q.id]) || 0))
+          : 0;
       totalParentPoints += earnedB + earnedBon;
       parentBonusSum += earnedBon;
     } else {
+      if (qBonusMax === 0) delete pBonus[q.id];
       maxParentPoints += qBaseMax + qBonusMax;
-      const earnedB = typeof pScores[q.id] === "number" ? Number(pScores[q.id]) || 0 : 0;
-      const earnedBon = Number(pBonus[q.id]) || 0;
+      const earnedB = typeof pScores[q.id] === "number" ? Math.max(0, Number(pScores[q.id]) || 0) : 0;
+      const earnedBon = qBonusMax > 0 ? Math.min(qBonusMax, Math.max(0, Number(pBonus[q.id]) || 0)) : 0;
       totalParentPoints += earnedB + earnedBon;
       parentBonusSum += earnedBon;
     }
   });
 
-  const bonusPointsTotal = teacherBonusSum + parentBonusSum;
-  const maxTotalScore = maxTeacherPoints + maxParentPoints;
-  const totalScore = totalTeacherPoints + totalParentPoints;
-  const percentage = maxTotalScore > 0 ? Math.round((totalScore / maxTotalScore) * 100) : 0;
+  const roundedParent = round2(totalParentPoints);
+  const roundedMaxParent = round2(maxParentPoints);
+  const roundedTeacher = round2(totalTeacherPoints);
+  const roundedMaxTeacher = round2(maxTeacherPoints);
+  const bonusPointsTotal = round2(teacherBonusSum + parentBonusSum);
+  const maxTotalScore = round2(roundedMaxTeacher + roundedMaxParent);
+  const totalScore = round2(roundedTeacher + roundedParent);
+  const percentage =
+    maxTotalScore > 0
+      ? Math.min(100, Math.max(0, Math.round((totalScore / maxTotalScore) * 100)))
+      : 0;
 
   return {
     ...rec,
     parentScores: pScores,
-    ...(Object.keys(pBonus).length > 0 ? { parentBonusScores: pBonus } : {}),
+    parentBonusScores: pBonus,
     teacherScores: tScores,
-    ...(Object.keys(tBonus).length > 0 ? { teacherBonusScores: tBonus } : {}),
-    totalParentPoints,
-    maxParentPoints,
-    totalTeacherPoints,
-    maxTeacherPoints,
+    teacherBonusScores: tBonus,
+    totalParentPoints: roundedParent,
+    maxParentPoints: roundedMaxParent,
+    totalTeacherPoints: roundedTeacher,
+    maxTeacherPoints: roundedMaxTeacher,
     bonusPointsTotal,
     totalScore,
     maxTotalScore,

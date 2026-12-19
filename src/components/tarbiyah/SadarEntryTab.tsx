@@ -720,14 +720,14 @@ export default function SadarEntryTab({
                             {rec?.totalScore || 0}/{rec?.maxTotalScore || 0}
                           </span>
                         </span>
-                        <span className="text-[10px] font-mono text-slate-500">{rec?.percentage || 0}%</span>
+                        <span className="text-[10px] font-mono text-slate-500">സമർപ്പിച്ച ദി. {rec?.percentage || 0}%</span>
                       </div>
                     ) : (
                       <div className="text-right tabular-nums">
                         <div className="text-sm font-black font-mono text-emerald-600 dark:text-emerald-400">
                           {rec?.totalScore || 0}/{rec?.maxTotalScore || 0}
                         </div>
-                        <div className="text-[11px] font-mono text-slate-500">{rec?.percentage || 0}%</div>
+                        <div className="text-[11px] font-mono text-slate-500">സമർപ്പിച്ച ദി. {rec?.percentage || 0}%</div>
                       </div>
                     )}
                     {isExpanded ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}

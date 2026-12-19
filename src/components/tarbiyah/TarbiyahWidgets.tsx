@@ -878,11 +878,13 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     wasCheckboxClick: boolean = false
   ) => {
     let sum = 0;
-    Object.values(stMap).forEach((st) => {
-      if (st === "jamaath") sum += Number(fardPts.jamaath) || 0;
-      else if (st === "adaa") sum += Number(fardPts.adaa) || 0;
-      else if (st === "qaza") sum += Number(fardPts.qaza) || 0;
-      else sum += Number(fardPts.missed) || 0;
+    const validWaqtIds = new Set(["subh", "dhuhr", "asr", "maghrib", "isha"]);
+    Object.entries(stMap).forEach(([wId, st]) => {
+      if (!validWaqtIds.has(wId) || !st) return;
+      if (st === "jamaath") sum += Math.max(0, Number(fardPts.jamaath) || 0);
+      else if (st === "adaa") sum += Math.max(0, Number(fardPts.adaa) || 0);
+      else if (st === "qaza") sum += Math.max(0, Number(fardPts.qaza) || 0);
+      else sum += Math.max(0, Number(fardPts.missed) || 0);
     });
     if (isRawatib) {
       if (isSimpleSunnath) {
@@ -892,8 +894,10 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
           }
         });
       } else {
-        Object.values(rwMap).forEach((checked) => {
-          if (checked) sum += rawPt;
+        const enabledRawatibIds = new Set<string>();
+        prayers.forEach((p) => p.rawatib.forEach((rw) => enabledRawatibIds.add(rw.id)));
+        Object.entries(rwMap).forEach(([rwId, checked]) => {
+          if (checked && enabledRawatibIds.has(rwId)) sum += rawPt;
         });
       }
       extraItems.forEach((item) => {
