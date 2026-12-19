@@ -279,6 +279,7 @@ interface TarbiyahRankRow {
   totalScore: number;
   maxTotalScore: number;
   percentage: number;
+  rank?: number;
   parentDone: boolean;
   teacherDone: boolean;
   record?: StudentTarbiyahRecord;
@@ -362,6 +363,7 @@ export function UsthadTarbiyahReportSheet({
                   prevPct = item.percentage;
                   prevTotal = item.totalScore;
                 }
+                const displayRank = typeof item.rank === "number" && item.rank > 0 ? item.rank : lastRank;
                 return (
               <tr
                 key={item.student.id}
@@ -369,7 +371,7 @@ export function UsthadTarbiyahReportSheet({
                 className="border-b border-slate-300 print:animate-none animate-stagger-item hover:bg-slate-50/70 transition-colors"
               >
                 <td className="p-2 border border-slate-300 text-center font-mono font-black tabular-nums">
-                  #{lastRank}
+                  #{displayRank}
                 </td>
                 <td className="p-2 border border-slate-300">
                   <div className="font-extrabold text-slate-900">{item.student.name}</div>

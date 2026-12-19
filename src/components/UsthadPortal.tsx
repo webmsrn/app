@@ -56,6 +56,7 @@ import {
   computeTarbiyahQuestionMaxPoints,
   isClassApplicableToTarbiyahCycle,
   evaluateTarbiyahResultPublished,
+  TarbiyahNamazDetailRecord,
 } from "../types";
 import {
   ClassDivisionEntry,
@@ -174,10 +175,12 @@ function extractTeacherDraftForCycle(
   scores: Record<string, Record<string, number>>;
   bonus: Record<string, Record<string, boolean>>;
   checklist: Record<string, Record<string, string[]>>;
+  namaz: Record<string, Record<string, TarbiyahNamazDetailRecord>>;
 } {
   const scores: Record<string, Record<string, number>> = {};
   const bonus: Record<string, Record<string, boolean>> = {};
   const checklist: Record<string, Record<string, string[]>> = {};
+  const namaz: Record<string, Record<string, TarbiyahNamazDetailRecord>> = {};
   const qs = Array.isArray(questions) && questions.length > 0 ? questions : DEFAULT_TARBIYAH_QUESTIONS;
   const tQs = qs.filter(isTarbiyahTeacherQuestion);
   const evalMs = targetDateYmd ? ymdToMiddayIstMs(targetDateYmd) : Date.now();
@@ -187,6 +190,7 @@ function extractTeacherDraftForCycle(
     const stuScores: Record<string, number> = {};
     const stuBonus: Record<string, boolean> = {};
     const stuChecklist: Record<string, string[]> = {};
+    const stuNamaz: Record<string, TarbiyahNamazDetailRecord> = {};
 
     tQs.forEach((q) => {
       const bucket = getQuestionCadenceBucket(q);
@@ -201,6 +205,9 @@ function extractTeacherDraftForCycle(
           if (Array.isArray(periodEntry.selectedChecklist)) {
             stuChecklist[q.id] = periodEntry.selectedChecklist;
           }
+          if (periodEntry.namazDetail) {
+            stuNamaz[q.id] = periodEntry.namazDetail;
+          }
         }
       } else {
         if (typeof rec.teacherScores?.[q.id] === "number") {
@@ -212,15 +219,19 @@ function extractTeacherDraftForCycle(
         if (Array.isArray(rec.teacherChecklistSelections?.[q.id])) {
           stuChecklist[q.id] = rec.teacherChecklistSelections[q.id];
         }
+        if (rec.teacherNamazDetails?.[q.id]) {
+          stuNamaz[q.id] = rec.teacherNamazDetails[q.id];
+        }
       }
     });
 
     if (Object.keys(stuScores).length > 0) scores[sid] = stuScores;
     if (Object.keys(stuBonus).length > 0) bonus[sid] = stuBonus;
     if (Object.keys(stuChecklist).length > 0) checklist[sid] = stuChecklist;
+    if (Object.keys(stuNamaz).length > 0) namaz[sid] = stuNamaz;
   });
 
-  return { scores, bonus, checklist };
+  return { scores, bonus, checklist, namaz };
 }
 
 function isUsthadBeforeStartTimestamp(val?: string | null, nowMs: number = Date.now()): boolean {
@@ -445,6 +456,9 @@ export default function UsthadPortal({
   >({});
   const [tarbiyahChecklistDraftMap, setTarbiyahChecklistDraftMap] = useState<
     Record<string, Record<string, string[]>>
+  >({});
+  const [tarbiyahNamazDraftMap, setTarbiyahNamazDraftMap] = useState<
+    Record<string, Record<string, TarbiyahNamazDetailRecord>>
   >({});
   const [expandedTarbiyahStudentId, setExpandedTarbiyahStudentId] = useState<string | null>(null);
   const [hasUnsavedTarbiyah, setHasUnsavedTarbiyah] = useState<boolean>(false);
@@ -697,6 +711,7 @@ export default function UsthadPortal({
         setTarbiyahDraftMap(extracted.scores);
         setTarbiyahBonusDraftMap(extracted.bonus);
         setTarbiyahChecklistDraftMap(extracted.checklist);
+        setTarbiyahNamazDraftMap(extracted.namaz);
         setHasUnsavedTarbiyah(false);
       }
     },
@@ -1405,13 +1420,21 @@ export default function UsthadPortal({
 
   const tarbiyahAnalytics = useMemo(() => {
     const clsRecords = activeTarbiyahCycle?.records?.[assignedClass] || {};
-    const maxTeacherPts = teacherQuestions.reduce(
-      (s, q) => s + computeTarbiyahQuestionMaxPoints(q),
-      0
+    const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
+    const getQuestionBonusMax = (q: TarbiyahQuestion) =>
+      q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0;
+
+    const maxTeacherPts = round2(
+      teacherQuestions.reduce(
+        (s, q) => s + computeTarbiyahQuestionMaxPoints(q) + getQuestionBonusMax(q),
+        0
+      )
     );
-    const maxParentPts = parentQuestions.reduce(
-      (s, q) => s + computeTarbiyahQuestionMaxPoints(q),
-      0
+    const maxParentPts = round2(
+      parentQuestions.reduce(
+        (s, q) => s + computeTarbiyahQuestionMaxPoints(q) + getQuestionBonusMax(q),
+        0
+      )
     );
     const checkpoints = activeTarbiyahCycle?.publishHistory || [];
     const hasCheckpoints = checkpoints.length > 0;
@@ -1423,8 +1446,12 @@ export default function UsthadPortal({
       const tScores = tarbiyahDraftMap[st.id] || {};
       const tBonusFlags = tarbiyahBonusDraftMap[st.id] || {};
       const tChecklist = tarbiyahChecklistDraftMap[st.id] || {};
+      const tNamaz = tarbiyahNamazDraftMap[st.id] || {};
       const hasDraftOverride = Boolean(
-        tarbiyahDraftMap[st.id] || tarbiyahBonusDraftMap[st.id] || tarbiyahChecklistDraftMap[st.id]
+        tarbiyahDraftMap[st.id] ||
+          tarbiyahBonusDraftMap[st.id] ||
+          tarbiyahChecklistDraftMap[st.id] ||
+          tarbiyahNamazDraftMap[st.id]
       );
 
       const previewMerged = hasDraftOverride
@@ -1435,6 +1462,7 @@ export default function UsthadPortal({
             periodBaseScores: tScores,
             periodBonusChecked: tBonusFlags,
             periodChecklistSelections: tChecklist,
+            periodNamazDetails: tNamaz,
             studentMeta: {
               studentId: st.id,
               studentName: st.name || "",
@@ -1450,20 +1478,22 @@ export default function UsthadPortal({
           })
         : rec;
 
-      const teacherPts = previewMerged?.totalTeacherPoints ?? 0;
+      const teacherPts = round2(previewMerged?.totalTeacherPoints ?? 0);
       const parentScores = rec?.parentScores || {};
       const parentBasePts: number =
         parentQuestions.length > 0
-          ? parentQuestions.reduce((sum, q) => sum + (Number(parentScores[q.id]) || 0), 0)
-          : Object.values(parentScores).reduce<number>((sum, v) => sum + (Number(v) || 0), 0);
-      const parentBonusPts = parentQuestions.reduce(
-        (sum, q) => sum + (Number(rec?.parentBonusScores?.[q.id]) || 0),
-        0
-      );
-      const parentPts =
+          ? parentQuestions.reduce((sum, q) => sum + Math.max(0, Number(parentScores[q.id]) || 0), 0)
+          : Object.values(parentScores).reduce<number>((sum, v) => sum + Math.max(0, Number(v) || 0), 0);
+      const parentBonusPts = parentQuestions.reduce((sum, q) => {
+        const bMax = getQuestionBonusMax(q);
+        if (bMax <= 0) return sum;
+        return sum + Math.min(bMax, Math.max(0, Number(rec?.parentBonusScores?.[q.id]) || 0));
+      }, 0);
+      const parentPts = round2(
         typeof rec?.totalParentPoints === "number"
-          ? rec.totalParentPoints
-          : parentBasePts + (Object.keys(parentScores).length > 0 ? parentBonusPts : 0);
+          ? Math.max(0, rec.totalParentPoints)
+          : parentBasePts + (Object.keys(parentScores).length > 0 ? parentBonusPts : 0)
+      );
 
       const usthadPendEval = evaluateSideActivePeriodCompletion(
         teacherQuestions,
@@ -1516,15 +1546,16 @@ export default function UsthadPortal({
           ? parentPendEval.isDone
           : Boolean(rec?.parentVerified);
 
-      const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
-      const maxTeacherActual =
+      const maxTeacherActual = round2(
         previewMerged && previewMerged.maxTeacherPoints > 0
           ? previewMerged.maxTeacherPoints
-          : maxTeacherPts;
-      const maxParentActual =
+          : maxTeacherPts
+      );
+      const maxParentActual = round2(
         rec && rec.maxParentPoints > 0
           ? rec.maxParentPoints
-          : maxParentPts;
+          : maxParentPts
+      );
       const maxTotal = round2(maxTeacherActual + maxParentActual);
       const totalScore = round2(teacherPts + parentPts);
       const percentage =
@@ -1543,9 +1574,12 @@ export default function UsthadPortal({
         previewRecord: previewMerged,
         teacherPts,
         parentPts,
+        maxTeacherActual,
+        maxParentActual,
         totalScore,
         maxTotalScore: maxTotal,
         percentage,
+        rank: 0,
         savedTeacherDone,
         teacherDone,
         parentDone,
@@ -1556,17 +1590,58 @@ export default function UsthadPortal({
       };
     });
 
+    const fairTeacherMax = rows.reduce((m, r) => Math.max(m, r.maxTeacherActual), maxTeacherPts);
+    const fairParentMax = rows.reduce((m, r) => Math.max(m, r.maxParentActual), maxParentPts);
+    const fairClassTotalMax = round2(Math.max(1, fairTeacherMax + fairParentMax));
+
     const pendingUsthad = rows.filter((r) => !r.teacherDone);
     const pendingParents = rows.filter((r) => !r.parentDone);
     const bothCompleted = rows.filter((r) => r.teacherDone && r.parentDone);
-    const rankedRows = [...rows].sort((a, b) => {
-      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
-      return b.percentage - a.percentage;
+    const rankedRows = rows
+      .map((r) => {
+        const fairPct =
+          fairClassTotalMax > 0
+            ? Math.min(100, Math.max(0, Math.round((r.totalScore / fairClassTotalMax) * 100)))
+            : 0;
+        const fairBreakdown = computeStudentPublishBreakdown(
+          checkpoints,
+          assignedClass,
+          r.student.id,
+          r.totalScore,
+          fairClassTotalMax
+        );
+        return {
+          ...r,
+          maxTotalScore: fairClassTotalMax,
+          percentage: fairPct,
+          previousPublishedScore: fairBreakdown.previousScore,
+          newSinceLastPublish: fairBreakdown.latestDeltaScore,
+        };
+      })
+      .sort((a, b) => {
+        if (b.percentage !== a.percentage) return b.percentage - a.percentage;
+        if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+        return String(a.student.name || "").localeCompare(String(b.student.name || ""));
+      });
+
+    let currentRank = 1;
+    rankedRows.forEach((item, idx) => {
+      if (
+        idx > 0 &&
+        (item.percentage < rankedRows[idx - 1].percentage ||
+          item.totalScore < rankedRows[idx - 1].totalScore)
+      ) {
+        currentRank = idx + 1;
+      }
+      item.rank = currentRank;
     });
 
     return {
       maxTeacherPts,
       maxParentPts,
+      fairTeacherMax,
+      fairParentMax,
+      fairClassTotalMax,
       hasCheckpoints,
       rows,
       entrySortedRows: rows,
@@ -1587,6 +1662,7 @@ export default function UsthadPortal({
     tarbiyahDraftMap,
     tarbiyahBonusDraftMap,
     tarbiyahChecklistDraftMap,
+    tarbiyahNamazDraftMap,
     loggedInUsthad?.name,
     effectiveTeacherEvalMs,
     teacherEvalOptions,
@@ -1609,6 +1685,7 @@ export default function UsthadPortal({
       setTarbiyahDraftMap(extracted.scores);
       setTarbiyahBonusDraftMap(extracted.bonus);
       setTarbiyahChecklistDraftMap(extracted.checklist);
+      setTarbiyahNamazDraftMap(extracted.namaz);
       setHasUnsavedTarbiyah(false);
     },
     [assignedClass, assignedDiv]
@@ -1890,8 +1967,44 @@ export default function UsthadPortal({
     const targetCycleId = activeTarbiyahCycle?.id;
     if (!targetCycleId) return;
 
+    const hasNonDailyTeacherQ = teacherQuestions.some(
+      (q) => getQuestionCadenceBucket(q) !== "daily"
+    );
+    const hasDailyTeacherQ = teacherQuestions.some(
+      (q) => getQuestionCadenceBucket(q) === "daily"
+    );
+    if (isSelectedDateHoliday && hasDailyTeacherQ && !hasNonDailyTeacherQ) {
+      showToast(
+        "ഈ തീയതി അവധി ദിനമാണ് — ദിവസേനയുള്ള ചോദ്യങ്ങൾക്ക് മാർക്ക് സേവ് ചെയ്യാനാവില്ല.",
+        "error"
+      );
+      return;
+    }
+
+    const dailyTeacherQIds = new Set(
+      teacherQuestions
+        .filter((q) => getQuestionCadenceBucket(q) === "daily")
+        .map((q) => q.id)
+    );
+    let skippedHolidayDailyCount = 0;
+    const stripHolidayDailyKeys = <T,>(obj: Record<string, T>): Record<string, T> => {
+      if (!isSelectedDateHoliday || dailyTeacherQIds.size === 0) return obj;
+      const entries = Object.entries(obj);
+      const filtered = entries.filter(([qId]) => {
+        if (dailyTeacherQIds.has(qId)) {
+          skippedHolidayDailyCount++;
+          return false;
+        }
+        return true;
+      });
+      return Object.fromEntries(filtered);
+    };
+
     const maxTeacherPts = teacherQuestions.reduce(
-      (acc, q) => acc + computeTarbiyahQuestionMaxPoints(q),
+      (acc, q) =>
+        acc +
+        computeTarbiyahQuestionMaxPoints(q) +
+        (q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0),
       0
     );
     const recordsPatch: Record<string, StudentTarbiyahRecord> = {};
@@ -1900,12 +2013,17 @@ export default function UsthadPortal({
 
     scopedStudents.forEach((st) => {
       const prev: StudentTarbiyahRecord = existingRecs[st.id] || ({} as StudentTarbiyahRecord);
-      const tScores: Record<string, number> = tarbiyahDraftMap[st.id] || {};
-      const tBonusFlags: Record<string, boolean> = tarbiyahBonusDraftMap[st.id] || {};
-      const tChecklist: Record<string, string[]> = tarbiyahChecklistDraftMap[st.id] || {};
-      const hasDraftChange = Boolean(
-        tarbiyahDraftMap[st.id] || tarbiyahBonusDraftMap[st.id] || tarbiyahChecklistDraftMap[st.id]
+      const tScores: Record<string, number> = stripHolidayDailyKeys(tarbiyahDraftMap[st.id] || {});
+      const tBonusFlags: Record<string, boolean> = stripHolidayDailyKeys(tarbiyahBonusDraftMap[st.id] || {});
+      const tChecklist: Record<string, string[]> = stripHolidayDailyKeys(tarbiyahChecklistDraftMap[st.id] || {});
+      const tNamaz: Record<string, TarbiyahNamazDetailRecord> = stripHolidayDailyKeys(
+        tarbiyahNamazDraftMap[st.id] || {}
       );
+      const hasDraftChange =
+        Object.keys(tScores).length > 0 ||
+        Object.keys(tBonusFlags).length > 0 ||
+        Object.keys(tChecklist).length > 0 ||
+        Object.keys(tNamaz).length > 0;
 
       const merged = mergeSidePeriodSubmission({
         questions: allTarbiyahQuestions,
@@ -1914,6 +2032,7 @@ export default function UsthadPortal({
         periodBaseScores: tScores,
         periodBonusChecked: tBonusFlags,
         periodChecklistSelections: tChecklist,
+        periodNamazDetails: tNamaz,
         studentMeta: {
           studentId: st.id,
           studentName: st.name || "",
@@ -1970,6 +2089,12 @@ export default function UsthadPortal({
         maxTeacherPoints: Math.max(maxTeacherPts, merged.maxTeacherPoints || 0),
       };
     });
+
+    if (isSelectedDateHoliday && skippedHolidayDailyCount > 0) {
+      showToast(
+        "അവധി ദിനമായതിനാൽ ദിവസേനയുള്ള ചോദ്യങ്ങൾ ഒഴിവാക്കി, മറ്റുള്ളവ മാത്രം സേവ് ചെയ്യുന്നു."
+      );
+    }
 
     // Update UI optimistically
     setPortalState((prev) => {
@@ -3686,6 +3811,18 @@ export default function UsthadPortal({
                               {
                                 widgetKey: `${st.id}_${q.id}`,
                                 selectedChecklist: tarbiyahChecklistDraftMap[st.id]?.[q.id],
+                                initialNamazDetail: tarbiyahNamazDraftMap[st.id]?.[q.id],
+                                onNamazDetailChange: (detail) => {
+                                  if (qDisabled) return;
+                                  setHasUnsavedTarbiyah(true);
+                                  setTarbiyahNamazDraftMap((prev) => ({
+                                    ...prev,
+                                    [st.id]: {
+                                      ...(prev[st.id] || {}),
+                                      [q.id]: detail,
+                                    },
+                                  }));
+                                },
                                 onChecklistChange: (keys, totalScore) => {
                                   if (qDisabled) return;
                                   setHasUnsavedTarbiyah(true);
@@ -3752,11 +3889,11 @@ export default function UsthadPortal({
                             <p className="text-xs text-slate-500 tabular-nums">
                               ഉസ്താദ്:{" "}
                               <strong className="text-emerald-700">
-                                {row.teacherPts}/{tarbiyahAnalytics.maxTeacherPts}
+                                {row.teacherPts}/{row.maxTeacherActual}
                               </strong>
                               {" · "}രക്ഷിതാവ്:{" "}
                               <strong className="text-indigo-700">
-                                {row.parentPts}/{row.record?.maxParentPoints && row.record.maxParentPoints > 0 ? row.record.maxParentPoints : tarbiyahAnalytics.maxParentPts}
+                                {row.parentPts}/{row.maxParentActual}
                               </strong>
                               {" · "}
                               <strong
@@ -4133,21 +4270,23 @@ export default function UsthadPortal({
 
                 {tarbiyahAnalytics.rankedRows.length > 0 && (
                   <div className="print:hidden grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {tarbiyahAnalytics.rankedRows.slice(0, 3).map((item, idx) => (
+                    {tarbiyahAnalytics.rankedRows.slice(0, 3).map((item) => (
                       <div
                         key={item.student.id}
                         className={`bg-white border rounded-2xl p-4 text-center space-y-1 ${
-                          idx === 0 ? "border-amber-400" : "border-slate-200"
+                          item.rank === 1 ? "border-amber-400" : "border-slate-200"
                         }`}
                       >
                         <div className="inline-flex items-center justify-center gap-1 text-xs font-extrabold text-amber-700">
                           <Trophy className="w-4 h-4" />
                           <span>
-                            {idx === 0
+                            {item.rank === 1
                               ? "1st · ബെസ്റ്റ് സ്റ്റുഡന്റ്"
-                              : idx === 1
+                              : item.rank === 2
                               ? "2nd സ്ഥാനം"
-                              : "3rd സ്ഥാനം"}
+                              : item.rank === 3
+                              ? "3rd സ്ഥാനം"
+                              : `${item.rank}th സ്ഥാനം`}
                           </span>
                         </div>
                         <p className="text-sm font-extrabold text-slate-900 truncate">
