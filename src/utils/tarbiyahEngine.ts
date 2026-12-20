@@ -27,6 +27,7 @@ import { calculateStudentOverallResult, getLocalMadrasaResults } from "./resultU
 import {
   TarbiyahAvailabilityEvalOptions,
   evaluateSideActivePeriodCompletion,
+  getQuestionCadenceBucket,
   hasPendingQuestionsInActivePeriod,
 } from "./tarbiyahCadence";
 import { formatUsthadAssignmentsSummary, getUsthadAssignedCohorts } from "./centralHubSync";
@@ -590,7 +591,8 @@ export function computeClassProgressMatrix(
   cycle: TarbiyahCycle,
   students: Student[],
   evalMs: number = Date.now(),
-  evalOptions?: TarbiyahAvailabilityEvalOptions
+  evalOptions?: TarbiyahAvailabilityEvalOptions,
+  cadenceScope: "all" | "daily_only" = "all"
 ): ClassDivisionProgressRow[] {
   const active = (students || []).filter(
     (s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel)
@@ -606,7 +608,17 @@ export function computeClassProgressMatrix(
     else groups.set(key, { classLevel: cls, division: div, students: [st] });
   });
 
-  const qs = cycle.questions || [];
+  const allQs = cycle.questions || [];
+  const isDailyOnly = cadenceScope === "daily_only";
+  const qs = isDailyOnly
+    ? allQs.filter((q) => q && q.enabled !== false && getQuestionCadenceBucket(q) === "daily")
+    : allQs;
+  const targetYmd = evalOptions?.targetPeriodKeyOverride;
+  const isHolidaySkipped = Boolean(
+    isDailyOnly &&
+      targetYmd &&
+      cycle.cadenceSchedules?.daily?.skippedDates?.includes(targetYmd)
+  );
   const rows: ClassDivisionProgressRow[] = [];
 
   groups.forEach((grp, key) => {
@@ -617,15 +629,26 @@ export function computeClassProgressMatrix(
     let bothCompletedCount = 0;
 
     grp.students.forEach((st) => {
+      if (isDailyOnly && (qs.length === 0 || isHolidaySkipped)) {
+        return;
+      }
       const rec = cycle.records?.[grp.classLevel]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
       const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle, evalMs, evalOptions);
       const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle, evalMs, evalOptions);
-      const pDone = pEval.openQuestionCount > 0 ? pEval.isDone : hasTarbiyahParentCompleted(rec);
-      const tDone = tEval.openQuestionCount > 0 ? tEval.isDone : hasTarbiyahTeacherCompleted(rec, qs);
+      const pDone = isDailyOnly
+        ? pEval.openQuestionCount > 0 && pEval.isDone
+        : pEval.openQuestionCount > 0
+        ? pEval.isDone
+        : hasTarbiyahParentCompleted(rec);
+      const tDone = isDailyOnly
+        ? tEval.openQuestionCount > 0 && tEval.isDone
+        : tEval.openQuestionCount > 0
+        ? tEval.isDone
+        : hasTarbiyahTeacherCompleted(rec, qs);
       if (pDone) completedParentsCount++;
-      else pendingParents.push(st);
+      else if (!isDailyOnly || pEval.openQuestionCount > 0) pendingParents.push(st);
       if (tDone) completedUsthadsCount++;
-      else pendingUsthads.push(st);
+      else if (!isDailyOnly || tEval.openQuestionCount > 0) pendingUsthads.push(st);
       if (pDone && tDone) bothCompletedCount++;
     });
 
@@ -671,9 +694,20 @@ export function computeStaffEffortLeaderboard(
   students: Student[],
   usthads: CentralUsthad[],
   evalMs: number = Date.now(),
-  evalOptions?: TarbiyahAvailabilityEvalOptions
+  evalOptions?: TarbiyahAvailabilityEvalOptions,
+  cadenceScope: "all" | "daily_only" = "all"
 ): StaffEffortRow[] {
-  const qs = cycle.questions || [];
+  const allQs = cycle.questions || [];
+  const isDailyOnly = cadenceScope === "daily_only";
+  const qs = isDailyOnly
+    ? allQs.filter((q) => q && q.enabled !== false && getQuestionCadenceBucket(q) === "daily")
+    : allQs;
+  const targetYmd = evalOptions?.targetPeriodKeyOverride;
+  const isHolidaySkipped = Boolean(
+    isDailyOnly &&
+      targetYmd &&
+      cycle.cadenceSchedules?.daily?.skippedDates?.includes(targetYmd)
+  );
   const activeUsthads = (usthads || []).filter((u) => u && u.isActive !== false);
   const rows: StaffEffortRow[] = activeUsthads.map((u) => {
     const cohorts = getUsthadAssignedCohorts(u).map((c) => ({
@@ -694,14 +728,23 @@ export function computeStaffEffortLeaderboard(
     let evaluatedCount = 0;
     let parentVerifiedCount = 0;
     assignedStudents.forEach((st) => {
+      if (isDailyOnly && (qs.length === 0 || isHolidaySkipped)) {
+        return;
+      }
       const cls = normalizeTarbiyahClassName(st.classLevel);
-      const rec = cycle.records?.[cls]?.[st.id];
+      const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
       const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle, evalMs, evalOptions);
       const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle, evalMs, evalOptions);
-      const tDone = tEval.openQuestionCount > 0
+      const tDone = isDailyOnly
+        ? tEval.openQuestionCount > 0 && tEval.isDone
+        : tEval.openQuestionCount > 0
         ? tEval.isDone
         : hasTarbiyahTeacherCompleted(rec, qs) || hasTarbiyahTeacherProgress(rec, qs);
-      const pDone = pEval.openQuestionCount > 0 ? pEval.isDone : hasTarbiyahParentCompleted(rec);
+      const pDone = isDailyOnly
+        ? pEval.openQuestionCount > 0 && pEval.isDone
+        : pEval.openQuestionCount > 0
+        ? pEval.isDone
+        : hasTarbiyahParentCompleted(rec);
       if (tDone) evaluatedCount++;
       if (pDone) parentVerifiedCount++;
     });

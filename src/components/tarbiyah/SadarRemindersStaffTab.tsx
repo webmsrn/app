@@ -28,6 +28,7 @@ import {
   ALL_TARBIYAH_CADENCE_BUCKETS,
   TarbiyahAvailabilityEvalOptions,
   formatYmdWithWeekdayMl,
+  getQuestionCadenceBucket,
   hasPendingQuestionsInActivePeriod,
   isCustomIntervalBucket,
   resolveCycleTermDateBounds,
@@ -72,27 +73,43 @@ export default function SadarRemindersStaffTab({
     () => (isBackdatedDate ? ymdToMiddayIstMs(clampedDateYmd) : Date.now()),
     [isBackdatedDate, clampedDateYmd]
   );
-  const evalOptions = useMemo<TarbiyahAvailabilityEvalOptions | undefined>(
-    () =>
-      isBackdatedDate
-        ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: clampedDateYmd }
-        : undefined,
-    [isBackdatedDate, clampedDateYmd]
-  );
-
-  const matrix = useMemo(
-    () => computeClassProgressMatrix(cycle, students, evalMs, evalOptions),
-    [cycle, students, evalMs, evalOptions]
-  );
-  const staffRows = useMemo(
-    () => computeStaffEffortLeaderboard(cycle, students, usthads, evalMs, evalOptions),
-    [cycle, students, usthads, evalMs, evalOptions]
-  );
-
+  const [cadenceScope, setCadenceScope] = useState<"all" | "daily_only">("all");
+  const [groupListTarget, setGroupListTarget] = useState<"parent" | "usthad">("parent");
+  const [includeStudentNames, setIncludeStudentNames] = useState<boolean>(true);
   const [modalRow, setModalRow] = useState<ClassDivisionProgressRow | null>(null);
   const [modalSide, setModalSide] = useState<"parent" | "usthad">("parent");
   const [roleView, setRoleView] = useState<"all" | "usthad" | "parent">("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const hasDailyQuestions = useMemo(
+    () =>
+      (cycle.questions || []).some(
+        (q) => q && q.enabled !== false && getQuestionCadenceBucket(q) === "daily"
+      ),
+    [cycle.questions]
+  );
+  const isSelectedDateHoliday = Boolean(
+    cycle.cadenceSchedules?.daily?.skippedDates?.includes(clampedDateYmd)
+  );
+  const effectiveCadenceScope: "all" | "daily_only" =
+    cadenceScope === "daily_only" && hasDailyQuestions ? "daily_only" : "all";
+
+  const evalOptions = useMemo<TarbiyahAvailabilityEvalOptions>(
+    () =>
+      isBackdatedDate
+        ? { backdatedBypassTimeWindow: true, targetPeriodKeyOverride: clampedDateYmd }
+        : { targetPeriodKeyOverride: clampedDateYmd },
+    [isBackdatedDate, clampedDateYmd]
+  );
+
+  const matrix = useMemo(
+    () => computeClassProgressMatrix(cycle, students, evalMs, evalOptions, effectiveCadenceScope),
+    [cycle, students, evalMs, evalOptions, effectiveCadenceScope]
+  );
+  const staffRows = useMemo(
+    () => computeStaffEffortLeaderboard(cycle, students, usthads, evalMs, evalOptions, effectiveCadenceScope),
+    [cycle, students, usthads, evalMs, evalOptions, effectiveCadenceScope]
+  );
 
   const periodPendingSummary = useMemo(() => {
     const active = students.filter(
@@ -100,12 +117,21 @@ export default function SadarRemindersStaffTab({
     );
     const parent = { daily: 0, weekly: 0, custom: 0, term: 0 };
     const teacher = { daily: 0, weekly: 0, custom: 0, term: 0 };
+    if (effectiveCadenceScope === "daily_only" && isSelectedDateHoliday) {
+      return { parent, teacher };
+    }
+    const qsForSummary =
+      effectiveCadenceScope === "daily_only"
+        ? (cycle.questions || []).filter(
+            (q) => q && q.enabled !== false && getQuestionCadenceBucket(q) === "daily"
+          )
+        : cycle.questions;
     const customBuckets = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => isCustomIntervalBucket(b));
     active.forEach((st) => {
       const cls = normalizeTarbiyahClassName(st.classLevel);
       const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
       const pInfo = hasPendingQuestionsInActivePeriod(
-        cycle.questions,
+        qsForSummary,
         rec,
         "parent",
         cycle,
@@ -113,7 +139,7 @@ export default function SadarRemindersStaffTab({
         evalOptions
       );
       const tInfo = hasPendingQuestionsInActivePeriod(
-        cycle.questions,
+        qsForSummary,
         rec,
         "teacher",
         cycle,
@@ -130,7 +156,7 @@ export default function SadarRemindersStaffTab({
       if ((tInfo.pendingByCadence.term || 0) > 0) teacher.term++;
     });
     return { parent, teacher };
-  }, [cycle, students, evalMs, evalOptions]);
+  }, [cycle, students, evalMs, evalOptions, effectiveCadenceScope, isSelectedDateHoliday]);
 
   const totals = useMemo(() => {
     return matrix.reduce(
@@ -155,6 +181,13 @@ export default function SadarRemindersStaffTab({
 
   const resolvedInst = (madrasaId || cycle?.madrasaId || madrasaRegNo || madrasaName || "default").trim();
 
+  const dateContextLabel =
+    effectiveCadenceScope === "daily_only"
+      ? `${formatYmdWithWeekdayMl(clampedDateYmd)} (പ്രതിദിനം മാത്രം)`
+      : isBackdatedDate
+      ? `${formatYmdWithWeekdayMl(clampedDateYmd)} + ആഴ്ച/മാസ/ടേം`
+      : `${formatYmdWithWeekdayMl(clampedDateYmd)}`;
+
   const buildStudentParentMessage = (st: Student) => {
     const portalUrl = buildParentPortalUrl(resolvedInst, {
       studentId: st.id,
@@ -164,17 +197,74 @@ export default function SadarRemindersStaffTab({
       st,
       (cycle.parentPinSource || "dob") as StudentPinSourceType
     );
-    return `${madrasaName}\nപ്രിയ രക്ഷിതാവേ,\n${st.name} (${st.classLevel}) എന്ന വിദ്യാർത്ഥിയുടെ "${cycle.title}" തർബിയ്യത്ത് വിലയിരുത്തൽ പൂർത്തിയാക്കാനുണ്ട്.\nലിങ്ക്: ${portalUrl}${pinInfo.pin ? `\nPIN: ${pinInfo.pin}` : ""}`;
+    const dateLine =
+      effectiveCadenceScope === "daily_only" || isBackdatedDate
+        ? `\nതീയതി: ${dateContextLabel}`
+        : "";
+    return `${madrasaName}\nപ്രിയ രക്ഷിതാവേ,\n${st.name} (${st.classLevel}) എന്ന വിദ്യാർത്ഥിയുടെ "${cycle.title}" തർബിയ്യത്ത് വിലയിരുത്തൽ പൂർത്തിയാക്കാനുണ്ട്.${dateLine}\nലിങ്ക്: ${portalUrl}${pinInfo.pin ? `\nPIN: ${pinInfo.pin}` : ""}`;
   };
 
   const buildBroadcastMessage = (row: ClassDivisionProgressRow) => {
     const portalUrl = buildParentPortalUrl(resolvedInst, { tab: "tarbiyah" });
     const names = row.pendingParents
-      .slice(0, 25)
       .map((s, idx) => `${idx + 1}. ${s.name}`)
       .join("\n");
-    return `${madrasaName}\n${row.label} — തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ (${cycle.title})\nതാഴെ പറയുന്ന കുട്ടികളുടെ രക്ഷിതാക്കൾ ദയവായി തർബിയ്യത്ത് എൻട്രി പൂർത്തിയാക്കുക:\n${names}\nലിങ്ക്: ${portalUrl}`;
+    const dateLine =
+      effectiveCadenceScope === "daily_only" || isBackdatedDate
+        ? `\nതീയതി: ${dateContextLabel}`
+        : "";
+    return `*${madrasaName}*\n${row.label} — തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ (${cycle.title})${dateLine}\nതാഴെ പറയുന്ന കുട്ടികളുടെ രക്ഷിതാക്കൾ ദയവായി തർബിയ്യത്ത് എൻട്രി പൂർത്തിയാക്കുക (ബാക്കി: ${row.pendingParents.length}):\n${names}\nലിങ്ക്: ${portalUrl}`;
   };
+
+  const madrasaWideSummary = useMemo(() => {
+    const targetSide = groupListTarget;
+    const rowsWithPending = matrix.filter((r) =>
+      targetSide === "parent" ? r.pendingParents.length > 0 : r.pendingUsthads.length > 0
+    );
+    const totalPendingCount = rowsWithPending.reduce(
+      (sum, r) => sum + (targetSide === "parent" ? r.pendingParents.length : r.pendingUsthads.length),
+      0
+    );
+    const portalUrl = buildParentPortalUrl(resolvedInst, { tab: "tarbiyah" });
+    const headerTitle =
+      targetSide === "parent"
+        ? "തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ — രക്ഷിതാക്കൾ"
+        : "തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ — ഉസ്താദുമാർ";
+    const subLine =
+      targetSide === "parent"
+        ? "താഴെ പറയുന്ന കുട്ടികളുടെ രക്ഷിതാക്കൾ ദയവായി തർബിയ്യത്ത് എൻട്രി പൂർത്തിയാക്കുക:"
+        : "താഴെ പറയുന്ന ക്ലാസുകളിലെ ഉസ്താദുമാർ ദയവായി ബാക്കിയുള്ള മൂല്യനിർണ്ണയം പൂർത്തിയാക്കുക:";
+
+    const sections = rowsWithPending.map((row) => {
+      const list = targetSide === "parent" ? row.pendingParents : row.pendingUsthads;
+      if (!includeStudentNames) {
+        return `▪ *${row.label}* — ബാക്കി: ${list.length}`;
+      }
+      const lines = list.map((s, idx) => `${idx + 1}. ${s.name}`).join("\n");
+      return `*${row.label}* (ബാക്കി: ${list.length})\n${lines}`;
+    });
+
+    const body = sections.join("\n\n");
+    const linkFooter = targetSide === "parent" ? `\n\nലിങ്ക്: ${portalUrl}` : "";
+    const message =
+      rowsWithPending.length > 0
+        ? `*${madrasaName}*\n${headerTitle}\n${cycle.title}\nതീയതി: ${dateContextLabel}\nആകെ ബാക്കി: ${totalPendingCount} കുട്ടികൾ (${rowsWithPending.length} ക്ലാസുകൾ)\n\n${subLine}\n\n${body}${linkFooter}`
+        : "";
+
+    return {
+      rowsWithPending,
+      totalPendingCount,
+      message,
+    };
+  }, [
+    matrix,
+    groupListTarget,
+    includeStudentNames,
+    resolvedInst,
+    madrasaName,
+    cycle.title,
+    dateContextLabel,
+  ]);
 
   const copyText = (key: string, text: string) => {
     try {
@@ -245,12 +335,45 @@ export default function SadarRemindersStaffTab({
             </button>
           )}
         </div>
-        <p className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
-          {isBackdatedDate
-            ? `തിരഞ്ഞെടുത്ത തീയതി (${formatYmdWithWeekdayMl(clampedDateYmd)}) — മുൻ ദിവസത്തെ വിവരങ്ങൾ`
-            : `ഇന്നത്തെ തീയതി (${formatYmdWithWeekdayMl(clampedDateYmd)}) + നിലവിലെ ആഴ്ച/മാസ പിരീഡ്`}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {hasDailyQuestions && (
+            <div className={`inline-flex p-1 rounded-xl border ${themeDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
+              {[
+                { id: "daily_only", label: "പ്രതിദിനം മാത്രം" },
+                { id: "all", label: "എല്ലാ പിരീഡും" },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setCadenceScope(opt.id as "all" | "daily_only")}
+                  className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap transition ${
+                    cadenceScope === opt.id
+                      ? "bg-emerald-600 text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
+            {effectiveCadenceScope === "daily_only"
+              ? isSelectedDateHoliday
+                ? `${formatYmdWithWeekdayMl(clampedDateYmd)} — അവധി ദിനം (ഓർമ്മപ്പെടുത്തലുകൾ ഇല്ല)`
+                : `${formatYmdWithWeekdayMl(clampedDateYmd)} — ഈ ദിവസത്തെ (പ്രതിദിനം) വിവരങ്ങൾ മാത്രം`
+              : isBackdatedDate
+              ? `${formatYmdWithWeekdayMl(clampedDateYmd)} — പ്രതിദിനം + ആഴ്ച/മാസ/ടേം വിവരങ്ങൾ`
+              : `ഇന്ന് (${formatYmdWithWeekdayMl(clampedDateYmd)}) — പ്രതിദിനം + നിലവിലെ ആഴ്ച/മാസ/ടേം`}
+          </p>
+        </div>
       </div>
+
+      {effectiveCadenceScope === "daily_only" && isSelectedDateHoliday && (
+        <div className="p-3.5 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs font-bold text-amber-800 dark:text-amber-200">
+          തിരഞ്ഞെടുത്ത തീയതി ({formatYmdWithWeekdayMl(clampedDateYmd)}) അവധി ദിനമായി സ്കിപ്പ് ചെയ്തിരിക്കുന്നതിനാൽ ഈ ദിവസത്തെ പ്രതിദിന ഓർമ്മപ്പെടുത്തലുകൾ ഇല്ല. ആഴ്ച/മാസ വിവരങ്ങൾ കാണാൻ &ldquo;എല്ലാ പിരീഡും&rdquo; തിരഞ്ഞെടുക്കുക.
+        </div>
+      )}
 
       {/* Top Overview Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -292,22 +415,126 @@ export default function SadarRemindersStaffTab({
         </div>
 
         <div className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-          {roleView !== "parent" && (
-            <span>
-              ഉസ്താദ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.teacher.daily} · ആഴ്ചതോറും {periodPendingSummary.teacher.weekly}
-              {periodPendingSummary.teacher.custom > 0 ? ` · പ്രത്യേക ഇടവേള ${periodPendingSummary.teacher.custom}` : ""}
-              {` · ടേം ${periodPendingSummary.teacher.term}`}
-            </span>
-          )}
-          {roleView === "all" && <span className="mx-2 text-slate-400">|</span>}
-          {roleView !== "usthad" && (
-            <span>
-              രക്ഷിതാവ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.parent.daily} · ആഴ്ചതോറും {periodPendingSummary.parent.weekly}
-              {periodPendingSummary.parent.custom > 0 ? ` · പ്രത്യേക ഇടവേള ${periodPendingSummary.parent.custom}` : ""}
-              {` · ടേം ${periodPendingSummary.parent.term}`}
-            </span>
+          {effectiveCadenceScope === "daily_only" ? (
+            <>
+              {roleView !== "parent" && (
+                <span>ഉസ്താദ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.teacher.daily}</span>
+              )}
+              {roleView === "all" && <span className="mx-2 text-slate-400">|</span>}
+              {roleView !== "usthad" && (
+                <span>രക്ഷിതാവ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.parent.daily}</span>
+              )}
+            </>
+          ) : (
+            <>
+              {roleView !== "parent" && (
+                <span>
+                  ഉസ്താദ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.teacher.daily} · ആഴ്ചതോറും {periodPendingSummary.teacher.weekly}
+                  {periodPendingSummary.teacher.custom > 0 ? ` · പ്രത്യേക ഇടവേള ${periodPendingSummary.teacher.custom}` : ""}
+                  {` · ടേം ${periodPendingSummary.teacher.term}`}
+                </span>
+              )}
+              {roleView === "all" && <span className="mx-2 text-slate-400">|</span>}
+              {roleView !== "usthad" && (
+                <span>
+                  രക്ഷിതാവ് ബാക്കി · പ്രതിദിനം {periodPendingSummary.parent.daily} · ആഴ്ചതോറും {periodPendingSummary.parent.weekly}
+                  {periodPendingSummary.parent.custom > 0 ? ` · പ്രത്യേക ഇടവേള ${periodPendingSummary.parent.custom}` : ""}
+                  {` · ടേം ${periodPendingSummary.parent.term}`}
+                </span>
+              )}
+            </>
           )}
         </div>
+      </div>
+
+      {/* Madrasa-Wide General WhatsApp Group Reminder Card */}
+      <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCls}`}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <h3 className="text-base font-black">മദ്റസ പൊതു ഗ്രൂപ്പ് റിമൈൻഡർ</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              എല്ലാ ക്ലാസുകളും ഡിവിഷനുകളും തിരിച്ച് ഒരൊറ്റ WhatsApp മെസ്സേജിൽ കോപ്പി ചെയ്യുകയോ ഷെയർ ചെയ്യുകയോ ചെയ്യാം.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className={`inline-flex p-1 rounded-xl border ${themeDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
+              {[
+                { id: "parent", label: "രക്ഷിതാക്കൾ" },
+                { id: "usthad", label: "ഉസ്താദുമാർ" },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setGroupListTarget(opt.id as "parent" | "usthad")}
+                  className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap ${
+                    groupListTarget === opt.id
+                      ? "bg-emerald-600 text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer select-none px-2">
+              <input
+                type="checkbox"
+                checked={includeStudentNames}
+                onChange={(e) => setIncludeStudentNames(e.target.checked)}
+                className="w-4 h-4 accent-emerald-600 cursor-pointer"
+              />
+              <span>പേരുകൾ ഉൾപ്പെടുത്തുക</span>
+            </label>
+          </div>
+        </div>
+
+        {madrasaWideSummary.totalPendingCount === 0 ? (
+          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              {effectiveCadenceScope === "daily_only" && isSelectedDateHoliday
+                ? "അവധി ദിനമായതിനാൽ പ്രതിദിന റിമൈൻഡർ ലിസ്റ്റ് ഇല്ല."
+                : groupListTarget === "parent"
+                ? "എല്ലാ ക്ലാസുകളിലെയും രക്ഷിതാക്കൾ പൂർത്തിയാക്കി!"
+                : "എല്ലാ ക്ലാസുകളിലെയും ഉസ്താദുമാർ പൂർത്തിയാക്കി!"}
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+              ആകെ ബാക്കി:{" "}
+              <span className="font-mono font-black text-emerald-600 dark:text-emerald-400">
+                {madrasaWideSummary.totalPendingCount}
+              </span>{" "}
+              കുട്ടികൾ · {madrasaWideSummary.rowsWithPending.length} ക്ലാസ്/ഡിവിഷൻ
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => copyText("madrasa_wide_group", madrasaWideSummary.message)}
+                className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  themeDark ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {copiedId === "madrasa_wide_group" ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+                <span>{copiedId === "madrasa_wide_group" ? "കോപ്പി ചെയ്തു" : "ലിസ്റ്റ് കോപ്പി ചെയ്യുക"}</span>
+              </button>
+              <a
+                href={buildWaUrl(undefined, madrasaWideSummary.message)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>WhatsApp-ൽ ഷെയർ</span>
+              </a>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Class-Division Matrix */}
@@ -316,8 +543,12 @@ export default function SadarRemindersStaffTab({
           <div>
             <h3 className="text-base font-black">ക്ലാസ്സ് & ഡിവിഷൻ പുരോഗതി</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {isBackdatedDate
-                ? `${formatYmdWithWeekdayMl(clampedDateYmd)} തീയതിയിലെ ബാക്കിയുള്ള രക്ഷിതാക്കളെയും ഉസ്താദുമാരെയും കാണിക്കുന്നു (അവധി/സ്കിപ്പ് ഒഴികെ).`
+              {effectiveCadenceScope === "daily_only"
+                ? isSelectedDateHoliday
+                  ? `${formatYmdWithWeekdayMl(clampedDateYmd)} അവധി ദിനമായി അടയാളപ്പെടുത്തിയിരിക്കുന്നു.`
+                  : `${formatYmdWithWeekdayMl(clampedDateYmd)} തീയതിയിലെ പ്രതിദിന ചോദ്യങ്ങളിൽ ബാക്കിയുള്ളവരെ മാത്രം കാണിക്കുന്നു.`
+                : isBackdatedDate
+                ? `${formatYmdWithWeekdayMl(clampedDateYmd)} തീയതിയിലെ പ്രതിദിനവും ആഴ്ച/മാസ/ടേം വിവരങ്ങളും കാണിക്കുന്നു (അവധി/സ്കിപ്പ് ഒഴികെ).`
                 : "നിലവിലെ പിരീഡിൽ ബാക്കിയുള്ള രക്ഷിതാക്കൾക്കും ഉസ്താദുമാർക്കും 1-ടാപ്പിൽ ഓർമ്മപ്പെടുത്തൽ അയയ്ക്കാം (അവധി/സ്കിപ്പ് ഒഴികെ)."}
             </p>
           </div>
@@ -373,16 +604,28 @@ export default function SadarRemindersStaffTab({
                     </button>
                   )}
                   {roleView !== "usthad" && row.pendingParents.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => copyText(row.key, buildBroadcastMessage(row))}
-                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                        themeDark ? "border-slate-700 text-slate-200" : "border-slate-200 text-slate-700"
-                      }`}
-                    >
-                      {copiedId === row.key ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                      <span>{copiedId === row.key ? "കോപ്പി ചെയ്തു" : "ഗ്രൂപ്പ് മെസ്സേജ്"}</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => copyText(row.key, buildBroadcastMessage(row))}
+                        className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                          themeDark ? "border-slate-700 text-slate-200" : "border-slate-200 text-slate-700"
+                        }`}
+                      >
+                        {copiedId === row.key ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                        <span>{copiedId === row.key ? "കോപ്പി ചെയ്തു" : "ഗ്രൂപ്പ് മെസ്സേജ്"}</span>
+                      </button>
+                      <a
+                        href={buildWaUrl(undefined, buildBroadcastMessage(row))}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="WhatsApp ഗ്രൂപ്പിലേക്ക് ഷെയർ ചെയ്യുക"
+                        aria-label="WhatsApp ഗ്രൂപ്പിലേക്ക് ഷെയർ ചെയ്യുക"
+                        className="min-h-[44px] min-w-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center cursor-pointer transition"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                      </a>
+                    </>
                   )}
                 </div>
               </div>
@@ -405,7 +648,11 @@ export default function SadarRemindersStaffTab({
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {staffRows.map((u, idx) => {
-                const msg = `${madrasaName}\nപ്രിയ ${u.usthadName},\n"${cycle.title}" തർബിയ്യത്ത് എൻട്രിയിൽ ${u.totalAssigned - u.evaluatedCount} കുട്ടികൾ ബാക്കിയുണ്ട്. ദയവായി ഉടൻ പൂർത്തിയാക്കുക.`;
+                const dateLine =
+                  effectiveCadenceScope === "daily_only" || isBackdatedDate
+                    ? `\nതീയതി: ${dateContextLabel}`
+                    : "";
+                const msg = `${madrasaName}\nപ്രിയ ${u.usthadName},\n"${cycle.title}" തർബിയ്യത്ത് എൻട്രിയിൽ ${u.totalAssigned - u.evaluatedCount} കുട്ടികൾ ബാക്കിയുണ്ട്.${dateLine}\nദയവായി ഉടൻ പൂർത്തിയാക്കുക.`;
                 return (
                   <div key={u.usthadId} className="py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -419,7 +666,8 @@ export default function SadarRemindersStaffTab({
                         {u.classLabel} · ഉസ്താദ് {u.evaluatedCount}/{u.totalAssigned} ({u.completionPct}%) · രക്ഷിതാവ് {u.parentVerifiedCount}/{u.totalAssigned}
                       </div>
                     </div>
-                    {u.evaluatedCount < u.totalAssigned && (
+                    {!(effectiveCadenceScope === "daily_only" && isSelectedDateHoliday) &&
+                      u.evaluatedCount < u.totalAssigned && (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <a
                           href={buildWaUrl(u.phone, msg)}
