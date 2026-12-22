@@ -244,49 +244,57 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
         ? "പ്രതിദിന ഡിഫോൾട്ട് സമയം ബാധകമാകും. പ്രത്യേക തീയതി/സമയമോ പേരോ വേണമെങ്കിൽ മുകളിൽ ടിക്ക് ചെയ്യുക."
         : `${getCadenceLabelMl(cadenceBucket)} ഡിഫോൾട്ട് സമയക്രമം ബാധകമാകും. ഈ ചോദ്യത്തിന് മാത്രം പ്രത്യേക തീയതിയും സമയവും പേരും വേണമെങ്കിൽ മുകളിൽ ടിക്ക് ചെയ്യുക.`;
 
+  const formatRangeHint = (start?: string, end?: string) => {
+    if (start && end) return `${format12HourTime(start)} – ${format12HourTime(end)}`;
+    if (start) return format12HourTime(start);
+    return "";
+  };
+
   return (
-    <div className={`p-3 rounded-xl border space-y-2.5 ${boxCls}`}>
-      <label className="flex items-start sm:items-center justify-between gap-2 cursor-pointer">
-        <div className="flex items-center gap-2 text-xs font-bold">
-          <input
-            type="checkbox"
-            checked={value.enabled}
-            onChange={(e) => {
-              const next = e.target.checked;
-              onClearError?.();
-              if (next && cadenceBucket === "daily") {
-                onChange({
-                  ...value,
-                  enabled: true,
-                  parentDailyStartTime: value.parentDailyStartTime || defaultDailyTimes?.parentStart || "",
-                  parentDailyEndTime: value.parentDailyEndTime || defaultDailyTimes?.parentEnd || "",
-                  teacherDailyStartTime: value.teacherDailyStartTime || defaultDailyTimes?.teacherStart || "",
-                  teacherDailyEndTime: value.teacherDailyEndTime || defaultDailyTimes?.teacherEnd || "",
-                });
-              } else {
-                onChange({ ...value, enabled: next });
-              }
-            }}
-            className="w-4 h-4 accent-emerald-600 shrink-0"
-          />
-          <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>ഈ ചോദ്യത്തിന് മാത്രം പ്രത്യേക സമയം നൽകണോ? (ഓപ്ഷണൽ)</span>
+    <div className={`p-3 sm:p-3.5 rounded-xl border space-y-2.5 ${boxCls}`}>
+      <label className="flex items-start gap-2.5 min-h-[44px] cursor-pointer">
+        <input
+          type="checkbox"
+          checked={value.enabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            onClearError?.();
+            if (next && cadenceBucket === "daily") {
+              onChange({
+                ...value,
+                enabled: true,
+                parentDailyStartTime: value.parentDailyStartTime || defaultDailyTimes?.parentStart || "",
+                parentDailyEndTime: value.parentDailyEndTime || defaultDailyTimes?.parentEnd || "",
+                teacherDailyStartTime: value.teacherDailyStartTime || defaultDailyTimes?.teacherStart || "",
+                teacherDailyEndTime: value.teacherDailyEndTime || defaultDailyTimes?.teacherEnd || "",
+              });
+            } else {
+              onChange({ ...value, enabled: next });
+            }
+          }}
+          className="w-5 h-5 accent-emerald-600 shrink-0 mt-0.5"
+        />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold leading-snug">
+            <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>ഈ ചോദ്യത്തിന് മാത്രം പ്രത്യേക സമയം നൽകണോ? (ഓപ്ഷണൽ)</span>
+          </div>
+          <span className="block text-[11px] font-bold text-slate-500 dark:text-slate-400">
+            {value.enabled ? "പ്രത്യേക സമയം സജീവം" : "നിലവിൽ: ഡിഫോൾട്ട് ക്രമം"}
+          </span>
         </div>
-        <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0 whitespace-nowrap">
-          {value.enabled ? "പ്രത്യേക സമയം" : "ഡിഫോൾട്ട് ക്രമം"}
-        </span>
       </label>
 
       {!value.enabled ? (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-6">{cadenceDesc}</p>
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-7 leading-relaxed">{cadenceDesc}</p>
       ) : (
-        <div className="space-y-3 pt-1 border-t border-slate-200/80 dark:border-slate-800/80">
+        <div className="space-y-3 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
           {/* Sadar-only Custom Schedule Label */}
           <div className="space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-[11px] font-bold flex items-center gap-1.5">
+              <label className="text-xs font-bold flex flex-wrap items-center gap-1.5">
                 <span>പ്രത്യേക സമയത്തിന്റെ പേര് / ലേബൽ</span>
-                <span className="text-slate-500 dark:text-slate-400 font-semibold inline-flex items-center gap-1">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold inline-flex items-center gap-1">
                   <EyeOff className="w-3 h-3" />
                   <span>(സദറിന് മാത്രം)</span>
                 </span>
@@ -295,7 +303,7 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
                 <button
                   type="button"
                   onClick={() => patch({ labelMl: "" })}
-                  className="text-[10px] font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                  className="min-h-[36px] px-2 text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                 >
                   മായ്ക്കുക
                 </button>
@@ -306,18 +314,18 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
               value={value.labelMl}
               onChange={(e) => patch({ labelMl: e.target.value })}
               placeholder="ഉദാ: റമളാൻ സ്പെഷ്യൽ, അവധി ടാസ്ക്, ഘട്ടം 1"
-              className={`w-full min-h-[42px] px-3 rounded-xl border text-xs font-bold ${inputCls}`}
+              className={`w-full min-h-[44px] px-3 rounded-xl border text-base sm:text-xs font-bold ${inputCls}`}
             />
           </div>
 
           {/* Start & End Date-Time Window */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold">
-                പ്രത്യേക തീയതിയും സമയവും (Start Date & Time – End Date & Time)
+          <div className="space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-xs font-bold">
+                പ്രത്യേക തീയതിയും സമയവും
               </span>
               {target === "both" && (
-                <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
+                <label className="flex items-center gap-2 min-h-[40px] text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={value.useRoleSpecificDates}
@@ -338,7 +346,7 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
                             }),
                       });
                     }}
-                    className="w-3.5 h-3.5 accent-emerald-600"
+                    className="w-4 h-4 accent-emerald-600 shrink-0"
                   />
                   <span>രക്ഷിതാവിനും ഉസ്താദിനും വെവ്വേറെ നൽകുക</span>
                 </label>
@@ -356,9 +364,9 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
                       <button
                         type="button"
                         onClick={() => patch({ sharedStartAt: "" })}
-                        className="text-[10px] font-bold text-slate-500 hover:text-rose-600 inline-flex items-center gap-0.5 cursor-pointer"
+                        className="min-h-[32px] px-2 text-[11px] font-bold text-slate-500 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <RotateCcw className="w-2.5 h-2.5" />
+                        <RotateCcw className="w-3 h-3" />
                         <span>നീക്കുക</span>
                       </button>
                     )}
@@ -368,7 +376,7 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
                     value={value.sharedStartAt}
                     onChange={(e) => patch({ sharedStartAt: e.target.value })}
                     aria-label="ചോദ്യം തുടങ്ങുന്ന തീയതിയും സമയവും"
-                    className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                    className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
                   />
                 </div>
                 <div className="space-y-1">
@@ -380,9 +388,9 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
                       <button
                         type="button"
                         onClick={() => patch({ sharedEndAt: "" })}
-                        className="text-[10px] font-bold text-slate-500 hover:text-rose-600 inline-flex items-center gap-0.5 cursor-pointer"
+                        className="min-h-[32px] px-2 text-[11px] font-bold text-slate-500 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <RotateCcw className="w-2.5 h-2.5" />
+                        <RotateCcw className="w-3 h-3" />
                         <span>നീക്കുക</span>
                       </button>
                     )}
@@ -392,52 +400,72 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
                     value={value.sharedEndAt}
                     onChange={(e) => patch({ sharedEndAt: e.target.value })}
                     aria-label="ചോദ്യം അവസാനിക്കുന്ന തീയതിയും സമയവും"
-                    className={`w-full min-h-[42px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                    className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
                   />
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-400 block">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-2">
+                  <span className="text-xs font-black text-emerald-700 dark:text-emerald-400 block">
                     രക്ഷിതാവിന്റെ തീയതിയും സമയവും
                   </span>
-                  <div className="space-y-1.5">
-                    <input
-                      type="datetime-local"
-                      value={value.parentStartAt}
-                      onChange={(e) => patch({ parentStartAt: e.target.value })}
-                      aria-label="രക്ഷിതാവ് തുടങ്ങുന്ന തീയതിയും സമയവും"
-                      className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                    />
-                    <input
-                      type="datetime-local"
-                      value={value.parentEndAt}
-                      onChange={(e) => patch({ parentEndAt: e.target.value })}
-                      aria-label="രക്ഷിതാവ് അവസാനിക്കുന്ന തീയതിയും സമയവും"
-                      className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                    />
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        തുടക്കം (Start)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={value.parentStartAt}
+                        onChange={(e) => patch({ parentStartAt: e.target.value })}
+                        aria-label="രക്ഷിതാവ് തുടങ്ങുന്ന തീയതിയും സമയവും"
+                        className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        അവസാനം (End)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={value.parentEndAt}
+                        onChange={(e) => patch({ parentEndAt: e.target.value })}
+                        aria-label="രക്ഷിതാവ് അവസാനിക്കുന്ന തീയതിയും സമയവും"
+                        className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                      />
+                    </div>
                   </div>
                 </div>
-                <div className="space-y-1.5">
-                  <span className="text-[11px] font-black text-emerald-700 dark:text-emerald-400 block">
+                <div className="space-y-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70 dark:border-slate-800/70">
+                  <span className="text-xs font-black text-emerald-700 dark:text-emerald-400 block">
                     ഉസ്താദിന്റെ തീയതിയും സമയവും
                   </span>
-                  <div className="space-y-1.5">
-                    <input
-                      type="datetime-local"
-                      value={value.teacherStartAt}
-                      onChange={(e) => patch({ teacherStartAt: e.target.value })}
-                      aria-label="ഉസ്താദ് തുടങ്ങുന്ന തീയതിയും സമയവും"
-                      className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                    />
-                    <input
-                      type="datetime-local"
-                      value={value.teacherEndAt}
-                      onChange={(e) => patch({ teacherEndAt: e.target.value })}
-                      aria-label="ഉസ്താദ് അവസാനിക്കുന്ന തീയതിയും സമയവും"
-                      className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                    />
+                  <div className="space-y-2">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        തുടക്കം (Start)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={value.teacherStartAt}
+                        onChange={(e) => patch({ teacherStartAt: e.target.value })}
+                        aria-label="ഉസ്താദ് തുടങ്ങുന്ന തീയതിയും സമയവും"
+                        className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        അവസാനം (End)
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={value.teacherEndAt}
+                        onChange={(e) => patch({ teacherEndAt: e.target.value })}
+                        aria-label="ഉസ്താദ് അവസാനിക്കുന്ന തീയതിയും സമയവും"
+                        className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -446,64 +474,84 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
 
           {/* Daily Recurring Hours (Daily cadence only) */}
           {cadenceBucket === "daily" && (
-            <div className="space-y-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
-              <span className="text-[11px] font-bold block">
-                ദിവസേനയുള്ള ആവർത്തന സമയം (ഓപ്ഷണൽ · Start Time – End Time)
+            <div className="space-y-2.5 pt-2.5 border-t border-slate-200/80 dark:border-slate-800/80">
+              <span className="text-xs font-bold block">
+                ദിവസേനയുള്ള ആവർത്തന സമയം (ഓപ്ഷണൽ)
               </span>
-              <div className={`grid grid-cols-1 ${target === "both" ? "sm:grid-cols-2" : ""} gap-3`}>
+              <div className={`grid grid-cols-1 ${target === "both" ? "sm:grid-cols-2" : ""} gap-3.5`}>
                 {(target === "parent" || target === "both") && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-[11px] font-bold">രക്ഷിതാവിന്റെ സമയം</label>
-                      {defaultDailyTimes?.parentStart && defaultDailyTimes?.parentEnd && (
-                        <span className="text-[10px] text-slate-500 font-mono tabular-nums">
-                          ഡിഫോൾട്ട്: {format12HourTime(defaultDailyTimes.parentStart)}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <label className="text-xs font-bold">രക്ഷിതാവിന്റെ സമയം</label>
+                      {formatRangeHint(defaultDailyTimes?.parentStart, defaultDailyTimes?.parentEnd) && (
+                        <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          ഡിഫോൾട്ട്: {formatRangeHint(defaultDailyTimes?.parentStart, defaultDailyTimes?.parentEnd)}
                         </span>
                       )}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="time"
-                        value={value.parentDailyStartTime}
-                        onChange={(e) => patch({ parentDailyStartTime: e.target.value })}
-                        aria-label="രക്ഷിതാവിന്റെ ആരംഭ സമയം"
-                        className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                      />
-                      <input
-                        type="time"
-                        value={value.parentDailyEndTime}
-                        onChange={(e) => patch({ parentDailyEndTime: e.target.value })}
-                        aria-label="രക്ഷിതാവിന്റെ അവസാന സമയം"
-                        className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                      />
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          തുടക്കം
+                        </label>
+                        <input
+                          type="time"
+                          value={value.parentDailyStartTime}
+                          onChange={(e) => patch({ parentDailyStartTime: e.target.value })}
+                          aria-label="രക്ഷിതാവിന്റെ ആരംഭ സമയം"
+                          className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          അവസാനം
+                        </label>
+                        <input
+                          type="time"
+                          value={value.parentDailyEndTime}
+                          onChange={(e) => patch({ parentDailyEndTime: e.target.value })}
+                          aria-label="രക്ഷിതാവിന്റെ അവസാന സമയം"
+                          className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
                 {(target === "teacher" || target === "both") && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-[11px] font-bold">ഉസ്താദിന്റെ സമയം</label>
-                      {defaultDailyTimes?.teacherStart && defaultDailyTimes?.teacherEnd && (
-                        <span className="text-[10px] text-slate-500 font-mono tabular-nums">
-                          ഡിഫോൾട്ട്: {format12HourTime(defaultDailyTimes.teacherStart)}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <label className="text-xs font-bold">ഉസ്താദിന്റെ സമയം</label>
+                      {formatRangeHint(defaultDailyTimes?.teacherStart, defaultDailyTimes?.teacherEnd) && (
+                        <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          ഡിഫോൾട്ട്: {formatRangeHint(defaultDailyTimes?.teacherStart, defaultDailyTimes?.teacherEnd)}
                         </span>
                       )}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="time"
-                        value={value.teacherDailyStartTime}
-                        onChange={(e) => patch({ teacherDailyStartTime: e.target.value })}
-                        aria-label="ഉസ്താദിന്റെ ആരംഭ സമയം"
-                        className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                      />
-                      <input
-                        type="time"
-                        value={value.teacherDailyEndTime}
-                        onChange={(e) => patch({ teacherDailyEndTime: e.target.value })}
-                        aria-label="ഉസ്താദിന്റെ അവസാന സമയം"
-                        className={`w-full min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-bold tabular-nums ${inputCls}`}
-                      />
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          തുടക്കം
+                        </label>
+                        <input
+                          type="time"
+                          value={value.teacherDailyStartTime}
+                          onChange={(e) => patch({ teacherDailyStartTime: e.target.value })}
+                          aria-label="ഉസ്താദിന്റെ ആരംഭ സമയം"
+                          className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          അവസാനം
+                        </label>
+                        <input
+                          type="time"
+                          value={value.teacherDailyEndTime}
+                          onChange={(e) => patch({ teacherDailyEndTime: e.target.value })}
+                          aria-label="ഉസ്താദിന്റെ അവസാന സമയം"
+                          className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
+                        />
+                      </div>
                     </div>
                   </div>
                 )}
@@ -512,7 +560,7 @@ export const QuestionSpecialWindowEditor: React.FC<QuestionSpecialWindowEditorPr
           )}
 
           {errorMsg && (
-            <div className="p-2.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+            <div className="p-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-xs font-bold text-rose-700 dark:text-rose-300">
               {errorMsg}
             </div>
           )}

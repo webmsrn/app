@@ -838,7 +838,7 @@ export function computeBestStudentStandings(params: {
       const entry = classExamRows.find((e) => e.studentId === st.id);
       if (entry) {
         if (typeof entry.percentage === "number") {
-          examPct = entry.percentage;
+          examPct = Math.min(100, Math.max(0, entry.percentage));
         } else {
           const calc = calculateStudentOverallResult(
             entry.subjectMarks || {},
@@ -848,7 +848,7 @@ export function computeBestStudentStandings(params: {
             cls,
             examTerm
           );
-          examPct = calc.percentage;
+          examPct = Math.min(100, Math.max(0, calc.percentage));
         }
       }
     }
@@ -1292,7 +1292,7 @@ export function stampTarbiyahClassRanksInCycle(
           const entry = classExamRows.find((e) => e.studentId === sid);
           if (entry) {
             if (typeof entry.percentage === "number") {
-              examPct = entry.percentage;
+              examPct = Math.min(100, Math.max(0, entry.percentage));
             } else {
               const calc = calculateStudentOverallResult(
                 entry.subjectMarks || {},
@@ -1302,7 +1302,7 @@ export function stampTarbiyahClassRanksInCycle(
                 normCls,
                 examTerm
               );
-              examPct = calc.percentage;
+              examPct = Math.min(100, Math.max(0, calc.percentage));
             }
           }
         }

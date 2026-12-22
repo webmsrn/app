@@ -1419,7 +1419,15 @@ export default function UsthadPortal({
   );
 
   const tarbiyahAnalytics = useMemo(() => {
-    const clsRecords = activeTarbiyahCycle?.records?.[assignedClass] || {};
+    const clsRecords: Record<string, StudentTarbiyahRecord> = {};
+    Object.entries(activeTarbiyahCycle?.records || {}).forEach(([k, recMap]) => {
+      if (k !== assignedClass && normalizeHubClass(k) === assignedClass && recMap) {
+        Object.assign(clsRecords, recMap);
+      }
+    });
+    if (activeTarbiyahCycle?.records?.[assignedClass]) {
+      Object.assign(clsRecords, activeTarbiyahCycle.records[assignedClass]);
+    }
     const round2 = (n: number): number => (Number.isFinite(n) ? Number(n.toFixed(2)) : 0);
     const getQuestionBonusMax = (q: TarbiyahQuestion) =>
       q.bonusConfig?.enabled && Number(q.bonusConfig.points) > 0 ? Number(q.bonusConfig.points) : 0;
@@ -2096,44 +2104,45 @@ export default function UsthadPortal({
       );
     }
 
-    // Update UI optimistically
-    setPortalState((prev) => {
-      if (!prev) return prev;
-      const nextPrimary =
-        !targetCycleId || prev.tarbiyahCycle?.id === targetCycleId
-          ? {
-              ...(prev.tarbiyahCycle || { id: targetCycleId, records: {} }),
-              records: {
-                ...(prev.tarbiyahCycle?.records || {}),
-                [assignedClass]: {
-                  ...(prev.tarbiyahCycle?.records?.[assignedClass] || {}),
-                  ...recordsPatch,
-                },
-              },
-            }
-          : prev.tarbiyahCycle;
-      const nextList = Array.isArray(prev.tarbiyahCyclesList)
-        ? prev.tarbiyahCyclesList.map((c: any) =>
-            c?.id === targetCycleId
-              ? {
-                  ...c,
-                  records: {
-                    ...(c.records || {}),
-                    [assignedClass]: {
-                      ...(c.records?.[assignedClass] || {}),
-                      ...recordsPatch,
-                    },
+    const applyOptimisticTarbiyahState = () => {
+      setPortalState((prev) => {
+        if (!prev) return prev;
+        const nextPrimary =
+          !targetCycleId || prev.tarbiyahCycle?.id === targetCycleId
+            ? {
+                ...(prev.tarbiyahCycle || { id: targetCycleId, records: {} }),
+                records: {
+                  ...(prev.tarbiyahCycle?.records || {}),
+                  [assignedClass]: {
+                    ...(prev.tarbiyahCycle?.records?.[assignedClass] || {}),
+                    ...recordsPatch,
                   },
-                }
-              : c
-          )
-        : prev.tarbiyahCyclesList;
-      return {
-        ...prev,
-        tarbiyahCycle: nextPrimary,
-        tarbiyahCyclesList: nextList,
-      };
-    });
+                },
+              }
+            : prev.tarbiyahCycle;
+        const nextList = Array.isArray(prev.tarbiyahCyclesList)
+          ? prev.tarbiyahCyclesList.map((c: any) =>
+              c?.id === targetCycleId
+                ? {
+                    ...c,
+                    records: {
+                      ...(c.records || {}),
+                      [assignedClass]: {
+                        ...(c.records?.[assignedClass] || {}),
+                        ...recordsPatch,
+                      },
+                    },
+                  }
+                : c
+            )
+          : prev.tarbiyahCyclesList;
+        return {
+          ...prev,
+          tarbiyahCycle: nextPrimary,
+          tarbiyahCyclesList: nextList,
+        };
+      });
+    };
 
     const cfg = loadSheetsConfig();
     if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
@@ -2148,10 +2157,12 @@ export default function UsthadPortal({
         type: "success",
         icon: "upload",
         onConfirm: () => {
+          applyOptimisticTarbiyahState();
           void executeTarbiyahCloudSave(targetCycleId, recordsPatch);
         },
       });
     } else {
+      applyOptimisticTarbiyahState();
       await executeTarbiyahCloudSave(targetCycleId, recordsPatch);
     }
   };
@@ -3719,7 +3730,12 @@ export default function UsthadPortal({
                       qIdx?: number
                     ) => {
                       const isBonusChecked = Boolean(tarbiyahBonusDraftMap[st.id]?.[q.id]);
-                      const qDisabled = isTarbiyahTeacherLocked || teacherDateLock.isLocked || !avail.isOpen;
+                      const isHolidayDailyBlocked = Boolean(isSelectedDateHoliday && bucket === "daily");
+                      const qDisabled =
+                        isTarbiyahTeacherLocked ||
+                        teacherDateLock.isLocked ||
+                        !avail.isOpen ||
+                        isHolidayDailyBlocked;
                       const slotTag = avail.activeSlot?.labelMl ? ` · ${avail.activeSlot.labelMl}` : "";
                       const qMaxPts = computeTarbiyahQuestionMaxPoints(q);
                       const qBonusPts =
@@ -3785,10 +3801,14 @@ export default function UsthadPortal({
                             </div>
                           </div>
 
-                          {!avail.isOpen && (
+                          {(!avail.isOpen || isHolidayDailyBlocked) && (
                             <p className="text-[11px] font-bold text-amber-800 flex items-center gap-1">
                               <Lock className="w-3 h-3 shrink-0" />
-                              <span>{avail.reasonMl}</span>
+                              <span>
+                                {isHolidayDailyBlocked
+                                  ? "അവധി ദിനം — പ്രതിദിന എൻട്രി ആവശ്യമില്ല"
+                                  : avail.reasonMl}
+                              </span>
                             </p>
                           )}
 

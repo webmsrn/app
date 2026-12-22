@@ -615,8 +615,16 @@ export function computeTarbiyahVictoryInsights(params: {
   const totalStudents = Math.max(0, Number(classStats?.totalStudents || 0));
   const averagePct = Math.min(100, Math.max(0, Math.round(Number(classStats?.averagePercentage || 0))));
   const highestScore = Math.max(0, round1(Number(classStats?.highestScore || 0)));
+  const hasAuthoritativeRecordTotal = Boolean(
+    record &&
+      (record.parentVerified ||
+        Number(record.totalScore || 0) > 0 ||
+        Number(record.totalParentPoints || 0) > 0)
+  );
   const studentCycleScore = round1(
-    Math.max(Number(record?.totalScore || 0), Number(record?.totalParentPoints || 0), totalXp)
+    hasAuthoritativeRecordTotal
+      ? Math.max(Number(record?.totalScore || 0), Number(record?.totalParentPoints || 0))
+      : totalXp
   );
   const fairMaxScore = Number(classStats?.fairMaxScore || 0);
   const studentCyclePct =

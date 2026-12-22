@@ -369,7 +369,12 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
         const bonusMax = computeQuestionBonusMaxPoints(q);
         const bonusEarnedNow = bonusMax > 0 && tarBonusChecked[q.id] ? bonusMax : 0;
         const loggedCount = getLoggedPeriodCountForQuestion(record, "parent", q.id, bucket);
-        const accumulatedPts = (record?.parentScores?.[q.id] || 0) + (record?.parentBonusScores?.[q.id] || 0);
+        const accumulatedBonus =
+          bonusMax > 0
+            ? Math.max(0, Number(record?.parentBonusScores?.[q.id] || 0))
+            : 0;
+        const accumulatedPts =
+          Math.max(0, Number(record?.parentScores?.[q.id] || 0)) + accumulatedBonus;
         const qTotalNow = curBaseVal + bonusEarnedNow;
         const qMaxNow = computeQuestionBaseMaxPoints(q) + bonusMax;
         const activeDone = isQuestionComplete(activeItem);

@@ -503,7 +503,22 @@ function buildStudentPayloadFromRaw(
 
       // Compute classStats strictly from recalculated & scrubbed peer records
       // so unpublished teacher marks NEVER leak and comparisons are apples-to-apples.
-      const allClsRecs = Object.values(tc.records?.[cls] || {}).filter(Boolean);
+      const rawClsRecs: StudentTarbiyahRecord[] = [];
+      const seenPeerIds = new Set<string>();
+      const pushPeerMap = (recMap?: Record<string, StudentTarbiyahRecord>) => {
+        Object.entries(recMap || {}).forEach(([sid, rec]) => {
+          if (!rec || seenPeerIds.has(sid)) return;
+          seenPeerIds.add(sid);
+          rawClsRecs.push(rec);
+        });
+      };
+      pushPeerMap(tc.records?.[cls]);
+      Object.entries(tc.records || {}).forEach(([k, recMap]) => {
+        if (k !== cls && normalizeHubClass(k) === cls) {
+          pushPeerMap(recMap);
+        }
+      });
+      const allClsRecs = rawClsRecs;
       const scrubbedPeers = allClsRecs
         .map((r) => scrubRecordForParentView(tc, recalculateStudentTarbiyahRecord(r, tc.questions || [], tc)))
         .filter((r): r is StudentTarbiyahRecord => Boolean(r));
@@ -1295,25 +1310,31 @@ export default function ParentPortal({
       evaluateTarbiyahResultPublished(targetCycle as Partial<TarbiyahCycle>).showParentPoints === false;
 
     const parentQs = (targetCycle.questions || []).filter(isTarbiyahParentQuestion);
-    const receiptQs = submittedQuestions.filter(
-      (q) => typeof (demoScores ? demoScores[q.id] : tarScores[q.id]) === "number"
-    );
+    const activeScoreMap = demoScores || tarScores;
+    const activeBonusMap = demoBonus || tarBonusChecked;
+    const receiptQs = submittedQuestions.filter((q) => {
+      const bMax = computeQuestionBonusMaxPoints(q);
+      return (
+        typeof activeScoreMap[q.id] === "number" ||
+        (bMax > 0 && Boolean(activeBonusMap[q.id]))
+      );
+    });
     let catEarned = 0;
     let catMax = 0;
     const itemLines = receiptQs.map((q) => {
       const baseMax = computeQuestionBaseMaxPoints(q);
       const bonusMax = computeQuestionBonusMaxPoints(q);
-      const bEarned = q.bonusConfig?.enabled && tarBonusChecked[q.id] ? bonusMax : 0;
-      const sEarned = (demoScores ? demoScores[q.id] : tarScores[q.id]) ?? 0;
+      const bEarned = bonusMax > 0 && activeBonusMap[q.id] ? bonusMax : 0;
+      const sEarned = Math.max(0, Number(activeScoreMap[q.id] ?? 0));
       catMax += baseMax + bonusMax;
       catEarned += sEarned + bEarned;
       return {
         questionId: q.id,
         titleMl: q.titleMl || q.title,
-        score: sEarned,
-        max: baseMax,
-        bonusMax,
-        bonusEarned: bEarned,
+        score: Number(sEarned.toFixed(2)),
+        max: Number(baseMax.toFixed(2)),
+        bonusMax: Number(bonusMax.toFixed(2)),
+        bonusEarned: Number(bEarned.toFixed(2)),
       };
     });
 
@@ -1339,8 +1360,8 @@ export default function ParentPortal({
       periodLabelMl,
       evaluatorName: mergedRecord.parentEvaluatorName || "രക്ഷിതാവ്",
       submittedAtIso: new Date().toISOString(),
-      earnedPoints: Number(catEarned.toFixed(1)),
-      maxPoints: Number(catMax.toFixed(1)),
+      earnedPoints: Number(catEarned.toFixed(2)),
+      maxPoints: Number(catMax.toFixed(2)),
       syncStatus: "synced",
       nextOpeningTargetIso: null,
       nextOpeningLabelMl: "അടുത്ത സ്ലോട്ട്",
@@ -1385,8 +1406,8 @@ export default function ParentPortal({
         periodLabelMl,
         evaluatorName: finalRec.parentEvaluatorName || "രക്ഷിതാവ്",
         submittedAtIso: new Date().toISOString(),
-        earnedPoints: Number(catEarned.toFixed(1)),
-        maxPoints: Number(catMax.toFixed(1)),
+        earnedPoints: Number(catEarned.toFixed(2)),
+        maxPoints: Number(catMax.toFixed(2)),
         syncStatus: isSynced ? "synced" : "offline_queued",
         nextOpeningTargetIso: nextSlot?.targetIso || null,
         nextOpeningLabelMl: nextSlot?.subtitleMl || nextSlot?.titleMl || "അടുത്ത സ്ലോട്ട്",
@@ -1401,8 +1422,8 @@ export default function ParentPortal({
           periodKey: submittedPeriodKey,
           periodLabelMl,
           submittedAtIso: new Date().toISOString(),
-          earnedPoints: Number(catEarned.toFixed(1)),
-          maxPoints: Number(catMax.toFixed(1)),
+          earnedPoints: Number(catEarned.toFixed(2)),
+          maxPoints: Number(catMax.toFixed(2)),
           items: itemLines,
         },
       });
@@ -2981,12 +3002,15 @@ export default function ParentPortal({
 
           let catEarnedPts = 0;
           let catMaxPts = 0;
-          orderedItems.forEach(({ q }) => {
+          const liveScoredItems = orderedItems.filter(
+            (it) => it.isEditable || it.submittedCurrent
+          );
+          liveScoredItems.forEach(({ q }) => {
             const baseMax = computeQuestionBaseMaxPoints(q);
             const bonusMax = computeQuestionBonusMaxPoints(q);
             catMaxPts += baseMax + bonusMax;
-            catEarnedPts += Number(tarScores[q.id] ?? 0);
-            if (tarBonusChecked[q.id]) catEarnedPts += bonusMax;
+            catEarnedPts += Math.max(0, Number(tarScores[q.id] ?? 0));
+            if (bonusMax > 0 && tarBonusChecked[q.id]) catEarnedPts += bonusMax;
           });
 
           const isGamifiedTerm = tc.uiStyle !== "classic";
@@ -3438,7 +3462,7 @@ export default function ParentPortal({
                               </p>
                               {!hidePoints && (
                                 <p className="text-xs font-semibold text-emerald-800 tabular-nums">
-                                  സ്കോർ: {Number(catEarnedPts.toFixed(1))} / {Number(catMaxPts.toFixed(1))}
+                                  സ്കോർ: {Number(catEarnedPts.toFixed(2))} / {Number(catMaxPts.toFixed(2))}
                                 </p>
                               )}
                             </div>

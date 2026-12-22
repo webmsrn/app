@@ -162,6 +162,59 @@ const RAWATIB_SLOT_OPTIONS = [
   { id: "isha", label: "ഇശാ" },
 ] as const;
 
+/** Allows clearing and retyping numbers/decimals smoothly on mobile keyboards without snapping mid-keystroke. */
+const SafeDecimalInput: React.FC<{
+  value: number;
+  min: number;
+  max: number;
+  fallback: number;
+  onCommit: (next: number) => void;
+  className?: string;
+  ariaLabel?: string;
+}> = ({ value, min, max, fallback, onCommit, className = "", ariaLabel }) => {
+  const [draft, setDraft] = React.useState(String(value));
+  const focusedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!focusedRef.current) setDraft(String(value));
+  }, [value]);
+
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      min={min}
+      max={max}
+      step="any"
+      aria-label={ariaLabel}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw.trim() !== "") {
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed)) {
+            onCommit(Math.min(max, Math.max(min, parsed)));
+          }
+        }
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        const parsed = draft.trim() !== "" ? Number(draft) : NaN;
+        const safe = Number.isFinite(parsed)
+          ? Math.min(max, Math.max(min, parsed))
+          : fallback;
+        setDraft(String(safe));
+        onCommit(safe);
+      }}
+      className={className}
+    />
+  );
+};
+
 export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
   value,
   onChange,
@@ -225,33 +278,28 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
   };
 
   return (
-    <div className="p-4 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl space-y-3.5">
+    <div className="p-3.5 sm:p-4 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl space-y-3.5">
       {/* Header & Live Max Points Preview */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-0.5">
-          <h5 className="font-black text-xs text-emerald-900 dark:text-emerald-200">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="space-y-0.5 min-w-0">
+          <h5 className="font-black text-xs sm:text-sm text-emerald-900 dark:text-emerald-200">
             നിസ്കാര ട്രാക്കിംഗ് & ഇനങ്ങൾ ക്രമീകരണം
           </h5>
-          <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
-            ചോദ്യം നിർമ്മിക്കുമ്പോൾ തന്നെ മോഡും സുന്നത്തും അധിക ഇനങ്ങളും സെറ്റ് ചെയ്യാം
+          <p className="text-[11px] text-emerald-700 dark:text-emerald-400 tabular-nums">
+            ആകെ പരമാവധി പോയിന്റ്: <span className="font-black">{breakdown.total} pt</span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="px-2.5 py-1 rounded-xl bg-emerald-600/15 dark:bg-emerald-500/20 border border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-200 text-[11px] font-extrabold font-mono tabular-nums">
-            ആകെ പരമാവധി: {breakdown.total} pt
-          </span>
-          {onOpenGuide && (
-            <button
-              type="button"
-              onClick={onOpenGuide}
-              className="min-h-[38px] px-3 bg-emerald-600 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer hover:bg-emerald-500 shadow-sm"
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>സദർ ഗൈഡ്</span>
-            </button>
-          )}
-        </div>
+        {onOpenGuide && (
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            className="w-full sm:w-auto min-h-[44px] px-3.5 bg-emerald-600 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:bg-emerald-500 shadow-xs whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span>സദർ ഗൈഡ് & പ്രിവ്യൂ</span>
+          </button>
+        )}
       </div>
 
       {/* Mode Selection */}
@@ -267,7 +315,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
             onClick={() => onChange({ ...cfg, mode: m.id as TarbiyahNamazMode })}
             className={`min-h-[44px] p-3 rounded-xl border text-left font-bold text-xs transition cursor-pointer ${
               cfg.mode === m.id
-                ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
                 : themeDark
                 ? "bg-slate-900 text-slate-300 border-slate-800 hover:border-emerald-500"
                 : "bg-white text-slate-700 border-slate-200 hover:border-emerald-400"
@@ -281,54 +329,40 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
       {/* MODE 1: Simple (നിസ്കരിച്ചു / ഇല്ല only) */}
       {cfg.mode === "simple" && (
         <div className="p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-white/70 dark:bg-slate-900/60 space-y-2.5 text-xs">
-          <div className="font-bold text-emerald-900 dark:text-emerald-200">
+          <div className="font-bold text-emerald-900 dark:text-emerald-200 leading-snug">
             രക്ഷിതാവിന് &quot;നിസ്കരിച്ചു&quot; അല്ലെങ്കിൽ &quot;ഇല്ല&quot; എന്നീ 2 ഓപ്ഷനുകൾ മാത്രം ലഭിക്കും:
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 നിസ്കരിച്ചു (പോയിന്റ്)
               </label>
-              <input
-                type="number"
+              <SafeDecimalInput
                 min={0}
                 max={200}
-                step={0.5}
+                fallback={10}
                 value={simplePts.yes}
-                onChange={(e) => {
-                  const raw = Number(e.target.value);
-                  onChange({
-                    ...cfg,
-                    simplePoints: {
-                      ...simplePts,
-                      yes: Number.isFinite(raw) ? Math.max(0, raw) : 10,
-                    },
-                  });
-                }}
-                className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
+                ariaLabel="നിസ്കരിച്ചു പോയിന്റ്"
+                onCommit={(v) =>
+                  onChange({ ...cfg, simplePoints: { ...simplePts, yes: v } })
+                }
+                className={`w-full min-h-[44px] px-3 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
               />
             </div>
             <div className="space-y-1">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
                 ഇല്ല (പോയിന്റ്)
               </label>
-              <input
-                type="number"
+              <SafeDecimalInput
                 min={0}
                 max={200}
-                step={0.5}
+                fallback={0}
                 value={simplePts.no}
-                onChange={(e) => {
-                  const raw = Number(e.target.value);
-                  onChange({
-                    ...cfg,
-                    simplePoints: {
-                      ...simplePts,
-                      no: Number.isFinite(raw) ? Math.max(0, raw) : 0,
-                    },
-                  });
-                }}
-                className={`w-full min-h-[40px] px-3 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
+                ariaLabel="ഇല്ല പോയിന്റ്"
+                onCommit={(v) =>
+                  onChange({ ...cfg, simplePoints: { ...simplePts, no: v } })
+                }
+                className={`w-full min-h-[44px] px-3 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
               />
             </div>
           </div>
@@ -340,35 +374,33 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
         <div className="space-y-3.5 pt-2 border-t border-emerald-200 dark:border-emerald-800/60 text-xs">
           {/* Fard Prayer Points */}
           <div className="space-y-1.5">
-            <span className="font-bold text-emerald-900 dark:text-emerald-200 block">
+            <span className="font-bold text-emerald-900 dark:text-emerald-200 block tabular-nums">
               ഓരോ ഫർദ് നിസ്കാരത്തിന്റെയും പോയിന്റുകൾ (5 വക്ത് = {breakdown.fardTotal} pt):
             </span>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
-                { key: "jamaath" as const, label: "ജമാഅത്ത്" },
-                { key: "adaa" as const, label: "അദാഅ്" },
-                { key: "qaza" as const, label: "ഖളാഅ്" },
-                { key: "missed" as const, label: "ഇല്ല" },
+                { key: "jamaath" as const, label: "ജമാഅത്ത്", fb: 2 },
+                { key: "adaa" as const, label: "അദാഅ്", fb: 1.5 },
+                { key: "qaza" as const, label: "ഖളാഅ്", fb: 1 },
+                { key: "missed" as const, label: "ഇല്ല", fb: 0 },
               ].map((st) => (
                 <div key={st.key} className="space-y-1">
                   <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300">
                     {st.label}
                   </label>
-                  <input
-                    type="number"
+                  <SafeDecimalInput
                     min={0}
                     max={50}
-                    step={0.5}
+                    fallback={st.fb}
                     value={fardPts[st.key]}
-                    onChange={(e) => {
-                      const raw = Number(e.target.value);
-                      const val = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+                    ariaLabel={`${st.label} പോയിന്റ്`}
+                    onCommit={(val) =>
                       onChange({
                         ...cfg,
                         fardPoints: { ...fardPts, [st.key]: val },
-                      });
-                    }}
-                    className={`w-full min-h-[38px] px-2.5 rounded-xl border text-xs font-mono font-bold ${inputCls}`}
+                      })
+                    }
+                    className={`w-full min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold tabular-nums ${inputCls}`}
                   />
                 </div>
               ))}
@@ -379,28 +411,24 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
           {cfg.mode === "five_waqt_rawatib" && (
             <>
               <div className="p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-white/70 dark:bg-slate-900/60 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-emerald-900 dark:text-emerald-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
                     സുന്നത്ത് നിസ്കാരം ({breakdown.rawatibCount} എണ്ണം = {breakdown.rawatibTotal} pt)
                   </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
                       ഓരോന്നിനും പോയിന്റ്:
-                    </span>
-                    <input
-                      type="number"
+                    </label>
+                    <SafeDecimalInput
                       min={0.5}
                       max={10}
-                      step={0.5}
+                      fallback={1}
                       value={cfg.rawatibPoints ?? 1}
-                      onChange={(e) => {
-                        const parsed = Number(e.target.value);
-                        onChange({
-                          ...cfg,
-                          rawatibPoints: Number.isFinite(parsed) && parsed >= 0.5 ? parsed : 1,
-                        });
-                      }}
-                      className={`w-20 min-h-[36px] px-2.5 rounded-xl border text-xs font-mono font-bold text-center ${inputCls}`}
+                      ariaLabel="ഓരോ സുന്നത്തിനും പോയിന്റ്"
+                      onCommit={(val) =>
+                        onChange({ ...cfg, rawatibPoints: val })
+                      }
+                      className={`w-20 min-h-[44px] px-2.5 rounded-xl border text-base sm:text-xs font-mono font-bold text-center tabular-nums ${inputCls}`}
                     />
                   </div>
                 </div>
@@ -416,7 +444,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                       onClick={() =>
                         onChange({ ...cfg, rawatibStyle: "simple_binary" })
                       }
-                      className={`min-h-[40px] px-3 py-2 rounded-xl border text-left font-bold text-[11px] cursor-pointer transition ${
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-left font-bold text-xs cursor-pointer transition ${
                         rwStyle === "simple_binary"
                           ? "bg-emerald-600 text-white border-emerald-600"
                           : themeDark
@@ -431,7 +459,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                       onClick={() =>
                         onChange({ ...cfg, rawatibStyle: "detailed_before_after" })
                       }
-                      className={`min-h-[40px] px-3 py-2 rounded-xl border text-left font-bold text-[11px] cursor-pointer transition ${
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-left font-bold text-xs cursor-pointer transition ${
                         rwStyle === "detailed_before_after"
                           ? "bg-emerald-600 text-white border-emerald-600"
                           : themeDark
@@ -449,13 +477,19 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                     <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block">
                       ഏതെല്ലാം വക്ത്തുകളിൽ &quot;സുന്നത്ത്: നിസ്കരിച്ചു / ഇല്ല&quot; കാണിക്കണം:
                     </span>
-                    <div className="flex flex-wrap gap-3">
+                    <div className="flex flex-wrap gap-2">
                       {TARBIYAH_NAMAZ_WAQTS.map((w) => {
                         const checked = simpleRwWaqts[w.id] !== false;
                         return (
                           <label
                             key={w.id}
-                            className="flex items-center gap-1.5 cursor-pointer font-bold min-h-[32px]"
+                            className={`flex items-center gap-2 cursor-pointer font-bold min-h-[44px] px-3 rounded-xl border transition ${
+                              checked
+                                ? "bg-emerald-600/10 border-emerald-500/60 text-emerald-900 dark:text-emerald-200"
+                                : themeDark
+                                  ? "border-slate-800 text-slate-400"
+                                  : "border-slate-200 text-slate-600"
+                            }`}
                           >
                             <input
                               type="checkbox"
@@ -469,9 +503,9 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                                   },
                                 });
                               }}
-                              className="w-4 h-4 accent-emerald-600"
+                              className="w-4 h-4 accent-emerald-600 shrink-0"
                             />
-                            <span>{w.labelMl}</span>
+                            <span className="whitespace-nowrap">{w.labelMl}</span>
                           </label>
                         );
                       })}
@@ -482,14 +516,20 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                     <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 block">
                       ഏതെല്ലാം വക്ത്തുകൾക്ക് റവാത്തിബ് (മുമ്പ്/ശേഷം) വേണം:
                     </span>
-                    <div className="flex flex-wrap gap-3">
+                    <div className="flex flex-wrap gap-2">
                       {RAWATIB_SLOT_OPTIONS.map((w) => {
                         const checked =
                           w.id === "asr" ? rwCfg.asr === true : rwCfg[w.id] !== false;
                         return (
                           <label
                             key={w.id}
-                            className="flex items-center gap-1.5 cursor-pointer font-bold min-h-[32px]"
+                            className={`flex items-center gap-2 cursor-pointer font-bold min-h-[44px] px-3 rounded-xl border transition ${
+                              checked
+                                ? "bg-emerald-600/10 border-emerald-500/60 text-emerald-900 dark:text-emerald-200"
+                                : themeDark
+                                  ? "border-slate-800 text-slate-400"
+                                  : "border-slate-200 text-slate-600"
+                            }`}
                           >
                             <input
                               type="checkbox"
@@ -503,9 +543,9 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                                   },
                                 });
                               }}
-                              className="w-4 h-4 accent-emerald-600"
+                              className="w-4 h-4 accent-emerald-600 shrink-0"
                             />
-                            <span>{w.label}</span>
+                            <span className="whitespace-nowrap">{w.label}</span>
                           </label>
                         );
                       })}
@@ -516,41 +556,41 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
 
               {/* Custom Extra Items per Waqt (Dhikr & Dua, etc.) - Mode 3 only */}
               <div className="p-3 rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-white/70 dark:bg-slate-900/60 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
                     <span className="font-bold text-emerald-900 dark:text-emerald-200">
-                      അധിക ഇനങ്ങൾ (ദിക്ർ & ദുആ മുതലായവ)
+                      അധിക ഇനങ്ങൾ (ദിക്ർ & ദുആ)
                     </span>
                     {breakdown.extraTotal > 0 && (
-                      <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                        (+{breakdown.extraTotal} pt)
+                      <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                        +{breakdown.extraTotal} pt
                       </span>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => addExtraItem("ദിക്ർ & ദുആ")}
-                      className="min-h-[36px] px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-800 dark:text-amber-300 text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                      className="min-h-[44px] px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-amber-800 dark:text-amber-300 text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <Plus className="w-3.5 h-3.5" />
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
                       <span>ദിക്ർ & ദുആ</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => addExtraItem("")}
-                      className="min-h-[36px] px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-extrabold flex items-center gap-1 cursor-pointer"
+                      className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>പുതിയ ഇനം ചേർക്കുക</span>
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>പുതിയ ഇനം</span>
                     </button>
                   </div>
                 </div>
 
                 {extraItems.length === 0 ? (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                     നിസ്കാരത്തോടൊപ്പം ദിക്ർ & ദുആയോ മറ്റ് പ്രത്യേക പ്രവർത്തനങ്ങളോ കൂടി പോയിന്റായി നൽകണമെങ്കിൽ മുകളിലെ ബട്ടൺ വഴി ചേർക്കാം.
                   </p>
                 ) : (
@@ -565,56 +605,58 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                       return (
                         <div
                           key={item.id || idx}
-                          className={`p-2.5 rounded-xl border space-y-2 ${
+                          className={`p-3 rounded-xl border space-y-2.5 ${
                             themeDark
                               ? "bg-slate-950/70 border-slate-800"
                               : "bg-slate-50 border-slate-200"
                           }`}
                         >
-                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                            <input
-                              type="text"
-                              value={item.labelMl}
-                              onChange={(e) =>
-                                updateExtraItem(item.id, { labelMl: e.target.value })
-                              }
-                              placeholder="ഇനത്തിന്റെ പേര് (ഉദാ: ദിക്ർ & ദുആ / ആയത്തുൽ കുർസി)"
-                              className={`flex-1 min-w-[160px] min-h-[40px] px-3 rounded-xl border text-xs font-bold ${inputCls}`}
-                            />
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                                പോയിന്റ്:
-                              </span>
+                          <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+                            <div className="flex-1 min-w-0 space-y-1">
+                              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                                ഇനത്തിന്റെ പേര്
+                              </label>
                               <input
-                                type="number"
-                                min={0.5}
-                                max={50}
-                                step={0.5}
-                                value={item.points}
-                                onChange={(e) => {
-                                  const parsed = Number(e.target.value);
-                                  updateExtraItem(item.id, {
-                                    points:
-                                      Number.isFinite(parsed) && parsed > 0
-                                        ? parsed
-                                        : 0.5,
-                                  });
-                                }}
-                                className={`w-20 min-h-[40px] px-2 rounded-xl border text-xs font-mono font-bold text-center ${inputCls}`}
+                                type="text"
+                                value={item.labelMl}
+                                onChange={(e) =>
+                                  updateExtraItem(item.id, { labelMl: e.target.value })
+                                }
+                                placeholder="ഉദാ: ദിക്ർ & ദുആ / ആയത്തുൽ കുർസി"
+                                className={`w-full min-h-[44px] px-3 rounded-xl border text-base sm:text-xs font-bold ${inputCls}`}
                               />
+                            </div>
+                            <div className="flex items-end gap-2 shrink-0">
+                              <div className="flex-1 sm:flex-initial space-y-1">
+                                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                                  പോയിന്റ്
+                                </label>
+                                <SafeDecimalInput
+                                  min={0.5}
+                                  max={50}
+                                  fallback={1}
+                                  value={item.points}
+                                  ariaLabel="അധിക ഇനത്തിന്റെ പോയിന്റ്"
+                                  onCommit={(v) =>
+                                    updateExtraItem(item.id, { points: v })
+                                  }
+                                  className={`w-full sm:w-20 min-h-[44px] px-2 rounded-xl border text-base sm:text-xs font-mono font-bold text-center tabular-nums ${inputCls}`}
+                                />
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => removeExtraItem(item.id)}
                                 title="നീക്കം ചെയ്യുക"
-                                className="min-h-[40px] min-w-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-rose-500 flex items-center justify-center cursor-pointer hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                aria-label="അധിക ഇനം നീക്കം ചെയ്യുക"
+                                className="min-h-[44px] min-w-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-rose-500 flex items-center justify-center cursor-pointer hover:bg-rose-50 dark:hover:bg-rose-950/30 shrink-0"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap gap-1.5">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -622,7 +664,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                                     waqts: allSelected ? [] : [...ALL_NAMAZ_WAQT_IDS],
                                   })
                                 }
-                                className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
+                                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-bold cursor-pointer transition whitespace-nowrap ${
                                   allSelected
                                     ? "bg-emerald-600 text-white border-emerald-600"
                                     : themeDark
@@ -639,7 +681,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                                     key={w.id}
                                     type="button"
                                     onClick={() => toggleExtraWaqt(item.id, w.id)}
-                                    className={`min-h-[32px] px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer transition ${
+                                    className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-bold cursor-pointer transition whitespace-nowrap ${
                                       active
                                         ? "bg-emerald-600/15 text-emerald-800 dark:text-emerald-200 border-emerald-500"
                                         : themeDark
@@ -653,9 +695,9 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
                                 );
                               })}
                             </div>
-                            <span className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
+                            <div className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
                               {item.waqts.length} വക്ത് · +{itemTotal} pt
-                            </span>
+                            </div>
                           </div>
                         </div>
                       );
@@ -667,7 +709,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
           )}
 
           {/* Live Breakdown Footer */}
-          <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 flex flex-wrap items-center gap-2 tabular-nums">
+          <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300 flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
             <span>കണക്ക്:</span>
             <span>ഫർദ് ({breakdown.fardTotal} pt)</span>
             {cfg.mode === "five_waqt_rawatib" && (
@@ -676,7 +718,7 @@ export const NamazConfigEditor: React.FC<NamazConfigEditorProps> = ({
             {cfg.mode === "five_waqt_rawatib" && breakdown.extraTotal > 0 && (
               <span>+ അധിക ഇനങ്ങൾ ({breakdown.extraTotal} pt)</span>
             )}
-            <span className="font-black">= ആകെ പരമാവധി {breakdown.total} pt</span>
+            <span className="font-black">= ആകെ {breakdown.total} pt</span>
           </div>
         </div>
       )}
