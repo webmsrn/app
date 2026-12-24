@@ -26,10 +26,16 @@ import {
 import { parseDeadlineTimestampMs } from "./deadlineTime";
 import { calculateStudentOverallResult, getLocalMadrasaResults } from "./resultUtils";
 import {
+  ALL_TARBIYAH_CADENCE_BUCKETS,
   TarbiyahAvailabilityEvalOptions,
+  doesPeriodKeyMatchBucket,
   evaluateSideActivePeriodCompletion,
+  evaluateTarbiyahQuestionAvailability,
   getQuestionCadenceBucket,
   hasPendingQuestionsInActivePeriod,
+  isCustomIntervalBucket,
+  isPeriodicBucket,
+  resolveActivePeriodKeyForQuestion,
 } from "./tarbiyahCadence";
 import { compareStudentsByRollAndName } from "./whatsappReminder";
 import { formatUsthadAssignmentsSummary, getUsthadAssignedCohorts } from "./centralHubSync";
@@ -831,6 +837,345 @@ export function computeStaffEffortLeaderboard(
     if (b.completionPct !== a.completionPct) return b.completionPct - a.completionPct;
     return b.evaluatedCount - a.evaluatedCount;
   });
+}
+
+export interface RemindersPeriodPendingCounts {
+  daily: number;
+  weekly: number;
+  custom: number;
+  term: number;
+}
+
+export interface RemindersDashboardSnapshot {
+  matrix: ClassDivisionProgressRow[];
+  staffRows: StaffEffortRow[];
+  periodPendingSummary: {
+    parent: RemindersPeriodPendingCounts;
+    teacher: RemindersPeriodPendingCounts;
+  };
+  totals: {
+    students: number;
+    parentDone: number;
+    usthadDone: number;
+    bothDone: number;
+  };
+}
+
+interface PrecomputedQuestionSlot {
+  id: string;
+  bucket: TarbiyahCadenceBucketKey;
+  isPeriodic: boolean;
+  periodKey: string;
+}
+
+interface StudentSideEvalSummary {
+  isDone: boolean;
+  openQuestionCount: number;
+  pendingBuckets: TarbiyahCadenceBucketKey[];
+  hasPendingDaily: boolean;
+  hasPendingWeekly: boolean;
+  hasPendingCustom: boolean;
+  hasPendingTerm: boolean;
+}
+
+/**
+ * Single-pass reminder snapshot for SadarRemindersStaffTab.
+ * Hoists question availability & active period key resolution outside the student loop,
+ * cutting thousands of redundant Date/locale calls down to one evaluation per question.
+ */
+export function computeRemindersDashboardSnapshot(
+  cycle: TarbiyahCycle,
+  students: Student[],
+  usthads: CentralUsthad[],
+  evalMs: number = Date.now(),
+  evalOptions?: TarbiyahAvailabilityEvalOptions,
+  cadenceScope: "all" | "daily_only" = "all"
+): RemindersDashboardSnapshot {
+  const allQs = cycle.questions || [];
+  const isDailyOnly = cadenceScope === "daily_only";
+  const qs = isDailyOnly
+    ? allQs.filter((q) => q && q.enabled !== false && getQuestionCadenceBucket(q) === "daily")
+    : allQs;
+  const targetYmd = evalOptions?.targetPeriodKeyOverride;
+  const cleanOverride = typeof targetYmd === "string" ? targetYmd.trim() : "";
+  const isHolidaySkipped = Boolean(
+    isDailyOnly &&
+      targetYmd &&
+      cycle.cadenceSchedules?.daily?.skippedDates?.includes(targetYmd)
+  );
+
+  // Precompute open questions and their active period keys ONCE per side (independent of student).
+  const buildOpenQuestionSlots = (side: "parent" | "teacher"): Map<TarbiyahCadenceBucketKey, PrecomputedQuestionSlot[]> => {
+    const byBucket = new Map<TarbiyahCadenceBucketKey, PrecomputedQuestionSlot[]>();
+    if (isDailyOnly && (qs.length === 0 || isHolidaySkipped)) return byBucket;
+    qs.forEach((q) => {
+      if (!q || q.enabled === false) return;
+      if (q.target !== "both" && q.target !== side) return;
+      const avail = evaluateTarbiyahQuestionAvailability(cycle, q, side, evalMs, evalOptions);
+      if (!avail.isOpen) return;
+      const bucket = getQuestionCadenceBucket(q);
+      const periodic = isPeriodicBucket(bucket);
+      const periodKey = periodic
+        ? cleanOverride && doesPeriodKeyMatchBucket(bucket, cleanOverride)
+          ? cleanOverride
+          : resolveActivePeriodKeyForQuestion(cycle, q, side, evalMs)
+        : "term";
+      const list = byBucket.get(bucket);
+      const slot: PrecomputedQuestionSlot = { id: q.id, bucket, isPeriodic: periodic, periodKey };
+      if (list) list.push(slot);
+      else byBucket.set(bucket, [slot]);
+    });
+    return byBucket;
+  };
+
+  const parentOpenByBucket = buildOpenQuestionSlots("parent");
+  const teacherOpenByBucket = buildOpenQuestionSlots("teacher");
+  const parentOpenBuckets = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => parentOpenByBucket.has(b));
+  const teacherOpenBuckets = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => teacherOpenByBucket.has(b));
+  const customBucketSet = new Set<TarbiyahCadenceBucketKey>(
+    ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => isCustomIntervalBucket(b))
+  );
+
+  let parentOpenCount = 0;
+  parentOpenByBucket.forEach((list) => { parentOpenCount += list.length; });
+  let teacherOpenCount = 0;
+  teacherOpenByBucket.forEach((list) => { teacherOpenCount += list.length; });
+
+  const evaluateStudentSide = (
+    rec: StudentTarbiyahRecord | undefined,
+    side: "parent" | "teacher",
+    openBuckets: TarbiyahCadenceBucketKey[],
+    openByBucket: Map<TarbiyahCadenceBucketKey, PrecomputedQuestionSlot[]>,
+    openQuestionCount: number
+  ): StudentSideEvalSummary => {
+    const pendingBuckets: TarbiyahCadenceBucketKey[] = [];
+    let hasPendingDaily = false;
+    let hasPendingWeekly = false;
+    let hasPendingCustom = false;
+    let hasPendingTerm = false;
+
+    const sideLogs = rec?.periodLogs?.[side];
+    const sideScores = side === "parent" ? rec?.parentScores : rec?.teacherScores;
+
+    for (let i = 0; i < openBuckets.length; i++) {
+      const bucket = openBuckets[i];
+      const slots = openByBucket.get(bucket);
+      if (!slots || slots.length === 0) continue;
+      let completedInBucket = 0;
+      let pendingInBucket = 0;
+      for (let j = 0; j < slots.length; j++) {
+        const s = slots[j];
+        const submitted = s.isPeriodic
+          ? Boolean(sideLogs?.[s.periodKey]?.[s.id])
+          : typeof sideScores?.[s.id] === "number" && !Number.isNaN(sideScores[s.id]);
+        if (submitted) completedInBucket++;
+        else pendingInBucket++;
+      }
+      if (pendingInBucket > 0 || completedInBucket === 0) {
+        pendingBuckets.push(bucket);
+        if (pendingInBucket > 0) {
+          if (bucket === "daily") hasPendingDaily = true;
+          else if (bucket === "weekly") hasPendingWeekly = true;
+          else if (customBucketSet.has(bucket)) hasPendingCustom = true;
+          else if (bucket === "term") hasPendingTerm = true;
+        }
+      }
+    }
+
+    const legacyDone =
+      side === "parent"
+        ? hasTarbiyahParentCompleted(rec)
+        : hasTarbiyahTeacherCompleted(rec, qs);
+    const isDone = isDailyOnly
+      ? openQuestionCount > 0 && pendingBuckets.length === 0
+      : openQuestionCount > 0
+      ? pendingBuckets.length === 0
+      : legacyDone;
+
+    return {
+      isDone,
+      openQuestionCount,
+      pendingBuckets: pendingBuckets.length > 0 ? pendingBuckets : openBuckets,
+      hasPendingDaily,
+      hasPendingWeekly,
+      hasPendingCustom,
+      hasPendingTerm,
+    };
+  };
+
+  // Single pass over active students: populate class groups, summary counts, and cached per-student results.
+  const activeStudents = (students || []).filter(
+    (s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel)
+  );
+  const parentSummary: RemindersPeriodPendingCounts = { daily: 0, weekly: 0, custom: 0, term: 0 };
+  const teacherSummary: RemindersPeriodPendingCounts = { daily: 0, weekly: 0, custom: 0, term: 0 };
+  const studentEvalCache = new Map<string, {
+    st: Student;
+    cls: string;
+    div: string;
+    p: StudentSideEvalSummary;
+    t: StudentSideEvalSummary;
+  }>();
+  const groups = new Map<string, { classLevel: string; division: string; students: Student[] }>();
+
+  activeStudents.forEach((st) => {
+    const cls = normalizeTarbiyahClassName(st.classLevel);
+    const div = String(st.division || "A").trim().toUpperCase() || "A";
+    const key = `${cls}::${div}`;
+    const existing = groups.get(key);
+    if (existing) existing.students.push(st);
+    else groups.set(key, { classLevel: cls, division: div, students: [st] });
+
+    if (isDailyOnly && (qs.length === 0 || isHolidaySkipped)) return;
+
+    const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
+    const p = evaluateStudentSide(rec, "parent", parentOpenBuckets, parentOpenByBucket, parentOpenCount);
+    const t = evaluateStudentSide(rec, "teacher", teacherOpenBuckets, teacherOpenByBucket, teacherOpenCount);
+    studentEvalCache.set(st.id, { st, cls, div, p, t });
+
+    if (p.hasPendingDaily) parentSummary.daily++;
+    if (p.hasPendingWeekly) parentSummary.weekly++;
+    if (p.hasPendingCustom) parentSummary.custom++;
+    if (p.hasPendingTerm) parentSummary.term++;
+    if (t.hasPendingDaily) teacherSummary.daily++;
+    if (t.hasPendingWeekly) teacherSummary.weekly++;
+    if (t.hasPendingCustom) teacherSummary.custom++;
+    if (t.hasPendingTerm) teacherSummary.term++;
+  });
+
+  // Build class-division matrix & totals from cached evaluations.
+  const matrix: ClassDivisionProgressRow[] = [];
+  const totals = { students: 0, parentDone: 0, usthadDone: 0, bothDone: 0 };
+
+  groups.forEach((grp, key) => {
+    grp.students.sort(compareStudentsByRollAndName);
+    const pendingParents: Student[] = [];
+    const pendingUsthads: Student[] = [];
+    const pendingParentBucketsSet = new Set<TarbiyahCadenceBucketKey>();
+    const pendingTeacherBucketsSet = new Set<TarbiyahCadenceBucketKey>();
+    const pendingParentBucketsByStudentId: Record<string, TarbiyahCadenceBucketKey[]> = {};
+    const pendingTeacherBucketsByStudentId: Record<string, TarbiyahCadenceBucketKey[]> = {};
+    let completedParentsCount = 0;
+    let completedUsthadsCount = 0;
+    let bothCompletedCount = 0;
+
+    grp.students.forEach((st) => {
+      const cached = studentEvalCache.get(st.id);
+      if (!cached) return;
+      if (cached.p.isDone) {
+        completedParentsCount++;
+      } else if (!isDailyOnly || cached.p.openQuestionCount > 0) {
+        pendingParents.push(st);
+        pendingParentBucketsByStudentId[st.id] = cached.p.pendingBuckets;
+        cached.p.pendingBuckets.forEach((b) => pendingParentBucketsSet.add(b));
+      }
+      if (cached.t.isDone) {
+        completedUsthadsCount++;
+      } else if (!isDailyOnly || cached.t.openQuestionCount > 0) {
+        pendingUsthads.push(st);
+        pendingTeacherBucketsByStudentId[st.id] = cached.t.pendingBuckets;
+        cached.t.pendingBuckets.forEach((b) => pendingTeacherBucketsSet.add(b));
+      }
+      if (cached.p.isDone && cached.t.isDone) bothCompletedCount++;
+    });
+
+    const totalStudents = grp.students.length;
+    totals.students += totalStudents;
+    totals.parentDone += completedParentsCount;
+    totals.usthadDone += completedUsthadsCount;
+    totals.bothDone += bothCompletedCount;
+
+    matrix.push({
+      key,
+      classLevel: grp.classLevel,
+      division: grp.division,
+      label: `${grp.classLevel} · ഡിവിഷൻ ${grp.division}`,
+      students: grp.students,
+      totalStudents,
+      pendingParents,
+      completedParentsCount,
+      pendingUsthads,
+      completedUsthadsCount,
+      bothCompletedCount,
+      parentPct: totalStudents > 0 ? Math.round((completedParentsCount / totalStudents) * 100) : 0,
+      usthadPct: totalStudents > 0 ? Math.round((completedUsthadsCount / totalStudents) * 100) : 0,
+      pendingParentBuckets: Array.from(pendingParentBucketsSet),
+      pendingTeacherBuckets: Array.from(pendingTeacherBucketsSet),
+      pendingParentBucketsByStudentId,
+      pendingTeacherBucketsByStudentId,
+    });
+  });
+
+  matrix.sort((a, b) => {
+    const numA = parseInt(a.classLevel.replace(/\D/g, ""), 10) || 999;
+    const numB = parseInt(b.classLevel.replace(/\D/g, ""), 10) || 999;
+    if (numA !== numB) return numA - numB;
+    return a.division.localeCompare(b.division);
+  });
+
+  // Build staff effort leaderboard from the already-grouped matrix rows (zero re-evaluation!).
+  const activeUsthads = (usthads || []).filter((u) => u && u.isActive !== false);
+  const staffRows: StaffEffortRow[] = activeUsthads.map((u) => {
+    const cohorts = getUsthadAssignedCohorts(u).map((c) => ({
+      classLevel: normalizeTarbiyahClassName(c.classLevel),
+      division: c.division && c.division !== "All" ? c.division.trim().toUpperCase() : "All",
+    }));
+
+    let totalAssigned = 0;
+    let evaluatedCount = 0;
+    let parentVerifiedCount = 0;
+    const pendingStudents: Student[] = [];
+    const pendingBucketsSet = new Set<TarbiyahCadenceBucketKey>();
+    const pendingByClass: Array<{ label: string; studentNames: string[] }> = [];
+
+    matrix.forEach((row) => {
+      const matches = cohorts.some(
+        (c) => c.classLevel === row.classLevel && (c.division === "All" || c.division === row.division)
+      );
+      if (!matches) return;
+      totalAssigned += row.totalStudents;
+      evaluatedCount += row.completedUsthadsCount;
+      parentVerifiedCount += row.completedParentsCount;
+      if (row.pendingUsthads.length > 0) {
+        pendingStudents.push(...row.pendingUsthads);
+        row.pendingTeacherBuckets.forEach((b) => pendingBucketsSet.add(b));
+        pendingByClass.push({
+          label: row.label,
+          studentNames: row.pendingUsthads.map((s) => s.name),
+        });
+      }
+    });
+
+    pendingStudents.sort(compareStudentsByRollAndName);
+    return {
+      usthadId: u.id,
+      usthadName: u.name,
+      phone: u.phone,
+      classLabel: formatUsthadAssignmentsSummary(u),
+      totalAssigned,
+      evaluatedCount,
+      parentVerifiedCount,
+      completionPct: totalAssigned > 0 ? Math.round((evaluatedCount / totalAssigned) * 100) : 0,
+      pendingStudents,
+      pendingBuckets: Array.from(pendingBucketsSet),
+      pendingByClass,
+    };
+  });
+
+  staffRows.sort((a, b) => {
+    if (b.completionPct !== a.completionPct) return b.completionPct - a.completionPct;
+    return b.evaluatedCount - a.evaluatedCount;
+  });
+
+  return {
+    matrix,
+    staffRows,
+    periodPendingSummary: {
+      parent: parentSummary,
+      teacher: teacherSummary,
+    },
+    totals,
+  };
 }
 
 export interface RankedTarbiyahStudent {

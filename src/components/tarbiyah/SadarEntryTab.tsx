@@ -21,13 +21,13 @@ import {
   Student,
   StudentPinSourceType,
   StudentTarbiyahRecord,
+  TarbiyahCadenceBucketKey,
   TarbiyahCycle,
   computeTarbiyahQuestionMaxPoints,
   evaluateParentEntryLockStatus,
   getEffectiveStudentPinInfo,
   hasTarbiyahParentCompleted,
   hasTarbiyahTeacherCompleted,
-  hasTarbiyahTeacherProgress,
   isClassApplicableToTarbiyahCycle,
   isTarbiyahTeacherQuestion,
   normalizeTarbiyahClassName,
@@ -51,9 +51,11 @@ import {
   triggerTarbiyahHaptic,
 } from "../../utils/tarbiyahGamifiedFeedback";
 import {
+  ALL_TARBIYAH_CADENCE_BUCKETS,
   TarbiyahAvailabilityEvalOptions,
   buildPeriodHistoryTimeline,
-  evaluateSideActivePeriodCompletion,
+  doesPeriodKeyMatchBucket,
+  evaluateTarbiyahQuestionAvailability,
   formatPeriodKeyMl,
   formatQuestionSpecialSummaryMl,
   formatYmdWithWeekdayMl,
@@ -71,6 +73,10 @@ import {
   sortQuestionsPinnedFirst,
   ymdToMiddayIstMs,
 } from "../../utils/tarbiyahCadence";
+import {
+  compareStudentsByRollAndName,
+  formatCadenceBucketsMl,
+} from "../../utils/whatsappReminder";
 
 interface SadarEntryTabProps {
   cycle: TarbiyahCycle;
@@ -138,6 +144,14 @@ export default function SadarEntryTab({
     }),
     [isBackdatedDate, clampedDateYmd]
   );
+  // Pending status/badges MUST respect date locks (matching Reminders tab), unlike Sadar's override editor.
+  const statusEvalOptions = useMemo<TarbiyahAvailabilityEvalOptions>(
+    () => ({
+      targetPeriodKeyOverride: clampedDateYmd,
+      ...(isBackdatedDate ? { backdatedBypassTimeWindow: true } : {}),
+    }),
+    [isBackdatedDate, clampedDateYmd]
+  );
   const isSkippedSelectedDate = useMemo(
     () => (cycle.cadenceSchedules?.daily?.skippedDates || []).includes(clampedDateYmd),
     [cycle.cadenceSchedules?.daily?.skippedDates, clampedDateYmd]
@@ -185,41 +199,144 @@ export default function SadarEntryTab({
     return ["ALL", ...Array.from(set).sort()];
   }, [students, effectiveClass]);
 
-  const classStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return students
-      .filter((s) => {
-        if (!s || s.isActive === false) return false;
-        if (normalizeTarbiyahClassName(s.classLevel) !== effectiveClass) return false;
-        if (selectedDiv !== "ALL" && String(s.division || "A").toUpperCase() !== selectedDiv) return false;
-        if (q) {
-          const matchName = s.name.toLowerCase().includes(q);
-          const matchAdm = String(s.admissionNumber || "").toLowerCase().includes(q);
-          const matchRoll = String(s.rollNo ?? s.rollNumber ?? "").toLowerCase().includes(q);
-          if (!matchName && !matchAdm && !matchRoll) return false;
-        }
-        const rec = cycle.records?.[effectiveClass]?.[s.id];
-        const tEval = evaluateSideActivePeriodCompletion(cycle.questions, rec, "teacher", cycle, evalMs, evalOptions);
-        const pEval = evaluateSideActivePeriodCompletion(cycle.questions, rec, "parent", cycle, evalMs, evalOptions);
-        const tDone = tEval.openQuestionCount > 0 ? tEval.isDone : hasTarbiyahTeacherCompleted(rec, cycle.questions);
-        const pDone = pEval.openQuestionCount > 0 ? pEval.isDone : hasTarbiyahParentCompleted(rec);
+  // Precompute open questions and active period keys ONCE per side (matches Reminders tab logic & avoids O(students * questions) Date stalls).
+  const precomputedStatusSlots = useMemo(() => {
+    const cleanOverride = clampedDateYmd.trim();
+    const qs = cycle.questions || [];
+    const build = (side: "parent" | "teacher") => {
+      const byBucket = new Map<
+        TarbiyahCadenceBucketKey,
+        Array<{ id: string; isPeriodic: boolean; periodKey: string }>
+      >();
+      let openCount = 0;
+      qs.forEach((q) => {
+        if (!q || q.enabled !== false) return;
+        if (q.target !== "both" && q.target !== side) return;
+        const avail = evaluateTarbiyahQuestionAvailability(cycle, q, side, evalMs, statusEvalOptions);
+        if (!avail.isOpen) return;
+        const bucket = getQuestionCadenceBucket(q);
+        const periodic = isPeriodicBucket(bucket);
+        const periodKey = periodic
+          ? cleanOverride && doesPeriodKeyMatchBucket(bucket, cleanOverride)
+            ? cleanOverride
+            : resolveActivePeriodKeyForQuestion(cycle, q, side, evalMs)
+          : "term";
+        const slot = { id: q.id, isPeriodic: periodic, periodKey };
+        const arr = byBucket.get(bucket);
+        if (arr) arr.push(slot);
+        else byBucket.set(bucket, [slot]);
+        openCount++;
+      });
+      const openBuckets = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => byBucket.has(b));
+      return { byBucket, openBuckets, openCount };
+    };
+    return { parent: build("parent"), teacher: build("teacher") };
+  }, [cycle, evalMs, statusEvalOptions, clampedDateYmd]);
 
-        if (expandedStudentId === s.id) {
-          return true;
+  const { classStudents, entryFilterCounts, studentStatusMap } = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const statusMap = new Map<
+      string,
+      {
+        pDone: boolean;
+        tDone: boolean;
+        pendingParentCount: number;
+        pendingTeacherCount: number;
+        pendingParentLabel: string;
+        pendingTeacherLabel: string;
+      }
+    >();
+    const counts = {
+      all: 0,
+      teacher_pending: 0,
+      parent_pending: 0,
+      completed: 0,
+    };
+
+    const evalSide = (
+      rec: StudentTarbiyahRecord | undefined,
+      side: "parent" | "teacher"
+    ) => {
+      const cfg = side === "parent" ? precomputedStatusSlots.parent : precomputedStatusSlots.teacher;
+      const pendingBuckets: TarbiyahCadenceBucketKey[] = [];
+      let pendingCount = 0;
+      const sideLogs = rec?.periodLogs?.[side];
+      const sideScores = side === "parent" ? rec?.parentScores : rec?.teacherScores;
+
+      for (let i = 0; i < cfg.openBuckets.length; i++) {
+        const bucket = cfg.openBuckets[i];
+        const slots = cfg.byBucket.get(bucket);
+        if (!slots || slots.length === 0) continue;
+        let completedInBucket = 0;
+        let pendingInBucket = 0;
+        for (let j = 0; j < slots.length; j++) {
+          const s = slots[j];
+          const submitted = s.isPeriodic
+            ? Boolean(sideLogs?.[s.periodKey]?.[s.id])
+            : typeof sideScores?.[s.id] === "number" && !Number.isNaN(sideScores[s.id]);
+          if (submitted) completedInBucket++;
+          else pendingInBucket++;
         }
-        if (entryFilter === "teacher_pending") {
-          return !tDone;
+        if (pendingInBucket > 0 || completedInBucket === 0) {
+          pendingBuckets.push(bucket);
+          pendingCount += pendingInBucket;
         }
-        if (entryFilter === "parent_pending") {
-          return !pDone;
-        }
-        if (entryFilter === "completed") {
-          return tDone && pDone;
-        }
-        return true;
-      })
-      .sort((a, b) => Number(a.rollNo ?? a.rollNumber ?? 999) - Number(b.rollNo ?? b.rollNumber ?? 999));
-  }, [students, effectiveClass, selectedDiv, searchQuery, entryFilter, cycle, expandedStudentId, evalMs, evalOptions]);
+      }
+
+      const legacyDone =
+        side === "parent"
+          ? hasTarbiyahParentCompleted(rec)
+          : hasTarbiyahTeacherCompleted(rec, cycle.questions);
+      const isDone = cfg.openCount > 0 ? pendingBuckets.length === 0 : legacyDone;
+      const label = !isDone
+        ? formatCadenceBucketsMl(pendingBuckets.length > 0 ? pendingBuckets : cfg.openBuckets)
+        : "";
+      return { isDone, pendingCount, label };
+    };
+
+    const filtered: Student[] = [];
+    students.forEach((s) => {
+      if (!s || s.isActive === false) return;
+      if (normalizeTarbiyahClassName(s.classLevel) !== effectiveClass) return;
+      if (selectedDiv !== "ALL" && String(s.division || "A").toUpperCase() !== selectedDiv) return;
+      if (q) {
+        const matchName = s.name.toLowerCase().includes(q);
+        const matchAdm = String(s.admissionNumber || "").toLowerCase().includes(q);
+        const matchRoll = String(s.rollNo ?? s.rollNumber ?? "").toLowerCase().includes(q);
+        if (!matchName && !matchAdm && !matchRoll) return;
+      }
+
+      // Check both normalized class key and raw legacy class key so older submissions aren't miscounted as pending.
+      const rec = cycle.records?.[effectiveClass]?.[s.id] || cycle.records?.[s.classLevel]?.[s.id];
+      const pRes = evalSide(rec, "parent");
+      const tRes = evalSide(rec, "teacher");
+      statusMap.set(s.id, {
+        pDone: pRes.isDone,
+        tDone: tRes.isDone,
+        pendingParentCount: pRes.pendingCount,
+        pendingTeacherCount: tRes.pendingCount,
+        pendingParentLabel: pRes.label,
+        pendingTeacherLabel: tRes.label,
+      });
+
+      counts.all++;
+      if (!tRes.isDone) counts.teacher_pending++;
+      if (!pRes.isDone) counts.parent_pending++;
+      if (tRes.isDone && pRes.isDone) counts.completed++;
+
+      if (entryFilter === "teacher_pending" && tRes.isDone) return;
+      if (entryFilter === "parent_pending" && pRes.isDone) return;
+      if (entryFilter === "completed" && !(tRes.isDone && pRes.isDone)) return;
+      filtered.push(s);
+    });
+
+    filtered.sort(compareStudentsByRollAndName);
+    return {
+      classStudents: filtered,
+      entryFilterCounts: counts,
+      studentStatusMap: statusMap,
+    };
+  }, [students, effectiveClass, selectedDiv, searchQuery, entryFilter, cycle, precomputedStatusSlots]);
 
   const parentQs = useMemo(
     () =>
@@ -273,7 +390,7 @@ export default function SadarEntryTab({
   ) => {
     onUpdateCycle((prev) => {
       const cls = normalizeTarbiyahClassName(student.classLevel);
-      const existingRec = prev.records?.[cls]?.[student.id];
+      const existingRec = prev.records?.[cls]?.[student.id] || prev.records?.[student.classLevel]?.[student.id];
       const baseMap: Record<string, number> = {};
       const bonusMap: Record<string, boolean> = {};
       const checklistMap: Record<string, string[]> = {};
@@ -335,7 +452,7 @@ export default function SadarEntryTab({
   const handleRemarksChange = (student: Student, remarks: string) => {
     onUpdateCycle((prev) => {
       const cls = normalizeTarbiyahClassName(student.classLevel);
-      const existingRec = prev.records?.[cls]?.[student.id];
+      const existingRec = prev.records?.[cls]?.[student.id] || prev.records?.[student.classLevel]?.[student.id];
       const base: StudentTarbiyahRecord = existingRec || {
         studentId: student.id,
         studentName: student.name,
@@ -590,21 +707,24 @@ export default function SadarEntryTab({
           <div className={`flex items-center gap-1 p-1 rounded-xl border overflow-x-auto ${inputCls}`}>
             {(
               [
-                { id: "all", label: "എല്ലാവരും" },
-                { id: "teacher_pending", label: "ഉസ്താദ് ബാക്കി" },
-                { id: "parent_pending", label: "രക്ഷിതാവ് ബാക്കി" },
-                { id: "completed", label: "പൂർത്തിയായത്" },
-              ] as Array<{ id: EntryFilter; label: string }>
+                { id: "all", label: "എല്ലാവരും", count: entryFilterCounts.all },
+                { id: "teacher_pending", label: "ഉസ്താദ് ബാക്കി", count: entryFilterCounts.teacher_pending },
+                { id: "parent_pending", label: "രക്ഷിതാവ് ബാക്കി", count: entryFilterCounts.parent_pending },
+                { id: "completed", label: "പൂർത്തിയായത്", count: entryFilterCounts.completed },
+              ] as Array<{ id: EntryFilter; label: string; count: number }>
             ).map((f) => (
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setEntryFilter(f.id)}
-                className={`min-h-[36px] px-3 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer ${
+                onClick={() => {
+                  setEntryFilter(f.id);
+                  setExpandedStudentId(null);
+                }}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer tabular-nums ${
                   entryFilter === f.id ? "bg-emerald-600 text-white" : "text-slate-600 dark:text-slate-300"
                 }`}
               >
-                {f.label}
+                {f.label} ({f.count})
               </button>
             ))}
           </div>
@@ -620,16 +740,16 @@ export default function SadarEntryTab({
         <div className="space-y-3">
           {classStudents.map((st, idx) => {
             const cls = normalizeTarbiyahClassName(st.classLevel);
-            const rec = cycle.records?.[cls]?.[st.id];
+            const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
             const isExpanded = expandedStudentId === st.id;
             const studentRoleView = roleViewByStudent[st.id] || "teacher";
-            const pEval = evaluateSideActivePeriodCompletion(cycle.questions, rec, "parent", cycle, evalMs, evalOptions);
-            const tEval = evaluateSideActivePeriodCompletion(cycle.questions, rec, "teacher", cycle, evalMs, evalOptions);
-            const pDone = pEval.openQuestionCount > 0 ? pEval.isDone : hasTarbiyahParentCompleted(rec);
-            const tDone =
-              tEval.openQuestionCount > 0
-                ? tEval.isDone
-                : hasTarbiyahTeacherCompleted(rec, cycle.questions) || hasTarbiyahTeacherProgress(rec, cycle.questions);
+            const cachedStatus = studentStatusMap.get(st.id);
+            const pDone = cachedStatus ? cachedStatus.pDone : hasTarbiyahParentCompleted(rec);
+            const tDone = cachedStatus ? cachedStatus.tDone : hasTarbiyahTeacherCompleted(rec, cycle.questions);
+            const pendingParentCount = cachedStatus?.pendingParentCount ?? 0;
+            const pendingTeacherCount = cachedStatus?.pendingTeacherCount ?? 0;
+            const pendingParentLabel = cachedStatus?.pendingParentLabel || "";
+            const pendingTeacherLabel = cachedStatus?.pendingTeacherLabel || "";
             const stOv = cycle.unlockedParentStudentIds?.[st.id] as
               | { unlockedAt?: string; unlockedUntil?: string; extendedUntil?: string; targetPeriodKey?: string }
               | undefined;
@@ -683,11 +803,11 @@ export default function SadarEntryTab({
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                       {cls} {st.division || "A"} ·{" "}
                       <span className={pDone ? "text-emerald-600 dark:text-emerald-400 font-bold" : "text-amber-600 dark:text-amber-400"}>
-                        രക്ഷിതാവ് {pDone ? "✓" : "ബാക്കി"}
+                        രക്ഷിതാവ് {pDone ? "✓" : pendingParentLabel ? `ബാക്കി (${pendingParentLabel})` : "ബാക്കി"}
                       </span>{" "}
                       ·{" "}
                       <span className={tDone ? "text-emerald-600 dark:text-emerald-400 font-bold" : "text-amber-600 dark:text-amber-400"}>
-                        ഉസ്താദ് {tDone ? "✓" : "ബാക്കി"}
+                        ഉസ്താദ് {tDone ? "✓" : pendingTeacherLabel ? `ബാക്കി (${pendingTeacherLabel})` : "ബാക്കി"}
                       </span>
                       {pinInfo.pin && (
                         <>
@@ -746,7 +866,7 @@ export default function SadarEntryTab({
                             studentRoleView === "teacher" ? "bg-emerald-600 text-white" : "text-slate-600 dark:text-slate-300"
                           }`}
                         >
-                          ഉസ്താദ് മൂല്യനിർണ്ണയം {tEval.pendingCount > 0 ? `(${tEval.pendingCount} ബാക്കി)` : ""}
+                          ഉസ്താദ് മൂല്യനിർണ്ണയം {pendingTeacherCount > 0 ? `(${pendingTeacherCount} ബാക്കി)` : ""}
                         </button>
                         <button
                           type="button"
@@ -755,7 +875,7 @@ export default function SadarEntryTab({
                             studentRoleView === "parent" ? "bg-emerald-600 text-white" : "text-slate-600 dark:text-slate-300"
                           }`}
                         >
-                          രക്ഷിതാവ് (കാണാൻ മാത്രം) {pEval.pendingCount > 0 ? `(${pEval.pendingCount} ബാക്കി)` : ""}
+                          രക്ഷിതാവ് (കാണാൻ മാത്രം) {pendingParentCount > 0 ? `(${pendingParentCount} ബാക്കി)` : ""}
                         </button>
                       </div>
 

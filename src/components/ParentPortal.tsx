@@ -488,7 +488,16 @@ function buildStudentPayloadFromRaw(
       const visEval = evaluateTarbiyahPortalVisibility(tc);
       if (visEval.status === "hidden") return null;
 
-      const rawRec = tc.records?.[cls]?.[studentObj.id] || null;
+      let rawRec: StudentTarbiyahRecord | null =
+        tc.records?.[cls]?.[studentObj.id] || tc.records?.[studentObj.classLevel]?.[studentObj.id] || null;
+      if (!rawRec && tc.records) {
+        for (const [k, recMap] of Object.entries(tc.records)) {
+          if (k !== cls && normalizeHubClass(k) === cls && recMap?.[studentObj.id]) {
+            rawRec = recMap[studentObj.id];
+            break;
+          }
+        }
+      }
       const recalcOwnRec = rawRec
         ? recalculateStudentTarbiyahRecord(rawRec, tc.questions || [], tc)
         : null;

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useTransition } from "react";
 import {
   AlertTriangle,
   CalendarDays,
@@ -17,22 +17,17 @@ import {
   StudentPinSourceType,
   TarbiyahCycle,
   getEffectiveStudentPinInfo,
-  isClassApplicableToTarbiyahCycle,
   normalizeTarbiyahClassName,
 } from "../../types";
 import {
   ClassDivisionProgressRow,
   StaffEffortRow,
-  computeClassProgressMatrix,
-  computeStaffEffortLeaderboard,
+  computeRemindersDashboardSnapshot,
 } from "../../utils/tarbiyahEngine";
 import {
-  ALL_TARBIYAH_CADENCE_BUCKETS,
   TarbiyahAvailabilityEvalOptions,
   formatYmdWithWeekdayMl,
   getQuestionCadenceBucket,
-  hasPendingQuestionsInActivePeriod,
-  isCustomIntervalBucket,
   resolveCycleTermDateBounds,
   shiftYmd,
   ymdToMiddayIstMs,
@@ -95,6 +90,8 @@ export default function SadarRemindersStaffTab({
   const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
   const [recentlyUnlockedId, setRecentlyUnlockedId] = useState<string | null>(null);
 
+  const [, startTransition] = useTransition();
+
   const hasDailyQuestions = useMemo(
     () =>
       (cycle.questions || []).some(
@@ -116,12 +113,17 @@ export default function SadarRemindersStaffTab({
     [isBackdatedDate, clampedDateYmd]
   );
 
-  const matrix = useMemo(
-    () => computeClassProgressMatrix(cycle, students, evalMs, evalOptions, effectiveCadenceScope),
-    [cycle, students, evalMs, evalOptions, effectiveCadenceScope]
-  );
-  const staffRows = useMemo(
-    () => computeStaffEffortLeaderboard(cycle, students, usthads, evalMs, evalOptions, effectiveCadenceScope),
+  // Single-pass dashboard computation (hoists question availability & period keys outside student loop).
+  const { matrix, staffRows, periodPendingSummary, totals } = useMemo(
+    () =>
+      computeRemindersDashboardSnapshot(
+        cycle,
+        students,
+        usthads,
+        evalMs,
+        evalOptions,
+        effectiveCadenceScope
+      ),
     [cycle, students, usthads, evalMs, evalOptions, effectiveCadenceScope]
   );
 
@@ -148,75 +150,19 @@ export default function SadarRemindersStaffTab({
     return map;
   }, [matrix, usthads]);
 
-  const periodPendingSummary = useMemo(() => {
-    const active = students.filter(
-      (s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel)
-    );
-    const parent = { daily: 0, weekly: 0, custom: 0, term: 0 };
-    const teacher = { daily: 0, weekly: 0, custom: 0, term: 0 };
-    if (effectiveCadenceScope === "daily_only" && isSelectedDateHoliday) {
-      return { parent, teacher };
-    }
-    const qsForSummary =
-      effectiveCadenceScope === "daily_only"
-        ? (cycle.questions || []).filter(
-            (q) => q && q.enabled !== false && getQuestionCadenceBucket(q) === "daily"
-          )
-        : cycle.questions;
-    const customBuckets = ALL_TARBIYAH_CADENCE_BUCKETS.filter((b) => isCustomIntervalBucket(b));
-    active.forEach((st) => {
-      const cls = normalizeTarbiyahClassName(st.classLevel);
-      const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
-      const pInfo = hasPendingQuestionsInActivePeriod(
-        qsForSummary,
-        rec,
-        "parent",
-        cycle,
-        evalMs,
-        evalOptions
-      );
-      const tInfo = hasPendingQuestionsInActivePeriod(
-        qsForSummary,
-        rec,
-        "teacher",
-        cycle,
-        evalMs,
-        evalOptions
-      );
-      if ((pInfo.pendingByCadence.daily || 0) > 0) parent.daily++;
-      if ((pInfo.pendingByCadence.weekly || 0) > 0) parent.weekly++;
-      if (customBuckets.some((b) => (pInfo.pendingByCadence[b] || 0) > 0)) parent.custom++;
-      if ((pInfo.pendingByCadence.term || 0) > 0) parent.term++;
-      if ((tInfo.pendingByCadence.daily || 0) > 0) teacher.daily++;
-      if ((tInfo.pendingByCadence.weekly || 0) > 0) teacher.weekly++;
-      if (customBuckets.some((b) => (tInfo.pendingByCadence[b] || 0) > 0)) teacher.custom++;
-      if ((tInfo.pendingByCadence.term || 0) > 0) teacher.term++;
-    });
-    return { parent, teacher };
-  }, [cycle, students, evalMs, evalOptions, effectiveCadenceScope, isSelectedDateHoliday]);
-
-  const totals = useMemo(() => {
-    return matrix.reduce(
-      (acc, r) => {
-        acc.students += r.totalStudents;
-        acc.parentDone += r.completedParentsCount;
-        acc.usthadDone += r.completedUsthadsCount;
-        acc.bothDone += r.bothCompletedCount;
-        return acc;
-      },
-      { students: 0, parentDone: 0, usthadDone: 0, bothDone: 0 }
-    );
-  }, [matrix]);
-
   const resolvedInst = (madrasaId || cycle?.madrasaId || madrasaRegNo || madrasaName || "default").trim();
   const resolvedMadrasaLabel = (madrasaRegNo || madrasaName || "").trim() || undefined;
+  const formattedDateLabel = useMemo(
+    () => formatYmdWithWeekdayMl(clampedDateYmd),
+    [clampedDateYmd]
+  );
 
   const dateContextLabel =
     effectiveCadenceScope === "daily_only"
-      ? `${formatYmdWithWeekdayMl(clampedDateYmd)} (പ്രതിദിനം മാത്രം)`
+      ? `${formattedDateLabel} (പ്രതിദിനം മാത്രം)`
       : isBackdatedDate
-      ? `${formatYmdWithWeekdayMl(clampedDateYmd)} + ആഴ്ച/മാസ/ടേം`
-      : `${formatYmdWithWeekdayMl(clampedDateYmd)}`;
+      ? `${formattedDateLabel} + ആഴ്ച/മാസ/ടേം`
+      : formattedDateLabel;
 
   const buildStudentParentMessage = (st: Student, row?: ClassDivisionProgressRow) => {
     const cls = normalizeTarbiyahClassName(st.classLevel);
@@ -283,6 +229,55 @@ export default function SadarRemindersStaffTab({
 
     return `*${madrasaName}*\nപ്രിയ ${u.usthadName},\n"${cycle.title}" തർബിയ്യത്ത് എൻട്രിയിൽ *${pendingCount}* കുട്ടികൾ ബാക്കിയുണ്ട്.\nതീയതി: ${dateContextLabel}${cadenceLine}${detailBlock}\n\nഉസ്താദ് പോർട്ടൽ: ${portalUrl}\nദയവായി ഉടൻ പൂർത്തിയാക്കുക.`;
   };
+
+  // Pre-build & memoize class broadcast WhatsApp URLs so unrelated UI taps do zero encoding work.
+  const classBroadcastMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        parentMsg: string;
+        parentWa: ReturnType<typeof buildWhatsAppShareUrl> | null;
+        usthadMsg: string;
+        usthadWa: ReturnType<typeof buildWhatsAppShareUrl> | null;
+      }
+    >();
+    matrix.forEach((row) => {
+      const parentMsg = row.pendingParents.length > 0 ? buildBroadcastMessage(row, "parent") : "";
+      const parentWa = parentMsg ? buildWhatsAppShareUrl(undefined, parentMsg) : null;
+      const usthadMsg = row.pendingUsthads.length > 0 ? buildBroadcastMessage(row, "usthad") : "";
+      const assignedUsthad = (usthadsByClassDiv.get(row.key) || [])[0];
+      const usthadWa = usthadMsg ? buildWhatsAppShareUrl(assignedUsthad?.phone, usthadMsg) : null;
+      map.set(row.key, { parentMsg, parentWa, usthadMsg, usthadWa });
+    });
+    return map;
+  }, [matrix, usthadsByClassDiv, resolvedInst, resolvedMadrasaLabel, madrasaName, cycle.id, cycle.title, dateContextLabel]);
+
+  // Pre-build & memoize staff reminder WhatsApp URLs.
+  const staffMessageMap = useMemo(() => {
+    const map = new Map<string, { msg: string; waShare: ReturnType<typeof buildWhatsAppShareUrl> | null }>();
+    staffRows.forEach((u) => {
+      const msg = u.pendingStudents.length > 0 ? buildStaffMessage(u) : "";
+      const waShare = msg ? buildWhatsAppShareUrl(u.phone, msg) : null;
+      map.set(u.usthadId, { msg, waShare });
+    });
+    return map;
+  }, [staffRows, resolvedInst, madrasaName, cycle.title, dateContextLabel]);
+
+  // Memoize active modal rows so copy/unlock/tab clicks inside modal stay instant.
+  const modalStudentItems = useMemo(() => {
+    if (!modalRow) return [];
+    const list = modalSide === "parent" ? modalRow.pendingParents : modalRow.pendingUsthads;
+    return list.map((st) => {
+      const studentBuckets =
+        modalSide === "parent"
+          ? modalRow.pendingParentBucketsByStudentId?.[st.id] || []
+          : modalRow.pendingTeacherBucketsByStudentId?.[st.id] || [];
+      const studentCadenceLabel = formatCadenceBucketsMl(studentBuckets);
+      const pMsg = modalSide === "parent" ? buildStudentParentMessage(st, modalRow) : "";
+      const pWa = modalSide === "parent" ? buildWhatsAppShareUrl(st.phone, pMsg) : null;
+      return { st, studentCadenceLabel, pMsg, pWa };
+    });
+  }, [modalRow, modalSide, includePinInParentMsg, resolvedInst, resolvedMadrasaLabel, madrasaName, cycle.id, cycle.title, cycle.parentPinSource, dateContextLabel]);
 
   const madrasaWideSummary = useMemo(() => {
     const targetSide = groupListTarget;
@@ -390,7 +385,7 @@ export default function SadarRemindersStaffTab({
     : "bg-white border-slate-200 text-slate-900";
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 touch-manipulation">
       {/* Date Switcher Bar */}
       <div className={`p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2.5 ${surfaceCls}`}>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -401,7 +396,7 @@ export default function SadarRemindersStaffTab({
           <button
             type="button"
             disabled={clampedDateYmd <= termBounds.startYmd}
-            onClick={() => setSelectedDateYmd(shiftYmd(clampedDateYmd, -1))}
+            onClick={() => startTransition(() => setSelectedDateYmd(shiftYmd(clampedDateYmd, -1)))}
             className={`min-h-[40px] min-w-[40px] px-2 rounded-xl border disabled:opacity-40 flex items-center justify-center cursor-pointer transition ${
               themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-800"
             }`}
@@ -417,7 +412,7 @@ export default function SadarRemindersStaffTab({
             max={termBounds.maxEditableYmd}
             onChange={(e) => {
               const v = e.target.value;
-              if (/^\d{4}-\d{2}-\d{2}$/.test(v)) setSelectedDateYmd(v);
+              if (/^\d{4}-\d{2}-\d{2}$/.test(v)) startTransition(() => setSelectedDateYmd(v));
             }}
             aria-label="റിമൈൻഡർ തീയതി തിരഞ്ഞെടുക്കുക"
             className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-mono font-extrabold outline-none focus:border-emerald-500 tabular-nums ${
@@ -427,7 +422,7 @@ export default function SadarRemindersStaffTab({
           <button
             type="button"
             disabled={clampedDateYmd >= termBounds.maxEditableYmd}
-            onClick={() => setSelectedDateYmd(shiftYmd(clampedDateYmd, 1))}
+            onClick={() => startTransition(() => setSelectedDateYmd(shiftYmd(clampedDateYmd, 1)))}
             className={`min-h-[40px] min-w-[40px] px-2 rounded-xl border disabled:opacity-40 flex items-center justify-center cursor-pointer transition ${
               themeDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200 text-slate-800"
             }`}
@@ -439,7 +434,7 @@ export default function SadarRemindersStaffTab({
           {isBackdatedDate && (
             <button
               type="button"
-              onClick={() => setSelectedDateYmd(termBounds.maxEditableYmd)}
+              onClick={() => startTransition(() => setSelectedDateYmd(termBounds.maxEditableYmd))}
               className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer transition"
             >
               ഇന്ന്
@@ -456,7 +451,7 @@ export default function SadarRemindersStaffTab({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => setCadenceScope(opt.id as "all" | "daily_only")}
+                  onClick={() => startTransition(() => setCadenceScope(opt.id as "all" | "daily_only"))}
                   className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap transition ${
                     cadenceScope === opt.id
                       ? "bg-emerald-600 text-white"
@@ -471,18 +466,18 @@ export default function SadarRemindersStaffTab({
           <p className="text-xs font-bold tabular-nums text-slate-600 dark:text-slate-300">
             {effectiveCadenceScope === "daily_only"
               ? isSelectedDateHoliday
-                ? `${formatYmdWithWeekdayMl(clampedDateYmd)} — അവധി ദിനം (ഓർമ്മപ്പെടുത്തലുകൾ ഇല്ല)`
-                : `${formatYmdWithWeekdayMl(clampedDateYmd)} — ഈ ദിവസത്തെ (പ്രതിദിനം) വിവരങ്ങൾ മാത്രം`
+                ? `${formattedDateLabel} — അവധി ദിനം (ഓർമ്മപ്പെടുത്തലുകൾ ഇല്ല)`
+                : `${formattedDateLabel} — ഈ ദിവസത്തെ (പ്രതിദിനം) വിവരങ്ങൾ മാത്രം`
               : isBackdatedDate
-              ? `${formatYmdWithWeekdayMl(clampedDateYmd)} — പ്രതിദിനം + ആഴ്ച/മാസ/ടേം വിവരങ്ങൾ`
-              : `ഇന്ന് (${formatYmdWithWeekdayMl(clampedDateYmd)}) — പ്രതിദിനം + നിലവിലെ ആഴ്ച/മാസ/ടേം`}
+              ? `${formattedDateLabel} — പ്രതിദിനം + ആഴ്ച/മാസ/ടേം വിവരങ്ങൾ`
+              : `ഇന്ന് (${formattedDateLabel}) — പ്രതിദിനം + നിലവിലെ ആഴ്ച/മാസ/ടേം`}
           </p>
         </div>
       </div>
 
       {effectiveCadenceScope === "daily_only" && isSelectedDateHoliday && (
         <div className="p-3.5 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-xs font-bold text-amber-800 dark:text-amber-200">
-          തിരഞ്ഞെടുത്ത തീയതി ({formatYmdWithWeekdayMl(clampedDateYmd)}) അവധി ദിനമായി സ്കിപ്പ് ചെയ്തിരിക്കുന്നതിനാൽ ഈ ദിവസത്തെ പ്രതിദിന ഓർമ്മപ്പെടുത്തലുകൾ ഇല്ല. ആഴ്ച/മാസ വിവരങ്ങൾ കാണാൻ &ldquo;എല്ലാ പിരീഡും&rdquo; തിരഞ്ഞെടുക്കുക.
+          തിരഞ്ഞെടുത്ത തീയതി ({formattedDateLabel}) അവധി ദിനമായി സ്കിപ്പ് ചെയ്തിരിക്കുന്നതിനാൽ ഈ ദിവസത്തെ പ്രതിദിന ഓർമ്മപ്പെടുത്തലുകൾ ഇല്ല. ആഴ്ച/മാസ വിവരങ്ങൾ കാണാൻ &ldquo;എല്ലാ പിരീഡും&rdquo; തിരഞ്ഞെടുക്കുക.
         </div>
       )}
 
@@ -700,11 +695,11 @@ export default function SadarRemindersStaffTab({
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {matrix.map((row) => {
-              const parentMsg = row.pendingParents.length > 0 ? buildBroadcastMessage(row, "parent") : "";
-              const parentWa = parentMsg ? buildWhatsAppShareUrl(undefined, parentMsg) : null;
-              const usthadMsg = row.pendingUsthads.length > 0 ? buildBroadcastMessage(row, "usthad") : "";
-              const assignedUsthad = (usthadsByClassDiv.get(row.key) || [])[0];
-              const usthadWa = usthadMsg ? buildWhatsAppShareUrl(assignedUsthad?.phone, usthadMsg) : null;
+              const cached = classBroadcastMap.get(row.key);
+              const parentMsg = cached?.parentMsg || "";
+              const parentWa = cached?.parentWa || null;
+              const usthadMsg = cached?.usthadMsg || "";
+              const usthadWa = cached?.usthadWa || null;
               return (
                 <div key={row.key} className="py-3 flex flex-col gap-2">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -866,8 +861,9 @@ export default function SadarRemindersStaffTab({
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {staffRows.map((u, idx) => {
-                const msg = u.pendingStudents.length > 0 ? buildStaffMessage(u) : "";
-                const waShare = msg ? buildWhatsAppShareUrl(u.phone, msg) : null;
+                const cached = staffMessageMap.get(u.usthadId);
+                const msg = cached?.msg || "";
+                const waShare = cached?.waShare || null;
                 return (
                   <div key={u.usthadId} className="py-3 flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-3">
@@ -990,22 +986,15 @@ export default function SadarRemindersStaffTab({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-2.5">
-              {(modalSide === "parent" ? modalRow.pendingParents : modalRow.pendingUsthads).length === 0 ? (
+              {modalStudentItems.length === 0 ? (
                 <p className="text-center text-sm text-emerald-600 font-bold py-6">
                   എല്ലാവരും പൂർത്തിയാക്കി!
                 </p>
               ) : (
-                (modalSide === "parent" ? modalRow.pendingParents : modalRow.pendingUsthads).map((st) => {
-                  const pMsg = buildStudentParentMessage(st, modalRow);
-                  const pWa = buildWhatsAppShareUrl(st.phone, pMsg);
+                modalStudentItems.map(({ st, studentCadenceLabel, pMsg, pWa }) => {
                   const isUnlockedNow =
                     recentlyUnlockedId === st.id ||
                     Boolean(cycle.unlockedParentStudentIds?.[st.id]);
-                  const studentBuckets =
-                    modalSide === "parent"
-                      ? modalRow.pendingParentBucketsByStudentId?.[st.id] || []
-                      : modalRow.pendingTeacherBucketsByStudentId?.[st.id] || [];
-                  const studentCadenceLabel = formatCadenceBucketsMl(studentBuckets);
                   return (
                     <div
                       key={st.id}
@@ -1047,15 +1036,17 @@ export default function SadarRemindersStaffTab({
                                   : "അൺലോക്ക്"}
                               </span>
                             </button>
-                            <a
-                              href={pWa.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>WhatsApp</span>
-                            </a>
+                            {pWa && (
+                              <a
+                                href={pWa.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>WhatsApp</span>
+                              </a>
+                            )}
                             <button
                               type="button"
                               onClick={() => void copyText(`st_${st.id}`, pMsg)}

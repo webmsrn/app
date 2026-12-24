@@ -1533,7 +1533,7 @@ export default function UsthadPortal({
 
       const savedTeacherDone =
         savedUsthadPendEval.openQuestionCount > 0
-          ? savedUsthadPendEval.isDone
+          ? savedUsthadPendEval.pendingBuckets.length === 0
           : teacherQuestions.length > 0
           ? teacherQuestions.every(
               (q) =>
@@ -1544,7 +1544,7 @@ export default function UsthadPortal({
 
       const teacherDone =
         usthadPendEval.openQuestionCount > 0
-          ? usthadPendEval.isDone
+          ? usthadPendEval.pendingBuckets.length === 0
           : teacherQuestions.length > 0
           ? teacherQuestions.every(
               (q) =>
@@ -1690,7 +1690,15 @@ export default function UsthadPortal({
 
   const applyTarbiyahDraftsForCycleDate = useCallback(
     (cycle: any, dateYmd: string) => {
-      const rawClsRecs = cycle?.records?.[assignedClass] || {};
+      const rawClsRecs: Record<string, any> = {};
+      Object.entries(cycle?.records || {}).forEach(([k, recMap]) => {
+        if (k !== assignedClass && normalizeHubClass(k) === assignedClass && recMap && typeof recMap === "object") {
+          Object.assign(rawClsRecs, recMap);
+        }
+      });
+      if (cycle?.records?.[assignedClass]) {
+        Object.assign(rawClsRecs, cycle.records[assignedClass]);
+      }
       const clsRecs =
         assignedDiv === "All"
           ? rawClsRecs
@@ -2026,7 +2034,15 @@ export default function UsthadPortal({
       0
     );
     const recordsPatch: Record<string, StudentTarbiyahRecord> = {};
-    const existingRecs = activeTarbiyahCycle?.records?.[assignedClass] || {};
+    const existingRecs: Record<string, StudentTarbiyahRecord> = {};
+    Object.entries(activeTarbiyahCycle?.records || {}).forEach(([k, recMap]) => {
+      if (k !== assignedClass && normalizeHubClass(k) === assignedClass && recMap && typeof recMap === "object") {
+        Object.assign(existingRecs, recMap);
+      }
+    });
+    if (activeTarbiyahCycle?.records?.[assignedClass]) {
+      Object.assign(existingRecs, activeTarbiyahCycle.records[assignedClass]);
+    }
     const nowIso = new Date().toISOString();
 
     scopedStudents.forEach((st) => {

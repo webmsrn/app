@@ -60,7 +60,7 @@ import {
   StudentPinSourceType,
   SiblingSecurityMode,
   isClassApplicableToTarbiyahCycle,
-  hasTarbiyahTeacherProgress,
+  hasTarbiyahTeacherCompleted,
   hasTarbiyahParentCompleted,
 } from "../types";
 import { loadTarbiyahV2Store } from "../utils/tarbiyahStore";
@@ -554,10 +554,18 @@ export default function MadrasaCentralHub({
       const clsStudents = students.filter(
         (s) => s && s.isActive !== false && normalizeHubClass(s.classLevel) === cls
       );
-      const clsRecords = records[cls] || {};
+      const clsRecords: Record<string, any> = {};
+      Object.entries(records).forEach(([k, recMap]) => {
+        if (k !== cls && normalizeHubClass(k) === cls && recMap && typeof recMap === "object") {
+          Object.assign(clsRecords, recMap);
+        }
+      });
+      if (records[cls]) {
+        Object.assign(clsRecords, records[cls]);
+      }
       const evaluatedCount = clsStudents.filter((s) => {
-        const r = clsRecords[s.id];
-        return hasTarbiyahTeacherProgress(r, cycle?.questions) || hasTarbiyahParentCompleted(r);
+        const r = clsRecords[s.id] || records[s.classLevel]?.[s.id];
+        return hasTarbiyahTeacherCompleted(r, cycle?.questions) || hasTarbiyahParentCompleted(r);
       }).length;
       const assignedUsthad = usthads.find(
         (u) => u.isActive !== false && getUsthadAssignedClasses(u).includes(cls)
