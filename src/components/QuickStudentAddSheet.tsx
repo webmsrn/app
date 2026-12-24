@@ -36,6 +36,7 @@ import {
   downloadMasterStudentExcel,
   buildParentPortalUrl,
 } from "../utils/centralHubSync";
+import { buildWhatsAppShareUrl } from "../utils/whatsappReminder";
 import {
   evaluateStudentMeeladCategory,
   getCategoryOptionsForGender,
@@ -513,11 +514,7 @@ export default function QuickStudentAddSheet({
       `*${formName || "വിദ്യാർത്ഥി"}* (${formClass} · Div ${formDivision}) പരീക്ഷാ ഫലം, തർബിയ്യത്ത്, മീലാദ് വിവരങ്ങൾ, ഹാജർ & ടൈംടേബിൾ എന്നിവ പരിശോധിക്കാനുള്ള ലിങ്ക്:\n\n` +
       (pinToShare ? `🔑 *ലോഗിൻ PIN:* *${pinToShare}*\n` : "") +
       `🔗 *പോർട്ടൽ ലിങ്ക്:* ${portalLink}`;
-    const cleanPhone = formPhone.replace(/\D/g, "");
-    const targetUrl =
-      cleanPhone.length >= 10
-        ? `https://wa.me/${cleanPhone.length === 10 ? "91" + cleanPhone : cleanPhone}?text=${encodeURIComponent(msg)}`
-        : `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+    const targetUrl = buildWhatsAppShareUrl(formPhone, msg).url;
     setPendingWaConfirm({
       url: targetUrl,
       studentName: formName || "വിദ്യാർത്ഥി",

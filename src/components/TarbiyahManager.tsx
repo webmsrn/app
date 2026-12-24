@@ -891,7 +891,7 @@ export default function TarbiyahManager({
                 madrasaId={canonicalId}
                 madrasaName={madrasaName}
                 madrasaRegNo={madrasaRegNo}
-                onUnlockStudent={(studentId) => {
+                onUnlockStudent={(studentId, targetPeriodKey) => {
                   handleUpdateActiveCycle((prev) => ({
                     ...prev,
                     unlockedParentStudentIds: {
@@ -900,6 +900,7 @@ export default function TarbiyahManager({
                         unlockedAt: new Date().toISOString(),
                         unlockedById: "sadar",
                         unlockedByName: "സദർ ഉസ്താദ്",
+                        ...(targetPeriodKey ? { targetPeriodKey } : {}),
                       },
                     },
                     updatedAt: new Date().toISOString(),

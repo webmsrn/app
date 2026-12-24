@@ -65,6 +65,10 @@ import {
 } from "../types";
 import { loadTarbiyahV2Store } from "../utils/tarbiyahStore";
 import {
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+} from "../utils/whatsappReminder";
+import {
   ClassDivisionEntry,
   DEFAULT_USTHAD_PERMISSIONS,
   normalizeHubClass,
@@ -1021,19 +1025,21 @@ export default function MadrasaCentralHub({
       `ഉസ്താദ്: ${u.name} (${scopeSummary})\n` +
       `PIN: ${u.pin}\n` +
       `ലിങ്ക്: ${directUrl}`;
-    try {
-      await navigator.clipboard.writeText(directUrl);
+    const copiedUrl = await copyTextToClipboard(directUrl);
+    if (copiedUrl) {
       setCopiedUsthadId(u.id);
       setTimeout(() => setCopiedUsthadId((prev) => (prev === u.id ? null : prev)), 2500);
       showToast(`${u.name} ഉസ്താദിന്റെ PIN പോർട്ടൽ ലിങ്ക് കോപ്പി ചെയ്തു!`);
-    } catch {
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast("ലിങ്ക് കോപ്പി ചെയ്തു!");
-      } catch {
-        showToast(directUrl);
-      }
+      return;
     }
+    const copiedFull = await copyTextToClipboard(text);
+    if (copiedFull) {
+      setCopiedUsthadId(u.id);
+      setTimeout(() => setCopiedUsthadId((prev) => (prev === u.id ? null : prev)), 2500);
+      showToast("ലിങ്ക് കോപ്പി ചെയ്തു!");
+      return;
+    }
+    showToast("കോപ്പി ആയില്ല — ലിങ്ക് നേരിട്ട് തിരഞ്ഞെടുക്കുക: " + directUrl);
   };
 
   const shareUsthadOnWhatsApp = (u: CentralUsthad) => {
@@ -1047,10 +1053,7 @@ export default function MadrasaCentralHub({
       `ചുമതല: *${scopeSummary}*\n` +
       `ലോഗിൻ PIN: *${u.pin}*\n\n` +
       `താഴെ കാണുന്ന ലിങ്കിൽ ക്ലിക്ക് ചെയ്ത് ഈ PIN നൽകി നിങ്ങളുടെ ക്ലാസിലെ കുട്ടികൾ, മാർക്ക് എൻട്രി, തർബിയ്യത്ത് എന്നിവ കൈകാര്യം ചെയ്യാം:\n${directUrl}`;
-    const phone = (u.phone || "").replace(/\D/g, "");
-    const waUrl = phone
-      ? `https://wa.me/${phone.startsWith("91") ? phone : `91${phone}`}?text=${encodeURIComponent(msg)}`
-      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    const waUrl = buildWhatsAppShareUrl(u.phone, msg).url;
     const a = document.createElement("a");
     a.href = waUrl;
     a.target = "_blank";
@@ -2013,9 +2016,10 @@ export default function MadrasaCentralHub({
                             <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
                               {row.pendingCount > 0 && (
                                 <a
-                                  href={`https://wa.me/?text=${encodeURIComponent(
+                                  href={buildWhatsAppShareUrl(
+                                    row.assignedUsthad?.phone,
                                     `അസ്സലാമു അലൈകും ${row.assignedUsthad?.name || "ഉസ്താദ്"},\n${madrasaName} തർബിയ്യത്ത് നിരന്തര മൂല്യനിർണ്ണയം (${tarbiyahTrackerData.cycle?.title || "തർബിയ്യത്ത് ടേം"}) - താങ്കളുടെ ക്ലാസിൽ (${row.classLevel}) ${row.pendingCount} കുട്ടികളുടെ എൻട്രി ബാക്കിയുണ്ട്. ദയവായി എത്രയും വേഗം പൂർത്തിയാക്കുമല്ലോ.\n\n- സദർ ഉസ്താദ്`
-                                  )}`}
+                                  ).url}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="min-h-[36px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer transition shadow-2xs"

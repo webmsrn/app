@@ -63,6 +63,7 @@ import {
   sanitizeStudentRecord,
   loadCentralUsthads,
 } from "../utils/centralHubSync";
+import { normalizeWhatsAppPhone } from "../utils/whatsappReminder";
 import { renderQuestionInputWidget } from "./TarbiyahManager";
 import { TarbiyahBonusToggle, TarbiyahWidgetFeedbackMeta } from "./tarbiyah/TarbiyahWidgets";
 import { ParentProgramCalendarPanel } from "./tarbiyah/ParentProgramCalendarPanel";
@@ -3971,13 +3972,9 @@ export default function ParentPortal({
                       <p className="text-emerald-800 font-mono">{classUsthad.phone}</p>
                     )}
                   </div>
-                  {classUsthad.phone && (
+                  {classUsthad.phone && normalizeWhatsAppPhone(classUsthad.phone) && (
                     <a
-                      href={`https://wa.me/${
-                        classUsthad.phone.replace(/\D/g, "").length === 10
-                          ? `91${classUsthad.phone.replace(/\D/g, "")}`
-                          : classUsthad.phone.replace(/\D/g, "")
-                      }`}
+                      href={`https://wa.me/${normalizeWhatsAppPhone(classUsthad.phone)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="min-h-[38px] px-3 rounded-xl bg-emerald-600 text-white font-bold flex items-center gap-1.5"

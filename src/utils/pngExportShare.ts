@@ -1,4 +1,5 @@
 import html2canvas from "html2canvas";
+import { buildWhatsAppShareUrl } from "./whatsappReminder";
 
 /**
  * Sanitizes modern CSS color functions (oklch / oklab) from a cloned DOM before html2canvas parsing.
@@ -152,11 +153,7 @@ export async function shareElementPngToWhatsApp(
   document.body.removeChild(a);
   window.setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
 
-  let cleanPhone = String(options.phone || "").replace(/[^0-9]/g, "");
-  if (cleanPhone.length === 10) cleanPhone = `91${cleanPhone}`;
-  const waHref = cleanPhone
-    ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(options.text)}`
-    : `https://wa.me/?text=${encodeURIComponent(options.text)}`;
+  const waHref = buildWhatsAppShareUrl(options.phone, options.text).url;
 
   const waLink = document.createElement("a");
   waLink.href = waHref;

@@ -26,6 +26,10 @@ import {
   normalizeHubClass,
   normalizeHubDivision,
 } from "../utils/centralHubSync";
+import {
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+} from "../utils/whatsappReminder";
 
 export type ParentShareScope = "madrasa" | "class" | "student";
 
@@ -249,47 +253,25 @@ export default function ParentPortalShareModal({
     }
 
     if (actionType === "copy_url") {
-      try {
-        void navigator.clipboard.writeText(generatedUrl);
-      } catch {
-        const textArea = document.createElement("textarea");
-        textArea.value = generatedUrl;
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand("copy");
-        document.body.removeChild(textArea);
-      }
-      setCopiedType("url");
-      setTimeout(() => setCopiedType(null), 2000);
+      void copyTextToClipboard(generatedUrl).then((ok) => {
+        if (!ok) return;
+        setCopiedType("url");
+        setTimeout(() => setCopiedType(null), 2000);
+      });
     } else if (actionType === "copy_msg") {
-      try {
-        void navigator.clipboard.writeText(whatsappMessage);
-      } catch {
-        const textArea = document.createElement("textarea");
-        textArea.value = whatsappMessage;
-        document.body.appendChild(textArea);
-        textArea.select();
-        document.execCommand("copy");
-        document.body.removeChild(textArea);
-      }
-      setCopiedType("msg");
-      setTimeout(() => setCopiedType(null), 2000);
+      void copyTextToClipboard(whatsappMessage).then((ok) => {
+        if (!ok) return;
+        setCopiedType("msg");
+        setTimeout(() => setCopiedType(null), 2000);
+      });
     } else if (actionType === "download_qr" && qrDataUrl) {
       const a = document.createElement("a");
       a.href = qrDataUrl;
       a.download = `${(madrasaName || "madrasa").replace(/\s+/g, "_")}_parent_portal_qr.png`;
       a.click();
     } else if (actionType === "whatsapp") {
-      const cleanPhone =
-        scope === "student" && targetStudent?.phone
-          ? targetStudent.phone.replace(/\D/g, "")
-          : "";
-      const waUrl =
-        cleanPhone.length >= 10
-          ? `https://wa.me/${cleanPhone.length === 10 ? "91" + cleanPhone : cleanPhone}?text=${encodeURIComponent(
-              whatsappMessage
-            )}`
-          : `https://api.whatsapp.com/send?text=${encodeURIComponent(whatsappMessage)}`;
+      const phone = scope === "student" ? targetStudent?.phone : undefined;
+      const waUrl = buildWhatsAppShareUrl(phone, whatsappMessage).url;
       const opened = window.open(waUrl, "_blank", "noopener,noreferrer");
       if (!opened) {
         window.location.href = waUrl;

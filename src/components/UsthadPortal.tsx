@@ -141,6 +141,11 @@ import {
   evaluateDateLockStatus,
 } from "../utils/tarbiyahCadence";
 import {
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+  formatCadenceBucketsMl,
+} from "../utils/whatsappReminder";
+import {
   downloadElementAsPng,
   shareElementPngToWhatsApp,
 } from "../utils/pngExportShare";
@@ -1551,8 +1556,12 @@ export default function UsthadPortal({
 
       const parentDone =
         parentPendEval.openQuestionCount > 0
-          ? parentPendEval.isDone
+          ? parentPendEval.pendingBuckets.length === 0
           : Boolean(rec?.parentVerified);
+      const pendingParentBuckets =
+        parentPendEval.pendingBuckets.length > 0
+          ? parentPendEval.pendingBuckets
+          : parentPendEval.openBuckets;
 
       const maxTeacherActual = round2(
         previewMerged && previewMerged.maxTeacherPoints > 0
@@ -1591,6 +1600,7 @@ export default function UsthadPortal({
         savedTeacherDone,
         teacherDone,
         parentDone,
+        pendingParentBuckets,
         usthadPendingCount: usthadPendEval.pendingCount,
         parentPendingCount: parentPendEval.pendingCount,
         previousPublishedScore: breakdown.previousScore,
@@ -2453,20 +2463,30 @@ export default function UsthadPortal({
     message: string,
     copiedToast: string
   ) => {
-    try {
-      await navigator.clipboard.writeText(message);
-    } catch {}
-    const cleanPhone = String(phone || "").replace(/\D/g, "");
-    const waNum = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const url = waNum
-      ? `https://wa.me/${waNum}?text=${encodeURIComponent(message)}`
-      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+    const waShare = buildWhatsAppShareUrl(phone, message);
+    // Launch WhatsApp synchronously inside the click gesture to prevent iOS Safari popup blocking.
     const link = document.createElement("a");
-    link.href = url;
+    link.href = waShare.url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     link.click();
-    showToast(copiedToast);
+
+    const copied = await copyTextToClipboard(message);
+    if (waShare.isTooLong) {
+      showToast(
+        copied
+          ? "സന്ദേശം വലുതാണ് — ക്ലിപ്ബോർഡിൽ കോപ്പി ചെയ്തു. WhatsApp-ൽ മുറിഞ്ഞാൽ Paste ചെയ്യുക."
+          : "സന്ദേശം വലുതായതിനാൽ WhatsApp-ൽ മുറിഞ്ഞുപോകാം. കോപ്പി ചെയ്യാൻ കഴിഞ്ഞില്ല.",
+        "error"
+      );
+      return;
+    }
+    showToast(
+      copied
+        ? copiedToast
+        : "WhatsApp തുറന്നു (ക്ലിപ്ബോർഡ് കോപ്പി ലഭ്യമായില്ല).",
+      copied ? "success" : "error"
+    );
   };
 
   // --- SWITCH CLASS / COHORT WITH UNSAVED SAVE PROTECTION ---
@@ -2545,13 +2565,10 @@ export default function UsthadPortal({
         `ദയവായി അക്കൗണ്ട് അൺലോക്ക് ചെയ്ത് പുതിയ 6 അക്ക PIN അനുവദിക്കുക:`,
         unlockUrl,
       ].join("\n");
-      const rawWa = String(
-        activeLockedInfo.sadarWhatsapp || publicMeta?.sadarWhatsapp || ""
-      ).replace(/\D/g, "");
-      const waNum = rawWa.length === 10 ? `91${rawWa}` : rawWa;
-      return waNum
-        ? `https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`
-        : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+      return buildWhatsAppShareUrl(
+        activeLockedInfo.sadarWhatsapp || publicMeta?.sadarWhatsapp || "",
+        msg
+      ).url;
     };
 
     const isInputBlocked = cooldownRemainingSec > 0 || loginLoading;
@@ -4079,6 +4096,84 @@ export default function UsthadPortal({
                       );
                     })}
                   </div>
+                  {tarbiyahPendingFilter === "parent_pending" &&
+                    tarbiyahAnalytics.pendingParents.length > 0 && (() => {
+                      const todayYmd = getLocalPeriodKey("daily", getIstWallDate(Date.now()));
+                      const allPendingBuckets = Array.from(
+                        new Set(
+                          tarbiyahAnalytics.pendingParents.flatMap(
+                            (r) => r.pendingParentBuckets || []
+                          )
+                        )
+                      );
+                      const cadenceLabel = formatCadenceBucketsMl(allPendingBuckets);
+                      const divLabel =
+                        assignedDiv && assignedDiv !== "All" ? ` · ഡിവിഷൻ ${assignedDiv}` : "";
+                      const groupUrl = buildParentPortalUrl(resolvedInstForLinks, {
+                        madrasa:
+                          portalState?.madrasaProfile?.madrasaRegNo ||
+                          portalState?.madrasaProfile?.madrasaName,
+                        classLevel: assignedClass,
+                        division: assignedDiv && assignedDiv !== "All" ? assignedDiv : undefined,
+                        cycle: activeTarbiyahCycle?.id,
+                        year: portalState?.madrasaProfile?.academicYear,
+                        tab: "tarbiyah",
+                      });
+                      const names = tarbiyahAnalytics.pendingParents
+                        .map((r, i) => `${i + 1}. ${r.student.name}`)
+                        .join("\n");
+                      const groupMsg = [
+                        `*${portalState?.madrasaProfile?.madrasaName || "മദ്റസ"}*`,
+                        `${assignedClass}${divLabel} — തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ (${
+                          activeTarbiyahCycle?.title || "തർബിയ്യത്ത്"
+                        })`,
+                        `തീയതി: ${formatYmdWithWeekdayMl(todayYmd)}`,
+                        ...(cadenceLabel ? [`ബാക്കി വിഭാഗം: ${cadenceLabel}`] : []),
+                        `താഴെ പറയുന്ന കുട്ടികളുടെ രക്ഷിതാക്കൾ ദയവായി തർബിയ്യത്ത് എൻട്രി പൂർത്തിയാക്കുക (ബാക്കി: ${tarbiyahAnalytics.pendingParents.length}):`,
+                        names,
+                        `ലിങ്ക്: ${groupUrl}`,
+                      ].join("\n");
+                      const waCheck = buildWhatsAppShareUrl(undefined, groupMsg);
+                      return (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void copyTextToClipboard(groupMsg).then((ok) => {
+                                showToast(
+                                  ok
+                                    ? "ക്ലാസ് ഗ്രൂപ്പ് മെസ്സേജ് കോപ്പി ചെയ്തു!"
+                                    : "കോപ്പി ചെയ്യാൻ കഴിഞ്ഞില്ല — വീണ്ടും ശ്രമിക്കുക.",
+                                  ok ? "success" : "error"
+                                );
+                              });
+                            }}
+                            className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>ഗ്രൂപ്പ് മെസ്സേജ്</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyOrShareWhatsApp(
+                                undefined,
+                                groupMsg,
+                                "ക്ലാസ് ഗ്രൂപ്പ് റിമൈൻഡർ തയ്യാറായി!"
+                              )
+                            }
+                            className={`min-h-[38px] px-3 rounded-xl text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
+                              waCheck.isTooLong
+                                ? "bg-amber-600 hover:bg-amber-500"
+                                : "bg-emerald-600 hover:bg-emerald-500"
+                            }`}
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp ഗ്രൂപ്പ്</span>
+                          </button>
+                        </div>
+                      );
+                    })()}
                 </div>
 
                 <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
@@ -4132,26 +4227,39 @@ export default function UsthadPortal({
                           <button
                             type="button"
                             onClick={() => {
+                              const stDiv =
+                                String(row.student.division || assignedDiv || "A").trim().toUpperCase() || "A";
                               const url = buildParentPortalUrl(resolvedInstForLinks, {
                                 madrasa:
                                   portalState?.madrasaProfile?.madrasaRegNo ||
                                   portalState?.madrasaProfile?.madrasaName,
                                 classLevel: assignedClass,
-                                division: assignedDiv,
+                                division: stDiv,
                                 studentId: row.student.id,
                                 cycle: activeTarbiyahCycle?.id,
                                 year: portalState?.madrasaProfile?.academicYear,
                                 tab: "tarbiyah",
                               });
-                              const msg = [
+                              const todayYmd = getLocalPeriodKey("daily", getIstWallDate(Date.now()));
+                              const cadenceLabel = formatCadenceBucketsMl(row.pendingParentBuckets || []);
+                              const pinInfo = getEffectiveStudentPinInfo(
+                                row.student,
+                                (activeTarbiyahCycle?.parentPinSource || "dob") as StudentPinSourceType
+                              );
+                              const msgLines = [
                                 `അസ്സലാമു അലൈക്കും വറഹ്മതുല്ലാഹ്,`,
                                 `*${portalState?.madrasaProfile?.madrasaName || "മദ്റസ"}*`,
-                                `${assignedClass} വിദ്യാർത്ഥി *${row.student.name}* - ന്റെ ഈ ടേമിലെ തർബിയ്യത്ത് ഫോം രക്ഷിതാവ് പൂരിപ്പിക്കാൻ ബാക്കിയുണ്ട്.`,
+                                `${assignedClass} · ഡിവിഷൻ ${stDiv} വിദ്യാർത്ഥി *${row.student.name}* - ന്റെ "${
+                                  activeTarbiyahCycle?.title || "തർബിയ്യത്ത്"
+                                }" വിലയിരുത്തൽ രക്ഷിതാവ് പൂരിപ്പിക്കാൻ ബാക്കിയുണ്ട്.`,
+                                `തീയതി: ${formatYmdWithWeekdayMl(todayYmd)}`,
+                                ...(cadenceLabel ? [`ബാക്കി വിഭാഗം: ${cadenceLabel}`] : []),
                                 `താഴെ കാണുന്ന ലിങ്ക് തുറന്ന് ഉടൻ സമർപ്പിക്കുക:\n${url}`,
-                              ].join("\n");
+                                ...(pinInfo.pin ? [`PIN: ${pinInfo.pin}`] : []),
+                              ];
                               void handleCopyOrShareWhatsApp(
                                 row.student.phone,
-                                msg,
+                                msgLines.join("\n"),
                                 `${row.student.name}-നുള്ള തർബിയ്യത്ത് റിമൈൻഡർ തയ്യാറായി!`
                               );
                             }}

@@ -6,6 +6,7 @@ import {
   StudentPinSourceType,
   StudentTarbiyahRecord,
   TarbiyahAnswerType,
+  TarbiyahCadenceBucketKey,
   TarbiyahCycle,
   TarbiyahLifecycleStatus,
   TarbiyahQuestion,
@@ -30,6 +31,7 @@ import {
   getQuestionCadenceBucket,
   hasPendingQuestionsInActivePeriod,
 } from "./tarbiyahCadence";
+import { compareStudentsByRollAndName } from "./whatsappReminder";
 import { formatUsthadAssignmentsSummary, getUsthadAssignedCohorts } from "./centralHubSync";
 
 export const DEFAULT_CYCLE_NAMES = [
@@ -549,7 +551,7 @@ export function computeCycleOverviewStats(
     const cls = normalizeTarbiyahClassName(st.classLevel);
     const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
     const pDone = hasTarbiyahParentCompleted(rec);
-    const tDone = hasTarbiyahTeacherCompleted(rec, qs) || hasTarbiyahTeacherProgress(rec, qs);
+    const tDone = hasTarbiyahTeacherCompleted(rec, qs);
     if (pDone) parentCompleted++;
     if (tDone) teacherCompleted++;
     if (pDone && tDone) bothCompleted++;
@@ -585,6 +587,10 @@ export interface ClassDivisionProgressRow {
   bothCompletedCount: number;
   parentPct: number;
   usthadPct: number;
+  pendingParentBuckets: TarbiyahCadenceBucketKey[];
+  pendingTeacherBuckets: TarbiyahCadenceBucketKey[];
+  pendingParentBucketsByStudentId: Record<string, TarbiyahCadenceBucketKey[]>;
+  pendingTeacherBucketsByStudentId: Record<string, TarbiyahCadenceBucketKey[]>;
 }
 
 export function computeClassProgressMatrix(
@@ -622,8 +628,13 @@ export function computeClassProgressMatrix(
   const rows: ClassDivisionProgressRow[] = [];
 
   groups.forEach((grp, key) => {
+    grp.students.sort(compareStudentsByRollAndName);
     const pendingParents: Student[] = [];
     const pendingUsthads: Student[] = [];
+    const pendingParentBucketsSet = new Set<TarbiyahCadenceBucketKey>();
+    const pendingTeacherBucketsSet = new Set<TarbiyahCadenceBucketKey>();
+    const pendingParentBucketsByStudentId: Record<string, TarbiyahCadenceBucketKey[]> = {};
+    const pendingTeacherBucketsByStudentId: Record<string, TarbiyahCadenceBucketKey[]> = {};
     let completedParentsCount = 0;
     let completedUsthadsCount = 0;
     let bothCompletedCount = 0;
@@ -635,20 +646,33 @@ export function computeClassProgressMatrix(
       const rec = cycle.records?.[grp.classLevel]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
       const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle, evalMs, evalOptions);
       const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle, evalMs, evalOptions);
+      // In "all" mode, require ALL open cadence buckets (including term) so counts match the top pending summary.
       const pDone = isDailyOnly
-        ? pEval.openQuestionCount > 0 && pEval.isDone
+        ? pEval.openQuestionCount > 0 && pEval.pendingBuckets.length === 0
         : pEval.openQuestionCount > 0
-        ? pEval.isDone
+        ? pEval.pendingBuckets.length === 0
         : hasTarbiyahParentCompleted(rec);
       const tDone = isDailyOnly
-        ? tEval.openQuestionCount > 0 && tEval.isDone
+        ? tEval.openQuestionCount > 0 && tEval.pendingBuckets.length === 0
         : tEval.openQuestionCount > 0
-        ? tEval.isDone
+        ? tEval.pendingBuckets.length === 0
         : hasTarbiyahTeacherCompleted(rec, qs);
-      if (pDone) completedParentsCount++;
-      else if (!isDailyOnly || pEval.openQuestionCount > 0) pendingParents.push(st);
-      if (tDone) completedUsthadsCount++;
-      else if (!isDailyOnly || tEval.openQuestionCount > 0) pendingUsthads.push(st);
+      if (pDone) {
+        completedParentsCount++;
+      } else if (!isDailyOnly || pEval.openQuestionCount > 0) {
+        pendingParents.push(st);
+        const buckets = pEval.pendingBuckets.length > 0 ? pEval.pendingBuckets : pEval.openBuckets;
+        pendingParentBucketsByStudentId[st.id] = buckets;
+        buckets.forEach((b) => pendingParentBucketsSet.add(b));
+      }
+      if (tDone) {
+        completedUsthadsCount++;
+      } else if (!isDailyOnly || tEval.openQuestionCount > 0) {
+        pendingUsthads.push(st);
+        const buckets = tEval.pendingBuckets.length > 0 ? tEval.pendingBuckets : tEval.openBuckets;
+        pendingTeacherBucketsByStudentId[st.id] = buckets;
+        buckets.forEach((b) => pendingTeacherBucketsSet.add(b));
+      }
       if (pDone && tDone) bothCompletedCount++;
     });
 
@@ -667,6 +691,10 @@ export function computeClassProgressMatrix(
       bothCompletedCount,
       parentPct: totalStudents > 0 ? Math.round((completedParentsCount / totalStudents) * 100) : 0,
       usthadPct: totalStudents > 0 ? Math.round((completedUsthadsCount / totalStudents) * 100) : 0,
+      pendingParentBuckets: Array.from(pendingParentBucketsSet),
+      pendingTeacherBuckets: Array.from(pendingTeacherBucketsSet),
+      pendingParentBucketsByStudentId,
+      pendingTeacherBucketsByStudentId,
     });
   });
 
@@ -687,6 +715,9 @@ export interface StaffEffortRow {
   evaluatedCount: number;
   parentVerifiedCount: number;
   completionPct: number;
+  pendingStudents: Student[];
+  pendingBuckets: TarbiyahCadenceBucketKey[];
+  pendingByClass: Array<{ label: string; studentNames: string[] }>;
 }
 
 export function computeStaffEffortLeaderboard(
@@ -727,27 +758,58 @@ export function computeStaffEffortLeaderboard(
 
     let evaluatedCount = 0;
     let parentVerifiedCount = 0;
+    const pendingStudents: Student[] = [];
+    const pendingBucketsSet = new Set<TarbiyahCadenceBucketKey>();
+    const pendingByClassMap = new Map<string, { classLevel: string; division: string; students: Student[] }>();
+
     assignedStudents.forEach((st) => {
       if (isDailyOnly && (qs.length === 0 || isHolidaySkipped)) {
         return;
       }
       const cls = normalizeTarbiyahClassName(st.classLevel);
+      const div = String(st.division || "A").trim().toUpperCase() || "A";
       const rec = cycle.records?.[cls]?.[st.id] || cycle.records?.[st.classLevel]?.[st.id];
       const tEval = evaluateSideActivePeriodCompletion(qs, rec, "teacher", cycle, evalMs, evalOptions);
       const pEval = evaluateSideActivePeriodCompletion(qs, rec, "parent", cycle, evalMs, evalOptions);
       const tDone = isDailyOnly
-        ? tEval.openQuestionCount > 0 && tEval.isDone
+        ? tEval.openQuestionCount > 0 && tEval.pendingBuckets.length === 0
         : tEval.openQuestionCount > 0
-        ? tEval.isDone
-        : hasTarbiyahTeacherCompleted(rec, qs) || hasTarbiyahTeacherProgress(rec, qs);
+        ? tEval.pendingBuckets.length === 0
+        : hasTarbiyahTeacherCompleted(rec, qs);
       const pDone = isDailyOnly
-        ? pEval.openQuestionCount > 0 && pEval.isDone
+        ? pEval.openQuestionCount > 0 && pEval.pendingBuckets.length === 0
         : pEval.openQuestionCount > 0
-        ? pEval.isDone
+        ? pEval.pendingBuckets.length === 0
         : hasTarbiyahParentCompleted(rec);
-      if (tDone) evaluatedCount++;
+      if (tDone) {
+        evaluatedCount++;
+      } else if (!isDailyOnly || tEval.openQuestionCount > 0) {
+        pendingStudents.push(st);
+        const buckets = tEval.pendingBuckets.length > 0 ? tEval.pendingBuckets : tEval.openBuckets;
+        buckets.forEach((b) => pendingBucketsSet.add(b));
+        const grpKey = `${cls}::${div}`;
+        const existingGrp = pendingByClassMap.get(grpKey);
+        if (existingGrp) existingGrp.students.push(st);
+        else pendingByClassMap.set(grpKey, { classLevel: cls, division: div, students: [st] });
+      }
       if (pDone) parentVerifiedCount++;
     });
+
+    pendingStudents.sort(compareStudentsByRollAndName);
+    const pendingByClass = Array.from(pendingByClassMap.values())
+      .sort((a, b) => {
+        const numA = parseInt(a.classLevel.replace(/\D/g, ""), 10) || 999;
+        const numB = parseInt(b.classLevel.replace(/\D/g, ""), 10) || 999;
+        if (numA !== numB) return numA - numB;
+        return a.division.localeCompare(b.division);
+      })
+      .map((grp) => {
+        grp.students.sort(compareStudentsByRollAndName);
+        return {
+          label: `${grp.classLevel} · ഡിവിഷൻ ${grp.division}`,
+          studentNames: grp.students.map((s) => s.name),
+        };
+      });
 
     const totalAssigned = assignedStudents.length;
     return {
@@ -759,6 +821,9 @@ export function computeStaffEffortLeaderboard(
       evaluatedCount,
       parentVerifiedCount,
       completionPct: totalAssigned > 0 ? Math.round((evaluatedCount / totalAssigned) * 100) : 0,
+      pendingStudents,
+      pendingBuckets: Array.from(pendingBucketsSet),
+      pendingByClass,
     };
   });
 

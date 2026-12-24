@@ -32,6 +32,7 @@ import {
   saveSheetsConfig,
 } from "../services/googleSheetsDb";
 import ConfirmModal from "./ConfirmModal";
+import { copyTextToClipboard } from "../utils/whatsappReminder";
 
 interface GoogleSheetsConfigModalProps {
   isOpen: boolean;
@@ -285,11 +286,11 @@ export default function GoogleSheetsConfigModal({
   };
 
   const handleCopyBridgeCode = async () => {
-    try {
-      await navigator.clipboard.writeText(generateAppsScriptBridgeCode(config?.spreadsheetId));
+    const ok = await copyTextToClipboard(generateAppsScriptBridgeCode(config?.spreadsheetId));
+    if (ok) {
       setCopiedScript(true);
       setTimeout(() => setCopiedScript(false), 2200);
-    } catch {}
+    }
   };
 
   return (
