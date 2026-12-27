@@ -1732,6 +1732,23 @@ export default function UsthadPortal({
         applyTarbiyahDraftsForCycleDate(activeTarbiyahCycle, nextYmd);
       };
 
+      const isOpeningPastDate = nextYmd < usthadTermBounds.todayYmd;
+      const pastDateLabel = formatYmdWithWeekdayMl(nextYmd);
+      const todayDateLabel = formatYmdWithWeekdayMl(usthadTermBounds.todayYmd);
+
+      const promptPastDateThenSwitch = () => {
+        setConfirmOptions({
+          title: `പഴയ തീയതി: ${pastDateLabel}`,
+          message: `ഇന്നത്തെ (${todayDateLabel}) എൻട്രിയല്ല, കഴിഞ്ഞ ദിവസമായ ${pastDateLabel}-ലെ മാർക്കുകളാണ് തുറക്കാൻ പോകുന്നത്.`,
+          subMessage: `തിരഞ്ഞെടുത്ത തീയതി: ${pastDateLabel}  •  ഇന്ന്: ${todayDateLabel}`,
+          confirmText: `${pastDateLabel} തുടരാം`,
+          cancelText: "വേണ്ട",
+          type: "warning",
+          icon: "warning",
+          onConfirm: commitSwitch,
+        });
+      };
+
       if (hasUnsavedTarbiyah) {
         setConfirmOptions({
           title: "സേവ് ചെയ്യാത്ത മാറ്റങ്ങൾ",
@@ -1740,8 +1757,12 @@ export default function UsthadPortal({
           cancelText: "റദ്ദാക്കുക",
           type: "warning",
           icon: "warning",
-          onConfirm: commitSwitch,
+          onConfirm: isOpeningPastDate ? promptPastDateThenSwitch : commitSwitch,
         });
+        return;
+      }
+      if (isOpeningPastDate) {
+        promptPastDateThenSwitch();
         return;
       }
       commitSwitch();
@@ -1750,6 +1771,7 @@ export default function UsthadPortal({
       activeTarbiyahCycle,
       usthadTermBounds.startYmd,
       usthadTermBounds.maxEditableYmd,
+      usthadTermBounds.todayYmd,
       clampedTarbiyahDateYmd,
       hasUnsavedTarbiyah,
       applyTarbiyahDraftsForCycleDate,
@@ -2177,34 +2199,13 @@ export default function UsthadPortal({
 
     const cfg = loadSheetsConfig();
     const recordCount = Object.keys(recordsPatch).length;
-    if (isBackdatedTarbiyahDate) {
-      const pastDateLabel = formatYmdWithWeekdayMl(clampedTarbiyahDateYmd);
-      const todayDateLabel = formatYmdWithWeekdayMl(usthadTermBounds.todayYmd);
-      setConfirmOptions({
-        title: "പഴയ തീയതിയാണ് — ഉറപ്പാണോ? (1/2)",
-        message: `ഇന്നത്തേതല്ല, കഴിഞ്ഞ ദിവസമായ ${pastDateLabel}-ലെ (${activeCohortFull}, ${recordCount} വിദ്യാർത്ഥികൾ) തർബിയ്യത്ത് സ്കോറുകളാണ് സേവ് ചെയ്യാൻ പോകുന്നത്.`,
-        subMessage: `തിരഞ്ഞെടുത്ത തീയതി: ${pastDateLabel}  •  ഇന്നത്തെ തീയതി: ${todayDateLabel} (ഇന്നത്തേതല്ല!)`,
-        confirmText: "അതെ, തുടരാം (1/2)",
-        cancelText: "വേണ്ട, റദ്ദാക്കുക",
-        type: "warning",
-        icon: "warning",
-        onConfirm: () => {
-          setConfirmOptions({
-            title: "അവസാന സ്ഥിരീകരണം (2/2)",
-            message: `തീർച്ചയായും ${pastDateLabel} തീയതിയിൽ തന്നെയാണോ ഈ ${recordCount} വിദ്യാർത്ഥികളുടെ സ്കോറുകൾ സേവ് ചെയ്യേണ്ടത്?`,
-            subMessage: `ഇന്നത്തെ തീയതിയായ ${todayDateLabel} അല്ല — ${pastDateLabel}-ലെ ഡാറ്റയിലാണ് മാറ്റം വരുന്നത്.`,
-            confirmText: "ഉറപ്പാണ്, സേവ് ചെയ്യുക",
-            cancelText: "റദ്ദാക്കുക",
-            type: "danger",
-            icon: "warning",
-            onConfirm: runUsthadSave,
-          });
-        },
-      });
-    } else if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+    if (!isDemoMode && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+      const dateNote = isBackdatedTarbiyahDate
+        ? ` (${formatYmdWithWeekdayMl(clampedTarbiyahDateYmd)})`
+        : "";
       setConfirmOptions({
         title: "തർബിയ്യത്ത് സ്കോറുകൾ സേവ് ചെയ്യണോ?",
-        message: `${activeCohortFull} ക്ലാസ്സിലെ ${recordCount} വിദ്യാർത്ഥികളുടെ തർബിയ്യത്ത് സ്കോറുകൾ ക്ലൗഡിലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
+        message: `${activeCohortFull} ക്ലാസ്സിലെ ${recordCount} വിദ്യാർത്ഥികളുടെ${dateNote} തർബിയ്യത്ത് സ്കോറുകൾ ക്ലൗഡിലേക്ക് അപ്ഡേറ്റ് ചെയ്യും.`,
         confirmText: "സെർവറിൽ സേവ് ചെയ്യുക",
         cancelText: "വേണ്ട",
         type: "success",

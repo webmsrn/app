@@ -172,7 +172,11 @@ export default function ConfirmModal({
         <div className="p-5 pt-3 bg-slate-50/70 border-t border-slate-100 flex items-center justify-end gap-2.5">
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              const cancelCb = options.onCancel;
+              onClose();
+              cancelCb?.();
+            }}
             className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs sm:text-sm rounded-xl border border-slate-300 transition cursor-pointer"
           >
             {displayCancelText}

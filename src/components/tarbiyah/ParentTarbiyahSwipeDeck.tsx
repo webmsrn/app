@@ -359,21 +359,8 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
         transform: dragOffsetX !== 0 ? `translateX(${dragOffsetX}px)` : undefined,
         transition: dragOffsetX === 0 ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)" : "none",
       }}
-      className="touch-pan-y space-y-2.5"
+      className="touch-pan-y"
     >
-      {backdatedDateLabel && (
-        <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-start gap-2 text-xs text-amber-950">
-          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-          <div className="min-w-0 leading-snug">
-            <span className="font-extrabold">പഴയ തീയതിയാണ്: {backdatedDateLabel}</span>
-            {todayDateLabel ? (
-              <span className="block text-[11px] font-semibold text-amber-800 mt-0.5">
-                ഇന്നത്തെ ({todayDateLabel}) എൻട്രിയല്ല. സമർപ്പിക്കുമ്പോൾ 2 തവണ ഉറപ്പാക്കും.
-              </span>
-            ) : null}
-          </div>
-        </div>
-      )}
       {activeItem ? (() => {
         const { q, bucket, avail, submittedCurrent } = activeItem;
         const isEditable = isItemEditable(activeItem);
@@ -905,20 +892,20 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 <div className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
                   {studentName || catLabelMl}
                 </div>
-                <div
-                  className={`text-[11px] font-semibold truncate tabular-nums ${
-                    backdatedDateLabel ? "text-amber-700 font-bold" : "text-slate-500"
-                  }`}
-                >
-                  {backdatedDateLabel
-                    ? `പഴയ തീയതി: ${backdatedDateLabel} · `
-                    : activeSlotLabelMl
-                      ? `${activeSlotLabelMl} · `
-                      : ""}
-                  {isSummaryCard
-                    ? "അവസാന സമ്മറി"
-                    : `ചോദ്യം ${currentIndex + 1}/${fixedOpen.length}`}
-                  {` · ${answeredCount} പൂർത്തി`}
+                <div className="text-[11px] font-semibold text-slate-500 truncate tabular-nums flex items-center gap-1.5">
+                  {backdatedDateLabel ? (
+                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-extrabold border border-amber-300 shrink-0">
+                      {backdatedDateLabel}
+                    </span>
+                  ) : activeSlotLabelMl ? (
+                    <span>{activeSlotLabelMl} ·</span>
+                  ) : null}
+                  <span className="truncate">
+                    {isSummaryCard
+                      ? "അവസാന സമ്മറി"
+                      : `ചോദ്യം ${currentIndex + 1}/${fixedOpen.length}`}
+                    {` · ${answeredCount} പൂർത്തി`}
+                  </span>
                 </div>
               </div>
             </div>

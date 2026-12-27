@@ -1779,35 +1779,12 @@ export default function ParentPortal({
     };
 
     const cfg = loadSheetsConfig();
-    if (isBackdatedTarget) {
-      const todayYmdNow = getLocalTodayYmd();
-      const pastDateLabel = formatYmdWithWeekdayMl(cleanOverride);
-      const todayDateLabel = formatYmdWithWeekdayMl(todayYmdNow);
-      setConfirmOptions({
-        title: "പഴയ തീയതിയാണ് — ഉറപ്പാണോ? (1/2)",
-        message: `നിങ്ങൾ ഇന്നത്തേതല്ല, കഴിഞ്ഞ ദിവസമായ ${pastDateLabel}-ലെ തർബിയ്യത്ത് വിവരങ്ങളാണ് (${activeChild.student.name}) സമർപ്പിക്കാൻ പോകുന്നത്.`,
-        subMessage: `തിരഞ്ഞെടുത്ത തീയതി: ${pastDateLabel}  •  ഇന്നത്തെ തീയതി: ${todayDateLabel} (ഇന്നത്തേതല്ല!)`,
-        confirmText: "അതെ, തുടരാം (1/2)",
-        cancelText: "വേണ്ട, തീയതി മാറ്റാം",
-        type: "warning",
-        icon: "warning",
-        onConfirm: () => {
-          setConfirmOptions({
-            title: "അവസാന സ്ഥിരീകരണം (2/2)",
-            message: `തീർച്ചയായും ${pastDateLabel} തീയതിയിലെ എൻട്രി തന്നെയാണോ സമർപ്പിക്കേണ്ടത്? (${activeChild.student.name})`,
-            subMessage: `ഇന്നത്തെ തീയതിയായ ${todayDateLabel} അല്ല. സമർപ്പിച്ച ശേഷം ഈ എൻട്രി ലോക്ക് ആകും.`,
-            confirmText: "ഉറപ്പാണ്, സമർപ്പിക്കുക",
-            cancelText: "റദ്ദാക്കുക",
-            type: "danger",
-            icon: "warning",
-            onConfirm: runParentWrite,
-          });
-        },
-      });
-    } else if (dataSourceMode !== "demo" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+    if (dataSourceMode !== "demo" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
       setConfirmOptions({
         title: "തർബിയ്യത്ത് സമർപ്പിക്കണോ?",
-        message: `${activeChild.student.name}-ന്റെ തർബിയ്യത്ത് വിവരങ്ങൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
+        message: `${activeChild.student.name}-ന്റെ${
+          isBackdatedTarget ? ` (${formatYmdWithWeekdayMl(cleanOverride)})` : ""
+        } തർബിയ്യത്ത് വിവരങ്ങൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
         confirmText: "സമർപ്പിക്കുക",
         cancelText: "പരിശോധിക്കാം",
         type: "success",
@@ -1817,6 +1794,48 @@ export default function ParentPortal({
     } else {
       runParentWrite();
     }
+  };
+
+  const requestOpenPastDate = (
+    ymd: string,
+    opts?: {
+      cycleId?: string;
+      switchToTarbiyahTab?: boolean;
+      openFocus?: boolean;
+      editMode?: boolean;
+    }
+  ) => {
+    const cleanYmd = (ymd || "").trim();
+    const todayYmdNow = getLocalTodayYmd();
+    const isPast = /^\d{4}-\d{2}-\d{2}$/.test(cleanYmd) && cleanYmd < todayYmdNow;
+    const applyOpen = () => {
+      if (opts?.cycleId) setSelectedTarbiyahCycleId(opts.cycleId);
+      setActiveTargetPeriodKeyOverride(cleanYmd);
+      if (opts?.switchToTarbiyahTab) setActiveTab("tarbiyah");
+      if (opts?.editMode !== false) setTarbiyahViewMode("edit");
+      if (opts?.openFocus) setIsTarbiyahFocusMode(true);
+    };
+    if (!isPast) {
+      applyOpen();
+      return;
+    }
+    const pastLabel = formatYmdWithWeekdayMl(cleanYmd);
+    const todayLabel = formatYmdWithWeekdayMl(todayYmdNow);
+    setConfirmOptions({
+      title: `പഴയ തീയതി: ${pastLabel}`,
+      message: `നിങ്ങൾ ഇന്നത്തെ (${todayLabel}) എൻട്രിയല്ല, കഴിഞ്ഞ ദിവസമായ ${pastLabel}-ലെ വിവരങ്ങളാണ് പൂരിപ്പിക്കാൻ തുടങ്ങുന്നത്.`,
+      subMessage: `തിരഞ്ഞെടുത്ത തീയതി: ${pastLabel}  •  ഇന്ന്: ${todayLabel}`,
+      confirmText: `${pastLabel} തുടരാം`,
+      cancelText: "ഇന്നത്തേക്ക് മാറാം",
+      type: "warning",
+      icon: "warning",
+      onConfirm: applyOpen,
+      onCancel: () => {
+        setActiveTargetPeriodKeyOverride("");
+        if (opts?.cycleId) setSelectedTarbiyahCycleId(opts.cycleId);
+        if (opts?.switchToTarbiyahTab) setActiveTab("tarbiyah");
+      },
+    });
   };
 
   const handleManualOutboxSync = async () => {
@@ -2913,10 +2932,11 @@ export default function ParentPortal({
                         <button
                           type="button"
                           onClick={() => {
-                            if (cy.id) setSelectedTarbiyahCycleId(cy.id);
-                            setActiveTargetPeriodKeyOverride(latestMissed.ymd);
-                            setActiveTab("tarbiyah");
-                            setIsTarbiyahFocusMode(true);
+                            requestOpenPastDate(latestMissed.ymd, {
+                              cycleId: cy.id || undefined,
+                              switchToTarbiyahTab: true,
+                              openFocus: true,
+                            });
                           }}
                           className="min-h-[42px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                         >
@@ -3269,7 +3289,7 @@ export default function ParentPortal({
                           value=""
                           onChange={(e) => {
                             if (!e.target.value) return;
-                            setActiveTargetPeriodKeyOverride(e.target.value);
+                            requestOpenPastDate(e.target.value, { editMode: true });
                           }}
                           className="min-h-[38px] px-2.5 rounded-xl border border-sky-200 bg-white text-xs font-bold text-sky-900 outline-none cursor-pointer"
                           aria-label="വിട്ടുപോയ ദിവസം തിരഞ്ഞെടുക്കുക"
@@ -3289,9 +3309,7 @@ export default function ParentPortal({
                           onClick={() => {
                             const latest = missedEditableDays[missedEditableDays.length - 1];
                             if (!latest) return;
-                            setActiveTargetPeriodKeyOverride(latest.ymd);
-                            setTarbiyahViewMode("edit");
-                            setIsTarbiyahFocusMode(true);
+                            requestOpenPastDate(latest.ymd, { openFocus: true, editMode: true });
                           }}
                           className="min-h-[38px] px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold whitespace-nowrap cursor-pointer"
                         >
@@ -3363,9 +3381,7 @@ export default function ParentPortal({
                           ? () => {
                               const latest = missedEditableDays[missedEditableDays.length - 1];
                               if (!latest) return;
-                              setActiveTargetPeriodKeyOverride(latest.ymd);
-                              setTarbiyahViewMode("edit");
-                              setIsTarbiyahFocusMode(true);
+                              requestOpenPastDate(latest.ymd, { openFocus: true, editMode: true });
                             }
                           : undefined
                       }
@@ -3802,14 +3818,10 @@ export default function ParentPortal({
                         setIsTarbiyahFocusMode(true);
                       }}
                       onEditUnlockedDay={(ymd) => {
-                        setActiveTargetPeriodKeyOverride(ymd);
-                        setTarbiyahViewMode("edit");
-                        setIsTarbiyahFocusMode(true);
+                        requestOpenPastDate(ymd, { openFocus: true, editMode: true });
                       }}
                       onEnterMissedDay={(ymd) => {
-                        setActiveTargetPeriodKeyOverride(ymd);
-                        setTarbiyahViewMode("edit");
-                        setIsTarbiyahFocusMode(true);
+                        requestOpenPastDate(ymd, { openFocus: true, editMode: true });
                       }}
                     />
                   </div>

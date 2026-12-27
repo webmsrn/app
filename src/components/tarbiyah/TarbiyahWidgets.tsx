@@ -1070,7 +1070,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                       ? "bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500"
                       : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
               }`}
-              title={`${p.name} - ${isComplete ? "പൂർത്തി" : isPartial ? "സുന്നത്ത് ബാക്കി" : "ബാക്കി"}`}
+              title={`${p.name} - ${isComplete ? "പൂർത്തി" : "ബാക്കി"}`}
             >
               <span className="leading-tight text-center break-words max-w-full">{p.name}</span>
               <span className="text-[10px] font-mono leading-none opacity-90">
@@ -1136,7 +1136,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                     </span>
                   ) : isPartial ? (
                     <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md shrink-0">
-                      സുന്നത്ത് ബാക്കി!
+                      ബാക്കി
                     </span>
                   ) : (
                     <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md shrink-0">
@@ -1295,12 +1295,9 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
               {/* Optional Bonus Section (Rawatib Checkboxes & Extra Items like Dhikr & Dua) */}
               {hasOptionalItems && (
                 <div className="pt-2 border-t border-dashed border-slate-300/80 dark:border-slate-700 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
-                    <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
-                      <Sparkles className="w-3 h-3 shrink-0" />
-                      <span>അധിക ബോണസ് · ചെയ്‌തെങ്കിൽ മാത്രം ടിക്ക് ചെയ്യുക</span>
-                    </span>
-                    <span className="text-slate-500 font-semibold shrink-0">ഐച്ഛികം</span>
+                  <div className="flex items-center gap-1 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span>ബോണസ്</span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -1429,19 +1426,14 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
       {showAllDoneBadge ? (
         <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 flex items-center gap-2 font-bold">
           <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>
-            5/5 വക്തുകളും പൂർത്തിയായി ✓
-            {hasOptionalCheckboxes ? " (അധിക ബോണസ് ഐച്ഛികമാണ്)" : ""}
-          </span>
+          <span>5/5 വക്തുകളും പൂർത്തിയായി ✓</span>
         </div>
       ) : (
         <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0 flex-1 leading-snug">
             <span className="font-extrabold">ബാക്കിയുള്ളത്: </span>
             <span className="font-semibold">
-              {incompleteStates
-                .map((w) => (w.isPartial ? `${w.prayer.name} (സുന്നത്ത്)` : w.prayer.name))
-                .join(", ")}
+              {incompleteStates.map((w) => w.prayer.name).join(", ")}
             </span>
           </div>
           {firstIncompleteWaqt && (
@@ -1706,12 +1698,9 @@ export const TarbiyahBonusToggle: React.FC<TarbiyahBonusToggleProps> = ({
   const bonusPts = Number(question.bonusConfig.points) || 0;
   return (
     <div className="mt-2.5 pt-2.5 border-t border-dashed border-amber-200/90 space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-[10px] font-bold px-0.5">
-        <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
-          <Sparkles className="w-3 h-3 shrink-0" />
-          <span>അധിക ബോണസ് · ചെയ്‌തെങ്കിൽ മാത്രം ടിക്ക് ചെയ്യുക</span>
-        </span>
-        <span className="text-slate-500 font-semibold shrink-0">ഐച്ഛികം</span>
+      <div className="flex items-center gap-1 text-[10px] font-bold px-0.5 text-amber-800 dark:text-amber-300">
+        <Sparkles className="w-3 h-3 shrink-0" />
+        <span>ബോണസ്</span>
       </div>
       <button
         type="button"
