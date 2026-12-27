@@ -355,7 +355,7 @@ export const renderQuestionInputWidget = (
             >
               <span className="flex items-center gap-1.5 min-w-0">
                 {hidePoints && isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                <span className="truncate">{opt.labelMl || opt.label}</span>
+                <span className="leading-snug break-words">{opt.labelMl || opt.label}</span>
               </span>
               {!hidePoints && (
                 isGamified ? (
@@ -487,8 +487,21 @@ export const renderQuestionInputWidget = (
       { label: "no", labelMl: "✕ ഇല്ല", points: 0 },
     ];
     const opts = q.options && q.options.length > 0 ? q.options : defaultYesNo;
+    const maxOptLen = opts.reduce(
+      (maxLen, o) => Math.max(maxLen, String(o.labelMl || o.label || "").trim().length),
+      0
+    );
+    const useWideOptionRows = opts.length > 3 || maxOptLen > 8;
     return (
-      <div className={`grid gap-2 pt-1 ${opts.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}>
+      <div
+        className={`grid gap-2 pt-1 ${
+          useWideOptionRows
+            ? "grid-cols-1 sm:grid-cols-2"
+            : opts.length === 2
+              ? "grid-cols-2"
+              : "grid-cols-3"
+        }`}
+      >
         {opts.map((opt, idx) => {
           const isSelected = hasVal && currentVal === opt.points;
           const activeColor =
@@ -497,6 +510,7 @@ export const renderQuestionInputWidget = (
               : idx === 0
                 ? "bg-emerald-600 text-white border-emerald-500"
                 : "bg-amber-600 text-white border-amber-500";
+          const compactStacked = !useWideOptionRows && opts.length === 3 && isGamified && !hidePoints;
           return (
             <button
               key={`${opt.label || opt.labelMl}_${idx}`}
@@ -507,8 +521,12 @@ export const renderQuestionInputWidget = (
                 options?.onAutoAdvanceReady?.(360);
                 firePointTap(e, opt.points, !isSelected && opt.points > 0 ? opt.points : 0);
               }}
-              className={`min-h-[44px] px-2.5 rounded-xl text-xs font-bold transition border cursor-pointer tabular-nums flex items-center justify-between gap-1.5 ${
-                isGamified && !hidePoints ? "active:scale-[0.97]" : "justify-center text-center active:scale-[0.97]"
+              className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition border cursor-pointer tabular-nums active:scale-[0.97] flex gap-1.5 ${
+                compactStacked
+                  ? "flex-col sm:flex-row items-center justify-center sm:justify-between text-center sm:text-left"
+                  : isGamified && !hidePoints
+                    ? "items-center justify-between text-left"
+                    : "items-center justify-center text-center"
               } ${
                 isSelected
                   ? activeColor
@@ -518,10 +536,10 @@ export const renderQuestionInputWidget = (
               }`}
             >
               {hidePoints ? (
-                <span className="truncate">{opt.labelMl || opt.label}</span>
+                <span className="leading-snug break-words">{opt.labelMl || opt.label}</span>
               ) : isGamified ? (
                 <>
-                  <span className="truncate">{opt.labelMl || opt.label}</span>
+                  <span className="leading-snug break-words min-w-0">{opt.labelMl || opt.label}</span>
                   <PointRewardChip
                     points={opt.points}
                     selected={isSelected}
@@ -531,7 +549,7 @@ export const renderQuestionInputWidget = (
                   />
                 </>
               ) : (
-                <span>
+                <span className="leading-snug break-words">
                   {opt.labelMl || opt.label} ({opt.points})
                 </span>
               )}
@@ -577,7 +595,7 @@ export const renderQuestionInputWidget = (
                     : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
               }`}
             >
-              <div className="truncate max-w-full font-black">{g.labelMl || g.label}</div>
+              <div className="leading-tight break-words max-w-full font-black">{g.labelMl || g.label}</div>
               {!hidePoints && (
                 isGamified ? (
                   <PointRewardChip points={g.points} selected={isSelected} compact themeDark={themeDark} />
@@ -987,99 +1005,234 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
     }
   };
 
+  const waqtCardRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
+
+  const waqtStates = prayers.map((p) => {
+    const fardDone = Boolean(statuses[p.id]);
+    const sunnathNeeded = p.simpleSunnathEnabled;
+    const sunnathDone = !sunnathNeeded || Boolean(simpleSunnathChoice[p.id]);
+    const isComplete = fardDone && sunnathDone;
+    const isPartial = fardDone && !sunnathDone;
+    return {
+      prayer: p,
+      fardDone,
+      sunnathNeeded,
+      sunnathDone,
+      isComplete,
+      isPartial,
+    };
+  });
+
+  const incompleteStates = waqtStates.filter((w) => !w.isComplete);
+  const firstIncompleteWaqt = incompleteStates[0]?.prayer;
+  const scrollToWaqt = (waqtId: string) => {
+    const el = waqtCardRefs.current[waqtId];
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+
   return (
     <div className="space-y-3 pt-1">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-500 dark:text-slate-400">
-        <span>5 വക്ത് നിസ്കാരവും നിർബന്ധമായും രേഖപ്പെടുത്തുക:</span>
-        <span
-          className={`font-mono tabular-nums text-[11px] font-extrabold ${
-            showAllDoneBadge ? "text-emerald-700" : "text-amber-700"
-          }`}
-        >
-          {showAllDoneBadge
-            ? "5/5 പൂർത്തി ✓"
-            : isSimpleSunnath
-            ? `ഫർള് ${fardDoneCount}/5 · സുന്നത്ത് ${simpleSunnathDoneCount}/${simpleSunnathRequiredCount}`
-            : `${fardDoneCount}/5 വക്ത്`}
-        </span>
+      {/* Header + 5-Waqt Quick-Status Jump Bar */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+          <span className={themeDark ? "text-slate-300" : "text-slate-600"}>
+            {isSimpleSunnath
+              ? "5 വക്ത് ഫർളും സുന്നത്തും രേഖപ്പെടുത്തുക:"
+              : "5 വക്ത് നിസ്കാരവും രേഖപ്പെടുത്തുക:"}
+          </span>
+          <span
+            className={`font-mono tabular-nums text-[11px] font-extrabold px-2 py-0.5 rounded-lg border ${
+              showAllDoneBadge
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-amber-50 text-amber-800 border-amber-200"
+            }`}
+          >
+            {showAllDoneBadge
+              ? "5/5 പൂർത്തി ✓"
+              : `${incompleteStates.length} വക്ത് ബാക്കി`}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1">
+          {waqtStates.map(({ prayer: p, isComplete, isPartial }, idx) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => scrollToWaqt(p.id)}
+              className={`min-h-[40px] px-0.5 py-1.5 rounded-xl border text-[10px] font-extrabold flex flex-col items-center justify-center gap-0.5 cursor-pointer transition active:scale-[0.96] ${
+                isComplete
+                  ? "bg-emerald-600 text-white border-emerald-500 shadow-2xs"
+                  : isPartial
+                    ? "bg-amber-100 text-amber-900 border-amber-400"
+                    : themeDark
+                      ? "bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500"
+                      : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+              }`}
+              title={`${p.name} - ${isComplete ? "പൂർത്തി" : isPartial ? "സുന്നത്ത് ബാക്കി" : "ബാക്കി"}`}
+            >
+              <span className="leading-tight text-center break-words max-w-full">{p.name}</span>
+              <span className="text-[10px] font-mono leading-none opacity-90">
+                {isComplete ? "✓" : isPartial ? "!" : idx + 1}
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="space-y-2">
-        {prayers.map((p) => {
+      {/* Individual Waqt Cards */}
+      <div className="space-y-2.5">
+        {waqtStates.map(({ prayer: p, fardDone, sunnathNeeded, sunnathDone, isComplete, isPartial }, idx) => {
           const curSt = statuses[p.id];
           const waqtExtras = extraItems.filter((it) => it.waqts.includes(p.id));
+          const hasOptionalItems = (isRawatib && !isSimpleSunnath && p.rawatib.length > 0) || waqtExtras.length > 0;
+          const cardClass = isComplete
+            ? themeDark
+              ? "bg-emerald-950/30 border-emerald-700/70"
+              : "bg-emerald-50/45 border-emerald-300"
+            : isPartial
+              ? themeDark
+                ? "bg-amber-950/30 border-amber-500/80"
+                : "bg-amber-50/45 border-amber-400"
+              : themeDark
+                ? "bg-slate-900 border-slate-700"
+                : "bg-white border-slate-200";
+
           return (
             <div
               key={p.id}
-              className={`p-3 rounded-xl border space-y-2 ${
-                themeDark ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-200"
-              }`}
+              ref={(el) => {
+                waqtCardRefs.current[p.id] = el;
+              }}
+              className={`p-3 rounded-2xl border space-y-2.5 transition scroll-mt-24 ${cardClass}`}
             >
+              {/* Waqt Header + Mandatory Fard Status */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-slate-900">{p.name}</span>
-                  {curSt && (
-                    <span className="text-[10px] font-bold text-emerald-700 flex items-center gap-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-6 h-6 rounded-lg text-[11px] font-mono font-black flex items-center justify-center shrink-0 ${
+                        isComplete
+                          ? "bg-emerald-600 text-white"
+                          : isPartial
+                            ? "bg-amber-500 text-white"
+                            : themeDark
+                              ? "bg-slate-800 text-slate-300"
+                              : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {isComplete ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                    </span>
+                    <span className={`text-sm font-black ${themeDark ? "text-slate-100" : "text-slate-900"}`}>
+                      {p.name}
+                    </span>
+                  </div>
+
+                  {isComplete ? (
+                    <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-100/90 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
                       <Check className="w-3 h-3" />
-                      <span>രേഖപ്പെടുത്തി</span>
+                      <span>പൂർത്തി</span>
+                    </span>
+                  ) : isPartial ? (
+                    <span className="text-[10px] font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-md shrink-0">
+                      സുന്നത്ത് ബാക്കി!
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md shrink-0">
+                      നിർബന്ധം · ബാക്കി
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {[
-                    { id: "jamaath", label: "ജമാഅത്ത്", pt: fardPts.jamaath },
-                    { id: "adaa", label: "അദാഅ്", pt: fardPts.adaa },
-                    { id: "qaza", label: "ഖളാഅ്", pt: fardPts.qaza },
-                    { id: "missed", label: "ഇല്ല", pt: fardPts.missed },
-                  ].map((btn) => {
-                    const active = curSt === btn.id;
-                    return (
-                      <button
-                        key={btn.id}
-                        type="button"
-                        onClick={(e) => handleStatusChange(p.id, btn.id, Number(btn.pt) || 0, e)}
-                        className={`min-h-[40px] px-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
-                          hidePoints ? "justify-center" : "justify-between"
-                        } ${
-                          isGamified ? "active:scale-[0.96]" : ""
-                        } ${
-                          active
-                            ? btn.id === "missed" && isGamified
-                              ? "bg-rose-600 text-white shadow-2xs"
-                              : "bg-emerald-600 text-white shadow-2xs"
-                            : themeDark
-                              ? "bg-slate-950 text-slate-300 border border-slate-800"
-                              : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
-                        }`}
-                      >
-                        <span className="truncate">{btn.label}</span>
-                        {!hidePoints && (
-                          isGamified ? (
-                            <PointRewardChip
-                              points={btn.pt}
-                              selected={active}
-                              tone={btn.id === "missed" ? "rose" : "emerald"}
-                              compact
-                              themeDark={themeDark}
-                            />
-                          ) : (
-                            <span className="font-mono tabular-nums">({btn.pt}pt)</span>
-                          )
-                        )}
-                      </button>
-                    );
-                  })}
+
+                {/* Fard Section */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-bold px-0.5">
+                    <span className={themeDark ? "text-slate-400" : "text-slate-500"}>
+                      ഫർള് നിസ്കാരം
+                    </span>
+                    {!fardDone && (
+                      <span className="text-amber-700 font-extrabold">തിരഞ്ഞെടുക്കുക *</span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {[
+                      { id: "jamaath", label: "ജമാഅത്ത്", pt: fardPts.jamaath },
+                      { id: "adaa", label: "അദാഅ്", pt: fardPts.adaa },
+                      { id: "qaza", label: "ഖളാഅ്", pt: fardPts.qaza },
+                      { id: "missed", label: "ഇല്ല", pt: fardPts.missed },
+                    ].map((btn) => {
+                      const active = curSt === btn.id;
+                      return (
+                        <button
+                          key={btn.id}
+                          type="button"
+                          onClick={(e) => handleStatusChange(p.id, btn.id, Number(btn.pt) || 0, e)}
+                          className={`min-h-[42px] px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                            hidePoints ? "justify-center" : "justify-between"
+                          } ${
+                            isGamified ? "active:scale-[0.96]" : ""
+                          } ${
+                            active
+                              ? btn.id === "missed" && isGamified
+                                ? "bg-rose-600 text-white shadow-2xs"
+                                : "bg-emerald-600 text-white shadow-2xs"
+                              : themeDark
+                                ? "bg-slate-950 text-slate-300 border border-slate-700"
+                                : "bg-slate-50 text-slate-800 border border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <span className="leading-tight break-words text-left">{btn.label}</span>
+                          {!hidePoints && (
+                            isGamified ? (
+                              <PointRewardChip
+                                points={btn.pt}
+                                selected={active}
+                                tone={btn.id === "missed" ? "rose" : "emerald"}
+                                compact
+                                themeDark={themeDark}
+                              />
+                            ) : (
+                              <span className="font-mono tabular-nums">({btn.pt}pt)</span>
+                            )
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {p.simpleSunnathEnabled && (
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 block">സുന്നത്ത് നിസ്കാരം:</span>
+              {/* Mandatory Simple Sunnath Sub-Question (Visually Distinct Strip) */}
+              {sunnathNeeded && (
+                <div
+                  className={`p-2.5 rounded-xl border space-y-1.5 transition ${
+                    sunnathDone
+                      ? themeDark
+                        ? "bg-emerald-950/30 border-emerald-800"
+                        : "bg-white/90 border-emerald-200"
+                      : themeDark
+                        ? "bg-amber-950/35 border-amber-600/70"
+                        : "bg-amber-50/90 border-amber-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-bold">
+                    <span className={sunnathDone ? "text-emerald-800" : "text-amber-950"}>
+                      സുന്നത്ത് നിസ്കാരം
+                    </span>
+                    <span
+                      className={`text-[10px] font-extrabold ${
+                        sunnathDone ? "text-emerald-700" : "text-amber-700"
+                      }`}
+                    >
+                      {sunnathDone ? "രേഖപ്പെടുത്തി ✓" : "തിരഞ്ഞെടുക്കുക *"}
+                    </span>
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={(e) => handleSimpleSunnathSelect(p.id, "yes", e)}
-                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                      className={`min-h-[40px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
                         hidePoints ? "justify-center" : "justify-between"
                       } ${
                         isGamified ? "active:scale-[0.96]" : ""
@@ -1087,8 +1240,8 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                         simpleSunnathChoice[p.id] === "yes"
                           ? "bg-emerald-600 text-white shadow-2xs"
                           : themeDark
-                            ? "bg-slate-950 text-slate-300 border border-slate-800"
-                            : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
+                            ? "bg-slate-950 text-slate-300 border border-slate-700"
+                            : "bg-white text-slate-800 border border-slate-200 hover:border-emerald-300"
                       }`}
                     >
                       <span>നിസ്കരിച്ചു</span>
@@ -1108,7 +1261,7 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                     <button
                       type="button"
                       onClick={(e) => handleSimpleSunnathSelect(p.id, "no", e)}
-                      className={`min-h-[38px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
+                      className={`min-h-[40px] px-2.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 ${
                         hidePoints ? "justify-center" : "justify-between"
                       } ${
                         isGamified ? "active:scale-[0.96]" : ""
@@ -1116,8 +1269,8 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                         simpleSunnathChoice[p.id] === "no"
                           ? "bg-rose-600 text-white shadow-2xs"
                           : themeDark
-                            ? "bg-slate-950 text-slate-300 border border-slate-800"
-                            : "bg-white text-slate-700 border border-slate-200 hover:border-slate-300"
+                            ? "bg-slate-950 text-slate-300 border border-slate-700"
+                            : "bg-white text-slate-800 border border-slate-200 hover:border-rose-300"
                       }`}
                     >
                       <span>ഇല്ല</span>
@@ -1139,118 +1292,169 @@ const NamazMultiWaqtWidget: React.FC<NamazMultiWaqtWidgetProps> = ({
                 </div>
               )}
 
-              {isRawatib && !isSimpleSunnath && p.rawatib.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-800 text-[11px]">
-                  <span className="font-bold text-slate-500">സുന്നത്ത്:</span>
-                  {p.rawatib.map((rw) => {
-                    const checked = Boolean(rawatibMap[rw.id]);
-                    if (isGamified) {
-                      return (
-                        <button
-                          key={rw.id}
-                          type="button"
-                          onClick={(e) => handleRawatibToggle(rw.id, e)}
-                          className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition active:scale-[0.96] ${
-                            checked
-                              ? "bg-emerald-600 text-white border-emerald-500 shadow-2xs"
-                              : themeDark
-                                ? "bg-slate-950 text-slate-200 border-slate-800"
-                                : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
-                          }`}
-                        >
-                          <span
-                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
-                              checked
-                                ? "bg-white/20 border-white/40 text-white"
-                                : themeDark
-                                  ? "border-slate-700"
-                                  : "border-slate-300"
-                            }`}
-                          >
-                            {checked && <Check className="w-3 h-3" />}
-                          </span>
-                          <span>{rw.label}</span>
-                          {!hidePoints && (
-                            <PointRewardChip points={rawPt} selected={checked} compact themeDark={themeDark} />
-                          )}
-                        </button>
-                      );
-                    }
-                    return (
-                      <label key={rw.id} className="flex items-center gap-1.5 cursor-pointer font-bold">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => handleRawatibToggle(rw.id, e)}
-                          className="w-3.5 h-3.5 accent-emerald-600"
-                        />
-                        <span>{hidePoints ? rw.label : `${rw.label} (+${rawPt}pt)`}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
+              {/* Optional Bonus Section (Rawatib Checkboxes & Extra Items like Dhikr & Dua) */}
+              {hasOptionalItems && (
+                <div className="pt-2 border-t border-dashed border-slate-300/80 dark:border-slate-700 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
+                    <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span>അധിക ബോണസ് · ചെയ്‌തെങ്കിൽ മാത്രം ടിക്ക് ചെയ്യുക</span>
+                    </span>
+                    <span className="text-slate-500 font-semibold shrink-0">ഐച്ഛികം</span>
+                  </div>
 
-              {waqtExtras.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200 dark:border-slate-800 text-[11px]">
-                  {waqtExtras.map((it) => {
-                    const key = `${p.id}__${it.id}`;
-                    const checked = Boolean(extraMap[key]);
-                    if (isGamified) {
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
-                          className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition active:scale-[0.96] ${
-                            checked
-                              ? "bg-emerald-600 text-white border-emerald-500 shadow-2xs"
-                              : themeDark
-                                ? "bg-slate-950 text-slate-200 border-slate-800"
-                                : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
-                          }`}
-                        >
-                          <span
-                            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    {isRawatib && !isSimpleSunnath && p.rawatib.map((rw) => {
+                      const checked = Boolean(rawatibMap[rw.id]);
+                      if (isGamified) {
+                        return (
+                          <button
+                            key={rw.id}
+                            type="button"
+                            onClick={(e) => handleRawatibToggle(rw.id, e)}
+                            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition active:scale-[0.96] ${
                               checked
-                                ? "bg-white/20 border-white/40 text-white"
+                                ? "bg-amber-600 text-white border-amber-500 shadow-2xs"
                                 : themeDark
-                                  ? "border-slate-700"
-                                  : "border-slate-300"
+                                  ? "bg-slate-950 text-amber-200 border-dashed border-amber-700"
+                                  : "bg-amber-50/55 text-amber-950 border-dashed border-amber-300 hover:border-amber-400"
                             }`}
                           >
-                            {checked && <Check className="w-3 h-3" />}
-                          </span>
-                          <span>{it.labelMl}</span>
-                          {!hidePoints && (
-                            <PointRewardChip
-                              points={Number(it.points) || 0}
-                              selected={checked}
-                              compact
-                              themeDark={themeDark}
-                            />
-                          )}
-                        </button>
+                            <span
+                              className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                                checked
+                                  ? "bg-white/25 border-white/50 text-white"
+                                  : themeDark
+                                    ? "border-amber-600"
+                                    : "border-amber-400 bg-white"
+                              }`}
+                            >
+                              {checked && <Check className="w-3 h-3" />}
+                            </span>
+                            <span className="leading-tight break-words text-left">{rw.label}</span>
+                            {!hidePoints && (
+                              <PointRewardChip points={rawPt} selected={checked} compact themeDark={themeDark} />
+                            )}
+                          </button>
+                        );
+                      }
+                      return (
+                        <label
+                          key={rw.id}
+                          className={`min-h-[36px] px-2.5 py-1 rounded-xl border flex items-center gap-1.5 cursor-pointer font-bold transition ${
+                            checked
+                              ? "bg-amber-50 border-amber-400 text-amber-950"
+                              : "bg-slate-50 border-dashed border-slate-300 text-slate-700"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => handleRawatibToggle(rw.id, e)}
+                            className="w-3.5 h-3.5 accent-amber-600"
+                          />
+                          <span>{hidePoints ? rw.label : `${rw.label} (+${rawPt}pt)`}</span>
+                        </label>
                       );
-                    }
-                    return (
-                      <label key={key} className="flex items-center gap-1.5 cursor-pointer font-bold">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
-                          className="w-3.5 h-3.5 accent-emerald-600"
-                        />
-                        <span>{hidePoints ? it.labelMl : `${it.labelMl} (+${it.points}pt)`}</span>
-                      </label>
-                    );
-                  })}
+                    })}
+
+                    {waqtExtras.map((it) => {
+                      const key = `${p.id}__${it.id}`;
+                      const checked = Boolean(extraMap[key]);
+                      if (isGamified) {
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
+                            className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition active:scale-[0.96] ${
+                              checked
+                                ? "bg-amber-600 text-white border-amber-500 shadow-2xs"
+                                : themeDark
+                                  ? "bg-slate-950 text-amber-200 border-dashed border-amber-700"
+                                  : "bg-amber-50/55 text-amber-950 border-dashed border-amber-300 hover:border-amber-400"
+                            }`}
+                          >
+                            <span
+                              className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                                checked
+                                  ? "bg-white/25 border-white/50 text-white"
+                                  : themeDark
+                                    ? "border-amber-600"
+                                    : "border-amber-400 bg-white"
+                              }`}
+                            >
+                              {checked && <Check className="w-3 h-3" />}
+                            </span>
+                            <span className="leading-tight break-words text-left">{it.labelMl}</span>
+                            {!hidePoints && (
+                              <PointRewardChip
+                                points={Number(it.points) || 0}
+                                selected={checked}
+                                compact
+                                themeDark={themeDark}
+                              />
+                            )}
+                          </button>
+                        );
+                      }
+                      return (
+                        <label
+                          key={key}
+                          className={`min-h-[36px] px-2.5 py-1 rounded-xl border flex items-center gap-1.5 cursor-pointer font-bold transition ${
+                            checked
+                              ? "bg-amber-50 border-amber-400 text-amber-950"
+                              : "bg-slate-50 border-dashed border-slate-300 text-slate-700"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => handleExtraToggle(p.id, it.id, Number(it.points) || 0, e)}
+                            className="w-3.5 h-3.5 accent-amber-600"
+                          />
+                          <span>{hidePoints ? it.labelMl : `${it.labelMl} (+${it.points}pt)`}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
           );
         })}
       </div>
+
+      {/* Clear Bottom Completion / Missing-Waqt Status Footer */}
+      {showAllDoneBadge ? (
+        <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 flex items-center gap-2 font-bold">
+          <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>
+            5/5 വക്തുകളും പൂർത്തിയായി ✓
+            {hasOptionalCheckboxes ? " (അധിക ബോണസ് ഐച്ഛികമാണ്)" : ""}
+          </span>
+        </div>
+      ) : (
+        <div className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 leading-snug">
+            <span className="font-extrabold">ബാക്കിയുള്ളത്: </span>
+            <span className="font-semibold">
+              {incompleteStates
+                .map((w) => (w.isPartial ? `${w.prayer.name} (സുന്നത്ത്)` : w.prayer.name))
+                .join(", ")}
+            </span>
+          </div>
+          {firstIncompleteWaqt && (
+            <button
+              type="button"
+              onClick={() => scrollToWaqt(firstIncompleteWaqt.id)}
+              className="min-h-[34px] px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-extrabold cursor-pointer shrink-0 transition"
+            >
+              {firstIncompleteWaqt.name} കാണുക
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -1404,7 +1608,7 @@ const ChecklistMultiWidget: React.FC<ChecklistMultiWidgetProps> = ({
                 >
                   {isSelected && <Check className="w-3 h-3" />}
                 </span>
-                <span className="truncate">{opt.labelMl || opt.label}</span>
+                <span className="leading-snug break-words">{opt.labelMl || opt.label}</span>
               </span>
               {!hidePoints && (
                 isGamified ? (
@@ -1501,44 +1705,63 @@ export const TarbiyahBonusToggle: React.FC<TarbiyahBonusToggleProps> = ({
   const isGamified = uiStyle === "gamified";
   const bonusPts = Number(question.bonusConfig.points) || 0;
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={(e) => {
-        const next = !checked;
-        onToggle(next);
-        if (onFeedback) {
-          const coords = extractEventCoords(e);
-          onFeedback({ ...coords, delta: next ? bonusPts : 0 });
-        }
-      }}
-      className={`mt-2 w-full min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-50 ${
-        isGamified ? "active:scale-[0.98]" : ""
-      } ${
-        checked
-          ? "bg-amber-600 text-white border-amber-500 shadow-xs"
-          : themeDark
-            ? "bg-slate-900/70 text-amber-300 border-slate-800 hover:border-amber-700"
-            : "bg-amber-50/70 text-amber-800 border-amber-200 hover:border-amber-300"
-      }`}
-    >
-      <span className="flex items-center gap-1.5 text-left">
-        <Sparkles className="w-4 h-4 shrink-0" />
-        <span>{question.bonusConfig.labelMl || "ബോണസ് പ്രവർത്തനം"}</span>
-      </span>
-      {hidePoints ? (
-        <span
-          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
-            checked ? "bg-white/20 border-white/50 text-white" : "border-amber-300 bg-white/80"
-          }`}
-        >
-          {checked && <Check className="w-3.5 h-3.5" />}
+    <div className="mt-2.5 pt-2.5 border-t border-dashed border-amber-200/90 space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-[10px] font-bold px-0.5">
+        <span className="inline-flex items-center gap-1 text-amber-800 dark:text-amber-300">
+          <Sparkles className="w-3 h-3 shrink-0" />
+          <span>അധിക ബോണസ് · ചെയ്‌തെങ്കിൽ മാത്രം ടിക്ക് ചെയ്യുക</span>
         </span>
-      ) : isGamified ? (
-        <PointRewardChip points={bonusPts} selected={checked} themeDark={themeDark} />
-      ) : (
-        <span className="font-mono tabular-nums shrink-0">+{bonusPts} pt</span>
-      )}
-    </button>
+        <span className="text-slate-500 font-semibold shrink-0">ഐച്ഛികം</span>
+      </div>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={(e) => {
+          const next = !checked;
+          onToggle(next);
+          if (onFeedback) {
+            const coords = extractEventCoords(e);
+            onFeedback({ ...coords, delta: next ? bonusPts : 0 });
+          }
+        }}
+        className={`w-full min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-50 ${
+          isGamified ? "active:scale-[0.98]" : ""
+        } ${
+          checked
+            ? "bg-amber-600 text-white border-amber-500 shadow-xs"
+            : themeDark
+              ? "bg-slate-900/70 text-amber-300 border-dashed border-amber-700 hover:border-amber-500"
+              : "bg-amber-50/70 text-amber-900 border-dashed border-amber-300 hover:border-amber-400"
+        }`}
+      >
+        <span className="flex items-center gap-2 text-left min-w-0">
+          <span
+            className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+              checked
+                ? "bg-white/25 border-white/50 text-white"
+                : themeDark
+                  ? "border-amber-600"
+                  : "border-amber-400 bg-white"
+            }`}
+          >
+            {checked && <Check className="w-3 h-3" />}
+          </span>
+          <span className="leading-snug break-words">{question.bonusConfig.labelMl || "ബോണസ് പ്രവർത്തനം"}</span>
+        </span>
+        {hidePoints ? (
+          <span
+            className={`text-[10px] font-bold shrink-0 ${
+              checked ? "text-white/95" : "text-amber-700"
+            }`}
+          >
+            {checked ? "ചെയ്തു ✓" : "ടിക്ക് ചെയ്യുക"}
+          </span>
+        ) : isGamified ? (
+          <PointRewardChip points={bonusPts} selected={checked} themeDark={themeDark} />
+        ) : (
+          <span className="font-mono tabular-nums shrink-0">+{bonusPts} pt</span>
+        )}
+      </button>
+    </div>
   );
 };

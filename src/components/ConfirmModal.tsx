@@ -121,8 +121,9 @@ export default function ConfirmModal({
   };
 
   const handleConfirmClick = () => {
-    onConfirm();
+    const callback = onConfirm;
     onClose();
+    callback();
   };
 
   return (

@@ -1766,29 +1766,7 @@ export default function ParentPortal({
       parentEvaluatedAt: new Date().toISOString(),
     };
 
-    const cfg = loadSheetsConfig();
-    if (dataSourceMode !== "demo" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
-      const dateSuffix = isBackdatedTarget ? ` (${formatYmdWithWeekdayMl(cleanOverride)})` : "";
-      setConfirmOptions({
-        title: "തർബിയ്യത്ത് സമർപ്പിക്കണോ?",
-        message: `${activeChild.student.name}-ന്റെ${dateSuffix} തർബിയ്യത്ത് വിവരങ്ങൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
-        confirmText: "സമർപ്പിക്കുക",
-        cancelText: "പരിശോധിക്കാം",
-        type: "success",
-        icon: "sparkles",
-        onConfirm: () => {
-          void executeParentTarbiyahWrite(
-            activeTarbiyahCycle,
-            submittedQuestionsList,
-            finalRecord,
-            scopedScores,
-            scopedBonus,
-            scopedChecklist,
-            scopedNamaz
-          );
-        },
-      });
-    } else {
+    const runParentWrite = () => {
       void executeParentTarbiyahWrite(
         activeTarbiyahCycle,
         submittedQuestionsList,
@@ -1798,6 +1776,46 @@ export default function ParentPortal({
         scopedChecklist,
         scopedNamaz
       );
+    };
+
+    const cfg = loadSheetsConfig();
+    if (isBackdatedTarget) {
+      const todayYmdNow = getLocalTodayYmd();
+      const pastDateLabel = formatYmdWithWeekdayMl(cleanOverride);
+      const todayDateLabel = formatYmdWithWeekdayMl(todayYmdNow);
+      setConfirmOptions({
+        title: "പഴയ തീയതിയാണ് — ഉറപ്പാണോ? (1/2)",
+        message: `നിങ്ങൾ ഇന്നത്തേതല്ല, കഴിഞ്ഞ ദിവസമായ ${pastDateLabel}-ലെ തർബിയ്യത്ത് വിവരങ്ങളാണ് (${activeChild.student.name}) സമർപ്പിക്കാൻ പോകുന്നത്.`,
+        subMessage: `തിരഞ്ഞെടുത്ത തീയതി: ${pastDateLabel}  •  ഇന്നത്തെ തീയതി: ${todayDateLabel} (ഇന്നത്തേതല്ല!)`,
+        confirmText: "അതെ, തുടരാം (1/2)",
+        cancelText: "വേണ്ട, തീയതി മാറ്റാം",
+        type: "warning",
+        icon: "warning",
+        onConfirm: () => {
+          setConfirmOptions({
+            title: "അവസാന സ്ഥിരീകരണം (2/2)",
+            message: `തീർച്ചയായും ${pastDateLabel} തീയതിയിലെ എൻട്രി തന്നെയാണോ സമർപ്പിക്കേണ്ടത്? (${activeChild.student.name})`,
+            subMessage: `ഇന്നത്തെ തീയതിയായ ${todayDateLabel} അല്ല. സമർപ്പിച്ച ശേഷം ഈ എൻട്രി ലോക്ക് ആകും.`,
+            confirmText: "ഉറപ്പാണ്, സമർപ്പിക്കുക",
+            cancelText: "റദ്ദാക്കുക",
+            type: "danger",
+            icon: "warning",
+            onConfirm: runParentWrite,
+          });
+        },
+      });
+    } else if (dataSourceMode !== "demo" && cfg?.spreadsheetId && cfg?.bridgeUrl) {
+      setConfirmOptions({
+        title: "തർബിയ്യത്ത് സമർപ്പിക്കണോ?",
+        message: `${activeChild.student.name}-ന്റെ തർബിയ്യത്ത് വിവരങ്ങൾ മദ്റസ സെർവറിലേക്ക് സമർപ്പിക്കും.`,
+        confirmText: "സമർപ്പിക്കുക",
+        cancelText: "പരിശോധിക്കാം",
+        type: "success",
+        icon: "sparkles",
+        onConfirm: runParentWrite,
+      });
+    } else {
+      runParentWrite();
     }
   };
 
@@ -3844,6 +3862,14 @@ export default function ParentPortal({
                     record={rec}
                     curCad="daily"
                     catLabelMl="തർബിയ്യത്ത് വിലയിരുത്തൽ"
+                    backdatedDateLabel={
+                      activeTargetPeriodKeyOverride &&
+                      /^\d{4}-\d{2}-\d{2}$/.test(activeTargetPeriodKeyOverride) &&
+                      activeTargetPeriodKeyOverride < getLocalTodayYmd()
+                        ? formatYmdWithWeekdayMl(activeTargetPeriodKeyOverride)
+                        : undefined
+                    }
+                    todayDateLabel={formatYmdWithWeekdayMl(getLocalTodayYmd())}
                     fixedOpen={focusVisibleItems}
                     editableByQId={editableByQId}
                     tarScores={tarScores}

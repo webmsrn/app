@@ -62,6 +62,8 @@ interface ParentTarbiyahSwipeDeckProps {
   catMaxPts: number;
   tarSubmitting: boolean;
   activeSlotLabelMl?: string;
+  backdatedDateLabel?: string;
+  todayDateLabel?: string;
   onChangeScore: (q: TarbiyahQuestion, val: number) => void;
   onChecklistChange?: (q: TarbiyahQuestion, selectedKeys: string[], totalScore: number) => void;
   onNamazDetailChange?: (q: TarbiyahQuestion, detail: TarbiyahNamazDetailRecord) => void;
@@ -113,6 +115,8 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
   catMaxPts,
   tarSubmitting,
   activeSlotLabelMl,
+  backdatedDateLabel,
+  todayDateLabel,
   onChangeScore,
   onChecklistChange,
   onNamazDetailChange,
@@ -355,8 +359,21 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
         transform: dragOffsetX !== 0 ? `translateX(${dragOffsetX}px)` : undefined,
         transition: dragOffsetX === 0 ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)" : "none",
       }}
-      className="touch-pan-y"
+      className="touch-pan-y space-y-2.5"
     >
+      {backdatedDateLabel && (
+        <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 flex items-start gap-2 text-xs text-amber-950">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="min-w-0 leading-snug">
+            <span className="font-extrabold">പഴയ തീയതിയാണ്: {backdatedDateLabel}</span>
+            {todayDateLabel ? (
+              <span className="block text-[11px] font-semibold text-amber-800 mt-0.5">
+                ഇന്നത്തെ ({todayDateLabel}) എൻട്രിയല്ല. സമർപ്പിക്കുമ്പോൾ 2 തവണ ഉറപ്പാക്കും.
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
       {activeItem ? (() => {
         const { q, bucket, avail, submittedCurrent } = activeItem;
         const isEditable = isItemEditable(activeItem);
@@ -516,12 +533,12 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
             )}
 
             {!isLockedOrClosed && (
-              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 min-w-0">
                 <button
                   type="button"
                   disabled={currentIndex === 0}
                   onClick={() => goToIndex(currentIndex - 1)}
-                  className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 text-xs font-bold text-slate-700 flex items-center gap-1 cursor-pointer transition whitespace-nowrap shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4 shrink-0" />
                   <span>മുമ്പത്തേത്</span>
@@ -530,15 +547,15 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 <button
                   type="button"
                   onClick={() => goToIndex(currentIndex + 1)}
-                  className={`flex-1 min-h-[42px] px-4 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs whitespace-nowrap ${
+                  className={`flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs leading-tight text-center ${
                     activeDone
                       ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                       : "bg-slate-100 hover:bg-slate-200 text-slate-700"
                   }`}
                 >
-                  <span>
+                  <span className="min-w-0 break-words">
                     {currentIndex === fixedOpen.length - 1
-                      ? "പൂർത്തിയാക്കി · സമ്മറിയിലേക്ക് പോവുക"
+                      ? "പൂർത്തിയാക്കി · സമ്മറി"
                       : activeDone
                         ? "അടുത്ത ചോദ്യം"
                         : "അടുത്തതിലേക്ക്"}
@@ -888,8 +905,16 @@ export const ParentTarbiyahSwipeDeck: React.FC<ParentTarbiyahSwipeDeckProps> = (
                 <div className="text-xs sm:text-sm font-extrabold text-slate-900 truncate">
                   {studentName || catLabelMl}
                 </div>
-                <div className="text-[11px] font-semibold text-slate-500 truncate tabular-nums">
-                  {studentName ? `${catLabelMl} · ` : ""}
+                <div
+                  className={`text-[11px] font-semibold truncate tabular-nums ${
+                    backdatedDateLabel ? "text-amber-700 font-bold" : "text-slate-500"
+                  }`}
+                >
+                  {backdatedDateLabel
+                    ? `പഴയ തീയതി: ${backdatedDateLabel} · `
+                    : activeSlotLabelMl
+                      ? `${activeSlotLabelMl} · `
+                      : ""}
                   {isSummaryCard
                     ? "അവസാന സമ്മറി"
                     : `ചോദ്യം ${currentIndex + 1}/${fixedOpen.length}`}
