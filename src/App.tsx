@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import {
   Student,
   CentralUsthad,
@@ -100,15 +100,24 @@ import {
   SyncConflictReport,
 } from "./utils/multiDeviceSync";
 import { ErrorBoundary } from "./ErrorBoundary";
-import MadrasaCentralHub, { HubTab, MadrasaSectionKey } from "./components/MadrasaCentralHub";
-import TarbiyahManager from "./components/TarbiyahManager";
-import UsthadPortal from "./components/UsthadPortal";
-import ParentPortal from "./components/ParentPortal";
-import SamasthaCsvImporterModal from "./components/SamasthaCsvImporterModal";
-import SadarLoginGate from "./components/SadarLoginGate";
+import type { HubTab, MadrasaSectionKey } from "./components/MadrasaCentralHub";
 import ConfirmModal, { ConfirmDialogOptions } from "./components/ConfirmModal";
 import SyncConflictModal from "./components/SyncConflictModal";
 import { Users, GraduationCap, Building2, X } from "lucide-react";
+
+const MadrasaCentralHub = lazy(() => import("./components/MadrasaCentralHub"));
+const TarbiyahManager = lazy(() => import("./components/TarbiyahManager"));
+const UsthadPortal = lazy(() => import("./components/UsthadPortal"));
+const ParentPortal = lazy(() => import("./components/ParentPortal"));
+const SamasthaCsvImporterModal = lazy(() => import("./components/SamasthaCsvImporterModal"));
+const SadarLoginGate = lazy(() => import("./components/SadarLoginGate"));
+
+const PortalLoadingFallback: React.FC = () => (
+  <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center gap-3">
+    <div className="w-9 h-9 rounded-full border-3 border-emerald-200 border-t-emerald-600 animate-spin" />
+    <p className="text-xs font-bold text-slate-600">തുറക്കുന്നു...</p>
+  </div>
+);
 
 type ActiveAppView = "workspace" | "tarbiyah" | "usthad" | "parent";
 
@@ -1759,15 +1768,18 @@ export default function App() {
       )}
 
       {needsSadarAuth && (
-        <SadarLoginGate
-          onSuccess={(sess) => void handleSadarLoginSuccess(sess)}
-          onBackToLanding={() => navigateToView("parent")}
-          onOpenDemoMode={handleActivateDemo}
-        />
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <SadarLoginGate
+            onSuccess={(sess) => void handleSadarLoginSuccess(sess)}
+            onBackToLanding={() => navigateToView("parent")}
+            onOpenDemoMode={handleActivateDemo}
+          />
+        </Suspense>
       )}
 
       {!needsSadarAuth && activeView === "workspace" && (
-        <MadrasaCentralHub
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <MadrasaCentralHub
           students={students}
           usthads={usthads}
           activeUsthadSession={activeUsthadSession}
@@ -1866,10 +1878,12 @@ export default function App() {
           onStartFreshMadrasa={handleStartFreshMadrasa}
           onSadarLogout={handleSadarLogout}
         />
+        </Suspense>
       )}
 
       {!needsSadarAuth && activeView === "tarbiyah" && (
-        <TarbiyahManager
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <TarbiyahManager
           madrasaId={canonicalInstId}
           madrasaName={madrasaName}
           madrasaRegNo={madrasaRegNo}
@@ -1908,23 +1922,28 @@ export default function App() {
             markMetaModifiedNow(["studentPinSource"]);
           }}
         />
+        </Suspense>
       )}
 
       {activeView === "usthad" && (
-        <UsthadPortal
-          instId={urlPortalParams.inst || canonicalInstId}
-          preselectedUsthadId={urlPortalParams.usthad || undefined}
-          onBackToLanding={() => setIsPortalSwitcherOpen(true)}
-        />
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <UsthadPortal
+            instId={urlPortalParams.inst || canonicalInstId}
+            preselectedUsthadId={urlPortalParams.usthad || undefined}
+            onBackToLanding={() => setIsPortalSwitcherOpen(true)}
+          />
+        </Suspense>
       )}
 
       {activeView === "parent" && (
-        <ParentPortal
-          instId={urlPortalParams.inst || canonicalInstId}
-          defaultMadrasaId={urlPortalParams.inst || canonicalInstId}
-          requireCaptcha={requireParentCaptcha}
-          onBackToLanding={() => setIsPortalSwitcherOpen(true)}
-        />
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <ParentPortal
+            instId={urlPortalParams.inst || canonicalInstId}
+            defaultMadrasaId={urlPortalParams.inst || canonicalInstId}
+            requireCaptcha={requireParentCaptcha}
+            onBackToLanding={() => setIsPortalSwitcherOpen(true)}
+          />
+        </Suspense>
       )}
 
       {/* PORTAL ROLE SWITCHER MODAL */}
@@ -2044,17 +2063,21 @@ export default function App() {
 
 
       {/* SAMASTHA CSV IMPORTER */}
-      <SamasthaCsvImporterModal
-        isOpen={isSamasthaModalOpen}
-        onClose={() => setIsSamasthaModalOpen(false)}
-        onImportStudents={(imported) => {
-          handleUpsertStudents(imported);
-          setIsSamasthaModalOpen(false);
-        }}
-        madrasaName={madrasaName}
-        existingStudentsCount={students.length}
-        existingStudents={students}
-      />
+      {isSamasthaModalOpen && (
+        <Suspense fallback={null}>
+          <SamasthaCsvImporterModal
+            isOpen={isSamasthaModalOpen}
+            onClose={() => setIsSamasthaModalOpen(false)}
+            onImportStudents={(imported) => {
+              handleUpsertStudents(imported);
+              setIsSamasthaModalOpen(false);
+            }}
+            madrasaName={madrasaName}
+            existingStudentsCount={students.length}
+            existingStudents={students}
+          />
+        </Suspense>
+      )}
 
       <ConfirmModal
         isOpen={Boolean(confirmOptions)}

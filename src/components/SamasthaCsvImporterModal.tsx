@@ -15,7 +15,6 @@ import {
   Trash2,
   RotateCcw,
 } from "lucide-react";
-import * as XLSX from "xlsx";
 import {
   Student,
   sanitizeAadhaarLast6,
@@ -455,7 +454,10 @@ export default function SamasthaCsvImporterModal({
     try {
       const lowerName = selectedFile.name.toLowerCase();
       if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
-        const arrayBuffer = await selectedFile.arrayBuffer();
+        const [arrayBuffer, XLSX] = await Promise.all([
+          selectedFile.arrayBuffer(),
+          import("xlsx"),
+        ]);
         const workbook = XLSX.read(arrayBuffer, { type: "array", cellDates: true });
         // Prefer "Students_Data" sheet if present, otherwise first sheet
         const targetSheetName =
@@ -474,7 +476,10 @@ export default function SamasthaCsvImporterModal({
           const text = event.target?.result as string;
           setRawText(text || "");
           if (text && (text.startsWith("PK\x03\x04") || text.includes("\x00\x00"))) {
-            const arrayBuffer = await selectedFile.arrayBuffer();
+            const [arrayBuffer, XLSX] = await Promise.all([
+              selectedFile.arrayBuffer(),
+              import("xlsx"),
+            ]);
             const workbook = XLSX.read(arrayBuffer, { type: "array", cellDates: true });
             const targetSheetName =
               workbook.SheetNames.find((n) => n.toLowerCase().includes("student")) ||
