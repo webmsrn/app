@@ -185,7 +185,7 @@ export default function MadrasaCentralHub({
   madrasaPlace,
   madrasaWhatsapp,
   academicYear,
-  autoCalculateMeeladCategory = false,
+  autoCalculateMeeladCategory = true,
   studentPinSource = "dob",
   siblingSecurityMode = "strict_family_phone",
   requireParentCaptcha: propRequireParentCaptcha,
@@ -399,6 +399,7 @@ export default function MadrasaCentralHub({
     madrasaWhatsapp,
     academicYear,
   });
+  const [isProfileDirty, setIsProfileDirty] = useState(false);
   const [openMadrasaSections, setOpenMadrasaSections] = useState<
     Record<"profile" | "teams" | "divisions" | "security", boolean>
   >({
@@ -444,6 +445,7 @@ export default function MadrasaCentralHub({
   } | null>(null);
 
   useEffect(() => {
+    if (isProfileDirty) return;
     setProfileForm({
       madrasaName,
       madrasaRegNo,
@@ -451,7 +453,7 @@ export default function MadrasaCentralHub({
       madrasaWhatsapp,
       academicYear,
     });
-  }, [madrasaName, madrasaRegNo, madrasaPlace, madrasaWhatsapp, academicYear]);
+  }, [madrasaName, madrasaRegNo, madrasaPlace, madrasaWhatsapp, academicYear, isProfileDirty]);
 
   // RBAC capabilities for current actor (Sadar Google Login always retains admin power; Preview Mode only scopes view)
   const canEditStudents = !activeUsthadSession || activeUsthadSession.permissions?.canEditStudents !== false;
@@ -946,8 +948,10 @@ export default function MadrasaCentralHub({
       madrasaRegNo: profileForm.madrasaRegNo.trim(),
       madrasaPlace: profileForm.madrasaPlace.trim(),
       madrasaWhatsapp: profileForm.madrasaWhatsapp.trim(),
-      academicYear: profileForm.academicYear.trim() || "2025-2026",
+      academicYear: profileForm.academicYear.trim() || academicYear,
     });
+    setIsProfileDirty(false);
+    void onEnsureSnapshotPublished?.();
     if (!silent) {
       showToast("മദ്റസ പ്രൊഫൈൽ സെൻട്രൽ ഹബ്ബിലും തർബിയ്യത്തിലും അപ്‌ഡേറ്റ് ചെയ്തു!");
     }
@@ -965,49 +969,14 @@ export default function MadrasaCentralHub({
   };
 
   const hasUnsavedProfile = Boolean(
-    (profileForm.madrasaName || "").trim() !== (madrasaName || "").trim() ||
-    (profileForm.madrasaRegNo || "").trim() !== (madrasaRegNo || "").trim() ||
-    (profileForm.madrasaPlace || "").trim() !== (madrasaPlace || "").trim() ||
-    (profileForm.madrasaWhatsapp || "").trim() !== (madrasaWhatsapp || "").trim() ||
-    (profileForm.academicYear || "").trim() !== (academicYear || "").trim()
+    isProfileDirty && (
+      (profileForm.madrasaName || "").trim() !== (madrasaName || "").trim() ||
+      (profileForm.madrasaRegNo || "").trim() !== (madrasaRegNo || "").trim() ||
+      (profileForm.madrasaPlace || "").trim() !== (madrasaPlace || "").trim() ||
+      (profileForm.madrasaWhatsapp || "").trim() !== (madrasaWhatsapp || "").trim() ||
+      (profileForm.academicYear || "").trim() !== (academicYear || "").trim()
+    )
   );
-
-  const pendingProfileFlushRef = useRef<{
-    hasUnsaved: boolean;
-    isSadar: boolean;
-    form: typeof profileForm;
-  }>({ hasUnsaved: false, isSadar: false, form: profileForm });
-  pendingProfileFlushRef.current = {
-    hasUnsaved: hasUnsavedProfile,
-    isSadar: isSadarView,
-    form: profileForm,
-  };
-
-  // Auto-save profile changes with debounce silently without interrupting user
-  useEffect(() => {
-    if (!isSadarView || !hasUnsavedProfile) return;
-    const t = setTimeout(() => {
-      executeSaveMadrasaSettings(true);
-      void onEnsureSnapshotPublished?.();
-    }, 800);
-    return () => clearTimeout(t);
-  }, [profileForm, hasUnsavedProfile, isSadarView]);
-
-  // Flush any pending profile edit if user leaves the tab/page before debounce finishes
-  useEffect(() => {
-    return () => {
-      const snap = pendingProfileFlushRef.current;
-      if (!snap.isSadar || !snap.hasUnsaved) return;
-      onUpdateMadrasaProfile({
-        madrasaName: snap.form.madrasaName.trim() || madrasaName,
-        madrasaRegNo: snap.form.madrasaRegNo.trim(),
-        madrasaPlace: snap.form.madrasaPlace.trim(),
-        madrasaWhatsapp: snap.form.madrasaWhatsapp.trim(),
-        academicYear: snap.form.academicYear.trim() || "2025-2026",
-      });
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const exitUsthadPreview = () => {
     onUsthadSessionChange(null);
@@ -2818,7 +2787,10 @@ export default function MadrasaCentralHub({
                   <input
                     type="text"
                     value={profileForm.madrasaName}
-                    onChange={(e) => setProfileForm((p) => ({ ...p, madrasaName: e.target.value }))}
+                    onChange={(e) => {
+                      setIsProfileDirty(true);
+                      setProfileForm((p) => ({ ...p, madrasaName: e.target.value }));
+                    }}
                     disabled={!isSadarView}
                     className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm font-medium outline-none disabled:opacity-70 disabled:cursor-not-allowed ${
                       isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200"
@@ -2832,7 +2804,10 @@ export default function MadrasaCentralHub({
                     <input
                       type="text"
                       value={profileForm.madrasaRegNo}
-                      onChange={(e) => setProfileForm((p) => ({ ...p, madrasaRegNo: e.target.value }))}
+                      onChange={(e) => {
+                        setIsProfileDirty(true);
+                        setProfileForm((p) => ({ ...p, madrasaRegNo: e.target.value }));
+                      }}
                       disabled={!isSadarView}
                       className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm font-medium outline-none tabular-nums disabled:opacity-70 disabled:cursor-not-allowed ${
                         isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200"
@@ -2844,7 +2819,10 @@ export default function MadrasaCentralHub({
                     <input
                       type="text"
                       value={profileForm.academicYear}
-                      onChange={(e) => setProfileForm((p) => ({ ...p, academicYear: e.target.value }))}
+                      onChange={(e) => {
+                        setIsProfileDirty(true);
+                        setProfileForm((p) => ({ ...p, academicYear: e.target.value }));
+                      }}
                       disabled={!isSadarView}
                       placeholder="2025-2026"
                       className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm font-medium outline-none tabular-nums disabled:opacity-70 disabled:cursor-not-allowed ${
@@ -2860,7 +2838,10 @@ export default function MadrasaCentralHub({
                     <input
                       type="text"
                       value={profileForm.madrasaPlace}
-                      onChange={(e) => setProfileForm((p) => ({ ...p, madrasaPlace: e.target.value }))}
+                      onChange={(e) => {
+                        setIsProfileDirty(true);
+                        setProfileForm((p) => ({ ...p, madrasaPlace: e.target.value }));
+                      }}
                       disabled={!isSadarView}
                       className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm font-medium outline-none disabled:opacity-70 disabled:cursor-not-allowed ${
                         isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200"
@@ -2872,7 +2853,10 @@ export default function MadrasaCentralHub({
                     <input
                       type="tel"
                       value={profileForm.madrasaWhatsapp}
-                      onChange={(e) => setProfileForm((p) => ({ ...p, madrasaWhatsapp: e.target.value }))}
+                      onChange={(e) => {
+                        setIsProfileDirty(true);
+                        setProfileForm((p) => ({ ...p, madrasaWhatsapp: e.target.value }));
+                      }}
                       disabled={!isSadarView}
                       className={`w-full min-h-[44px] px-3.5 rounded-xl border text-sm font-medium outline-none tabular-nums disabled:opacity-70 disabled:cursor-not-allowed ${
                         isDark ? "bg-slate-950 border-slate-800 text-white" : "bg-slate-50 border-slate-200"
@@ -2881,6 +2865,36 @@ export default function MadrasaCentralHub({
                   </div>
                 </div>
 
+                {isSadarView && hasUnsavedProfile && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="submit"
+                      className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      മാറ്റങ്ങൾ സേവ് ചെയ്യുക
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileDirty(false);
+                        setProfileForm({
+                          madrasaName,
+                          madrasaRegNo,
+                          madrasaPlace,
+                          madrasaWhatsapp,
+                          academicYear,
+                        });
+                      }}
+                      className={`min-h-[40px] px-4 rounded-xl border text-xs font-bold cursor-pointer ${
+                        isDark
+                          ? "border-slate-700 text-slate-200 hover:bg-slate-800"
+                          : "border-slate-300 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      റദ്ദാക്കുക
+                    </button>
+                  </div>
+                )}
 
               </div>
 

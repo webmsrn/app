@@ -57,6 +57,7 @@ import {
   isClassApplicableToTarbiyahCycle,
   evaluateTarbiyahResultPublished,
   TarbiyahNamazDetailRecord,
+  SiblingSecurityMode,
 } from "../types";
 import {
   ClassDivisionEntry,
@@ -79,6 +80,7 @@ import {
   buildParentPortalUrl,
   loadCentralUsthads,
   dispatchHubSyncEvent,
+  getAutoMeeladCategorySetting,
 } from "../utils/centralHubSync";
 import {
   DEFAULT_TARBIYAH_QUESTIONS,
@@ -625,6 +627,10 @@ export default function UsthadPortal({
         madrasaPlace: localStorage.getItem(HUB_KEYS.MADRASA_PLACE) || "",
         madrasaWhatsapp: localStorage.getItem(HUB_KEYS.MADRASA_PHONE) || "",
         academicYear: localStorage.getItem(HUB_KEYS.ACADEMIC_YEAR) || "2025-2026",
+        autoCalculateMeeladCategory: getAutoMeeladCategorySetting(),
+        siblingSecurityMode:
+          (localStorage.getItem("madrasa_sibling_security_mode") as SiblingSecurityMode) ||
+          "strict_family_phone",
         studentPinSource:
           (localStorage.getItem("madrasa_student_pin_source") as StudentPinSourceType) || "dob",
       },

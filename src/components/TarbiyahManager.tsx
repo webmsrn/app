@@ -439,9 +439,6 @@ export default function TarbiyahManager({
     setTarbiyahPendingSyncFlag(false);
     setHasUnsaved(false);
     baselineCycleRef.current = newCycle ? JSON.parse(JSON.stringify(newCycle)) : null;
-    if (newCycle.parentPinSource && newCycle.parentPinSource !== studentPinSource) {
-      void onSyncStudentPinSource?.(newCycle.parentPinSource);
-    }
     setViewMode("hub");
     setHighlightedCycleId(newCycle.id);
 
@@ -524,9 +521,6 @@ export default function TarbiyahManager({
         (stampedActiveCycle && res.saved.cycles.find((c) => c.id === stampedActiveCycle.id)) ||
         stampedActiveCycle;
       baselineCycleRef.current = savedTarget ? JSON.parse(JSON.stringify(savedTarget)) : null;
-      if (savedTarget?.parentPinSource && savedTarget.parentPinSource !== studentPinSource) {
-        void onSyncStudentPinSource?.(savedTarget.parentPinSource);
-      }
       setTarbiyahPendingSyncFlag(false);
       setHasUnsaved(false);
       setWorkspaceConfirmOpen(false);

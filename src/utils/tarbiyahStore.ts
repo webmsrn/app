@@ -425,8 +425,26 @@ export function mergeTarbiyahCyclesClient(
       ? incomingCycle.publishHistory
       : existingCycle.publishHistory;
 
+  const nextClassOv = { ...(existingCycle.classParentOverrides || {}) };
+  Object.entries(incomingCycle.classParentOverrides || {}).forEach(([clsKey, rOv]) => {
+    const lOv = nextClassOv[clsKey];
+    if (!lOv || (rOv?.unlockedAt || "") >= (lOv.unlockedAt || "")) {
+      nextClassOv[clsKey] = rOv;
+    }
+  });
+
+  const nextStudentOv = { ...(existingCycle.unlockedParentStudentIds || {}) };
+  Object.entries(incomingCycle.unlockedParentStudentIds || {}).forEach(([stuId, rOv]) => {
+    const lOv = nextStudentOv[stuId];
+    if (!lOv || (rOv?.unlockedAt || "") >= (lOv.unlockedAt || "")) {
+      nextStudentOv[stuId] = rOv;
+    }
+  });
+
   return {
     ...metaSrc,
+    classParentOverrides: nextClassOv,
+    unlockedParentStudentIds: nextStudentOv,
     ...(Array.isArray(mergedHistory) ? { publishHistory: mergedHistory } : {}),
     records: mergedRecords,
   };

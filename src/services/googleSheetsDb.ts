@@ -1863,7 +1863,6 @@ export function applySheetPatchesToWorkspace(params: {
                     unlockedByName: usthadName,
                   },
                 },
-                updatedAt: patchTs > (curC.updatedAt || "") ? patchTs : curC.updatedAt,
               };
               changedCycles = true;
             }
@@ -1885,7 +1884,6 @@ export function applySheetPatchesToWorkspace(params: {
               nextCycles[cIdx] = {
                 ...curC,
                 unlockedParentStudentIds: nextMap,
-                updatedAt: patchTs > (curC.updatedAt || "") ? patchTs : curC.updatedAt,
               };
               changedCycles = true;
             }

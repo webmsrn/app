@@ -611,7 +611,7 @@ export default function App() {
         ? (["meta", "students", "usthads", "tarbiyah"] as SyncScope[])
         : loadDirtyScopes();
       const scopesRequested: SyncScope[] =
-        initialDirty.length > 0 ? initialDirty : (["meta", "students", "usthads"] as SyncScope[]);
+        initialDirty.length > 0 ? initialDirty : (["students", "usthads"] as SyncScope[]);
 
       let totalRetriesUsed = 0;
       let reportedPause = false;
@@ -749,25 +749,28 @@ export default function App() {
             const localGlobalTs = Date.parse(metaUpdatedAtRef.current || "") || 0;
             const remoteFieldTsMap = remoteMeta.metaFieldTimestamps || {};
 
+            const metaScopeDirty =
+              Boolean(options?.forceFullPush) || scopesRequested.includes("meta");
+
             const resolveMetaFieldWinner = (key: MetaFieldKey, localVal: any, remoteVal: any) => {
               if (remoteVal === undefined) return "local" as const;
               const rTsStr = remoteFieldTsMap[key] || remoteMeta.updatedAt || "";
-              const lTsStr = mergedMetaFieldTs[key] || metaUpdatedAtRef.current || "";
+              const explicitLocalTsStr = mergedMetaFieldTs[key] || "";
               const rTs = Date.parse(rTsStr) || remoteGlobalTs;
-              const lTs = Date.parse(lTsStr) || localGlobalTs;
+              const lTs = Date.parse(explicitLocalTsStr) || 0;
 
-              if (rTs > lTs) {
-                mergedMetaFieldTs[key] = rTsStr || remoteMeta.updatedAt || "";
+              // Never let untouched local defaults/caches overwrite cloud settings
+              if (!metaScopeDirty || !explicitLocalTsStr || rTs >= lTs) {
+                if (rTsStr || remoteMeta.updatedAt) {
+                  mergedMetaFieldTs[key] = rTsStr || remoteMeta.updatedAt || "";
+                }
                 const differs = JSON.stringify(localVal) !== JSON.stringify(remoteVal);
-                if (differs && Boolean(mergedMetaFieldTs[key] && lTs > 0)) {
+                if (differs && metaScopeDirty && lTs > 0 && rTs > lTs) {
                   conflictNotes.push(
                     `${META_FIELD_LABELS_ML[key]}: മറ്റൊരു ഡിവൈസിലെ പുതിയ മാറ്റം നിലനിർത്തി.`
                   );
                 }
                 return "remote" as const;
-              }
-              if (lTs > 0 && !mergedMetaFieldTs[key]) {
-                mergedMetaFieldTs[key] = lTsStr;
               }
               return "local" as const;
             };
@@ -1222,23 +1225,24 @@ export default function App() {
 
         const shouldApplyField = (key: MetaFieldKey, remoteVal: any, localVal: any): boolean => {
           if (remoteVal === undefined) return false;
-          if (!hasLocalPendingChanges) {
+          const isMetaDirty = dirtyScopesRef.current.includes("meta");
+          const explicitLocalTsStr = metaFieldTsRef.current[key] || "";
+          if (!hasLocalPendingChanges || !isMetaDirty || !explicitLocalTsStr) {
             if (remoteFieldTsMap[key] || snap.meta.updatedAt) {
               nextFieldTs[key] = remoteFieldTsMap[key] || snap.meta.updatedAt || "";
             }
             return true;
           }
           const rTsStr = remoteFieldTsMap[key] || snap.meta.updatedAt || "";
-          const lTsStr = metaFieldTsRef.current[key] || metaUpdatedAtRef.current || "";
           const rTs = Date.parse(rTsStr) || remoteMetaTs;
-          const lTs = Date.parse(lTsStr) || localMetaTs;
-          if (rTs > lTs) {
-            if (JSON.stringify(remoteVal) !== JSON.stringify(localVal)) {
+          const lTs = Date.parse(explicitLocalTsStr) || 0;
+          if (rTs >= lTs) {
+            if (rTs > lTs && JSON.stringify(remoteVal) !== JSON.stringify(localVal)) {
               pullConflictNotes.push(
                 `${META_FIELD_LABELS_ML[key]}: ക്ലൗഡിലെ പുതിയ മാറ്റം ലോഡ് ചെയ്തു.`
               );
             }
-            nextFieldTs[key] = rTsStr;
+            if (rTsStr) nextFieldTs[key] = rTsStr;
             return true;
           }
           return false;
@@ -1639,10 +1643,18 @@ export default function App() {
         latestWorkspaceRef.current.usthads = [];
         latestWorkspaceRef.current.deletedStudentIds = [];
         latestWorkspaceRef.current.deletedUsthadIds = [];
+        latestWorkspaceRef.current.studentPinSource = "dob";
+        latestWorkspaceRef.current.siblingSecurityMode = "strict_family_phone";
+        latestWorkspaceRef.current.requireParentCaptcha = false;
+        latestWorkspaceRef.current.autoCalculateMeeladCategory = true;
         setStudents([]);
         setUsthads([]);
         setDeletedStudentIds([]);
         setDeletedUsthadIds([]);
+        setStudentPinSource("dob");
+        setSiblingSecurityMode("strict_family_phone");
+        setRequireParentCaptcha(false);
+        setAutoCalculateMeeladCategoryState(true);
         try {
           localStorage.removeItem(HUB_KEYS.STUDENTS);
           localStorage.removeItem(HUB_KEYS.CENTRAL_USTHADS);
@@ -1652,6 +1664,10 @@ export default function App() {
           localStorage.removeItem(MEELAD_STORAGE_KEYS.TEAMS);
           localStorage.removeItem(MEELAD_STORAGE_KEYS.TEAM_SPIRIT);
           localStorage.removeItem("madrasa_meta_updated_at");
+          localStorage.removeItem("madrasa_student_pin_source");
+          localStorage.removeItem("madrasa_sibling_security_mode");
+          localStorage.removeItem("madrasa_require_parent_captcha");
+          localStorage.removeItem(HUB_KEYS.AUTO_MEELAD_CATEGORY);
         } catch {}
       }
 

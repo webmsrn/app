@@ -1531,7 +1531,6 @@ export default function SadarSettingsTab({
                   parentSecurityEnabled: src !== "open_access",
                   updatedAt: new Date().toISOString(),
                 }));
-                onSyncStudentPinSource?.(src);
               }}
               className={`w-full min-h-[44px] px-3 rounded-xl border text-xs font-bold ${inputCls}`}
             >
@@ -1542,6 +1541,18 @@ export default function SadarSettingsTab({
               <option value="custom_pin">വ്യക്തിഗത കസ്റ്റം PIN</option>
               <option value="open_access">PIN ഇല്ലാതെ തുറക്കുക</option>
             </select>
+            {onSyncStudentPinSource && (
+              <button
+                type="button"
+                onClick={() => {
+                  const src = (cycle.parentPinSource || "dob") as StudentPinSourceType;
+                  void onSyncStudentPinSource(src);
+                }}
+                className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:underline text-left pt-0.5 cursor-pointer"
+              >
+                പ്രധാന മദ്റസ PIN സെറ്റിംഗിലും ഇതേ രീതി പ്രയോഗിക്കുക
+              </button>
+            )}
           </div>
           <div className="flex flex-col justify-end gap-2.5">
             <label className="flex items-start gap-2.5 text-xs font-bold cursor-pointer">
