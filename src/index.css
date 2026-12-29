@@ -393,7 +393,7 @@ textarea:focus-visible {
   nav,
   footer,
   button:not(#real-print-content button):not(.printable-paper-sheet button),
-  div[role="dialog"]:not(:has(#real-print-content)):not(:has(.printable-paper-sheet)) {
+  div[role="dialog"]:not(:has(#real-print-content)):not(:has(.printable-paper-sheet)):not(:has(#ledger-print-sheet)):not(.ledger-print-portal-root) {
     display: none !important;
     visibility: hidden !important;
     height: 0 !important;
@@ -539,11 +539,18 @@ textarea:focus-visible {
   }
 
   /* A4 Landscape single-page daily points ledger (fully isolated from #root) */
+  body.print-ledger-active {
+    page: print-landscape-mode;
+    width: 297mm !important;
+    max-width: 297mm !important;
+  }
+
   body.print-ledger-active #root {
     display: none !important;
     visibility: hidden !important;
   }
 
+  body.print-ledger-active div[role="dialog"].ledger-print-portal-root,
   body.print-ledger-active .ledger-print-portal-root {
     display: block !important;
     visibility: visible !important;
@@ -559,12 +566,16 @@ textarea:focus-visible {
     background: white !important;
     margin: 0 !important;
     padding: 0 !important;
+    border: none !important;
   }
 
   body.print-ledger-active .ledger-preview-viewport,
   body.print-ledger-active .ledger-scroll-wrap {
     display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
     overflow: visible !important;
+    width: 100% !important;
     height: auto !important;
     max-height: none !important;
     padding: 0 !important;
@@ -586,6 +597,13 @@ textarea:focus-visible {
     box-shadow: none !important;
     border-radius: 0 !important;
     background: white !important;
+  }
+
+  body.print-ledger-active .ledger-landscape-sheet * {
+    visibility: visible !important;
+    opacity: 1 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   body.print-ledger-active .ledger-sticky-1,
@@ -646,18 +664,6 @@ textarea:focus-visible {
   body.print-ledger-active .ledger-meta { font-size: 8px !important; }
   body.print-ledger-active .ledger-section-title { font-size: 8.5px !important; }
   body.print-ledger-active .ledger-footer { font-size: 7.5px !important; padding-top: 4px !important; }
-}
-
-/* Full-width unclipped PNG capture mode */
-.ledger-png-capture .ledger-scroll-wrap {
-  overflow: visible !important;
-}
-.ledger-png-capture .ledger-sticky-1,
-.ledger-png-capture .ledger-sticky-2,
-.ledger-png-capture .ledger-sticky-3 {
-  position: static !important;
-  left: auto !important;
-  box-shadow: none !important;
 }
 
 /* Screen helpers for horizontally scrollable daily points ledger */

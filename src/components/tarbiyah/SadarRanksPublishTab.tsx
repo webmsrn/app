@@ -10,7 +10,6 @@ import {
   Layers,
   Lock,
   Plus,
-  Printer,
   Sparkles,
   Table2,
   Trash2,
@@ -42,7 +41,6 @@ import {
   getStoredTeamSpiritConfig,
 } from "../../utils/meeladTeamEngine";
 import TeamSpiritScoreboard from "../TeamSpiritScoreboard";
-import TarbiyahPrintSheetModal from "./TarbiyahPrintSheetModal";
 import TarbiyahDailyLedgerModal from "./TarbiyahDailyLedgerModal";
 import {
   PublishConfirmModal,
@@ -79,7 +77,6 @@ export default function SadarRanksPublishTab({
   const [viewMode, setViewMode] = useState<"cycle_ranks" | "master_summary">(initialViewMode);
   const [classFilter, setClassFilter] = useState<string>("ALL");
   const [checkpointSavedMsg, setCheckpointSavedMsg] = useState(false);
-  const [printSheetOpen, setPrintSheetOpen] = useState(false);
   const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
 
   // Modals state
@@ -376,17 +373,6 @@ export default function SadarRanksPublishTab({
               <Table2 className="w-4 h-4" />
               <span>പോയിന്റ് നില (A4 PDF)</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => setPrintSheetOpen(true)}
-              className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
-                themeDark ? "border-slate-700 text-slate-200 hover:bg-slate-800" : "border-slate-200 text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              <Printer className="w-4 h-4" />
-              <span>പ്രിന്റ് / PDF</span>
-            </button>
           </div>
         </div>
 
@@ -578,14 +564,14 @@ export default function SadarRanksPublishTab({
 
       {/* Team Spirit Standings (Opt-in) */}
       {viewMode === "cycle_ranks" && teamStandings.length > 0 && (
-        <div className={printSheetOpen ? "print:hidden" : ""}>
+        <div>
           <TeamSpiritScoreboard mode="tarbiyah" standings={teamStandings} isDark={themeDark} />
         </div>
       )}
 
       {/* Cycle Ranks OR Master Cross-Term Summary */}
       {viewMode === "cycle_ranks" ? (
-        <div className={`space-y-4 ${printSheetOpen ? "print:hidden" : ""}`}>
+        <div className="space-y-4">
           <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCls}`}>
             <div className="flex items-center justify-between">
               <h4 className="text-base font-black flex items-center gap-2">
@@ -716,7 +702,7 @@ export default function SadarRanksPublishTab({
           )}
         </div>
       ) : (
-        <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCls} ${printSheetOpen ? "print:hidden" : ""}`}>
+        <div className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${surfaceCls}`}>
           <div className="flex items-center justify-between">
             <h4 className="text-base font-black flex items-center gap-2">
               <Layers className="w-4 h-4 text-emerald-600" />
@@ -767,20 +753,6 @@ export default function SadarRanksPublishTab({
           </div>
         </div>
       )}
-
-      <TarbiyahPrintSheetModal
-        isOpen={printSheetOpen}
-        onClose={() => setPrintSheetOpen(false)}
-        mode={viewMode}
-        madrasaName={madrasaName}
-        madrasaPlace={madrasaPlace}
-        madrasaRegNo={madrasaRegNo}
-        cycle={cycle}
-        classFilter={classFilter}
-        standings={standings}
-        masterRows={masterRows}
-        allCyclesCount={allCycles.filter((c) => !c.isArchived).length}
-      />
 
       <TarbiyahDailyLedgerModal
         isOpen={ledgerModalOpen}

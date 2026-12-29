@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Loader2, Printer, X } from "lucide-react";
+import { Printer, X } from "lucide-react";
 import { Student, TarbiyahCycle, normalizeTarbiyahClassName } from "../../types";
 import {
   DailyLedgerScoreMode,
@@ -8,7 +8,6 @@ import {
   buildDailyPointsLedger,
   formatLedgerScore,
 } from "../../utils/tarbiyahDailyLedger";
-import { downloadElementAsPng } from "../../utils/pngExportShare";
 
 interface TarbiyahDailyLedgerModalProps {
   isOpen: boolean;
@@ -82,8 +81,6 @@ export default function TarbiyahDailyLedgerModal({
 
   const [scoreMode, setScoreMode] = useState<DailyLedgerScoreMode>("combined");
   const [prefillPoints, setPrefillPoints] = useState<boolean>(true);
-  const [pngBusy, setPngBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -152,48 +149,6 @@ export default function TarbiyahDailyLedgerModal({
   const densityTier =
     dayCount > 24 ? "ultra" : dayCount > 16 ? "tight" : dayCount > 10 ? "compact" : "normal";
 
-  const showNotice = (msg: string) => {
-    setNotice(msg);
-    window.setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 3200);
-  };
-
-  const buildFileSlug = () => {
-    const cleanMadrasa = (madrasaName || "Madrasa").trim().replace(/\s+/g, "_");
-    const clsPart = (selectedClass || "Class").replace(/\s+/g, "_");
-    const divPart = selectedDivision && selectedDivision !== "ALL" ? `_${selectedDivision}` : "";
-    const blankPart = prefillPoints ? "" : "_Blank";
-    return `${cleanMadrasa}_Point_Ledger_${clsPart}${divPart}${blankPart}.png`;
-  };
-
-  const handleDownloadPng = async () => {
-    const el = document.getElementById("ledger-print-sheet");
-    if (!el || pngBusy) return;
-    setPngBusy(true);
-    const prevWidth = el.style.width;
-    const prevMaxWidth = el.style.maxWidth;
-    try {
-      const tables = Array.from(el.querySelectorAll("table"));
-      const maxTableWidth = tables.reduce(
-        (acc, t) => Math.max(acc, t.scrollWidth || 0),
-        el.scrollWidth || 0
-      );
-      const targetWidth = Math.max(el.offsetWidth || 1000, maxTableWidth + 44);
-      el.classList.add("ledger-png-capture");
-      el.style.width = `${targetWidth}px`;
-      el.style.maxWidth = "none";
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      await downloadElementAsPng(el, buildFileSlug());
-      showNotice("പോയിന്റ് നില പട്ടിക PNG ആയി ഡൗൺലോഡ് ചെയ്തു!");
-    } catch {
-      showNotice("ചിത്രം തയ്യാറാക്കുന്നതിൽ തടസ്സമുണ്ടായി.");
-    } finally {
-      el.classList.remove("ledger-png-capture");
-      el.style.width = prevWidth;
-      el.style.maxWidth = prevMaxWidth;
-      setPngBusy(false);
-    }
-  };
-
   const printedDate = new Date().toLocaleDateString("ml-IN", {
     day: "numeric",
     month: "short",
@@ -215,7 +170,7 @@ export default function TarbiyahDailyLedgerModal({
     3 +
     ledger.days.reduce((acc, _d, idx) => acc + (idx === 0 ? 1 : 2), 0) +
     (ledger.days.length === 1 ? 1 : 0) +
-    (showOtherCol ? 1 : 0);
+    (showOtherCol ? 2 : 0);
 
   const renderSectionTable = (title: string, rows: DailyLedgerStudentRow[]) => {
     if (rows.length === 0) return null;
@@ -394,15 +349,6 @@ export default function TarbiyahDailyLedgerModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleDownloadPng}
-              disabled={pngBusy || ledger.totalStudents === 0}
-              className="min-h-[40px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              {pngBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              <span>PNG</span>
-            </button>
-            <button
-              type="button"
               onClick={() => window.print()}
               disabled={ledger.totalStudents === 0}
               className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
@@ -500,10 +446,6 @@ export default function TarbiyahDailyLedgerModal({
             <span>ഇതുവരെയുള്ള പോയിന്റുകൾ നിറയ്ക്കുക</span>
           </label>
         </div>
-
-        {notice && (
-          <p className="text-xs font-bold text-emerald-700">{notice}</p>
-        )}
       </div>
 
       {/* Scrollable Preview & Printable Sheet */}

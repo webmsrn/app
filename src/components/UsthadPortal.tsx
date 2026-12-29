@@ -20,7 +20,6 @@ import {
   User,
   ArrowLeft,
   Sparkles,
-  Printer,
   MessageCircle,
   Clock,
   Trophy,
@@ -32,8 +31,6 @@ import {
   Home,
   Volume2,
   VolumeX,
-  Download,
-  Share2,
   Loader2,
   FileSpreadsheet,
   CalendarDays,
@@ -148,10 +145,6 @@ import {
   copyTextToClipboard,
   formatCadenceBucketsMl,
 } from "../utils/whatsappReminder";
-import {
-  downloadElementAsPng,
-  shareElementPngToWhatsApp,
-} from "../utils/pngExportShare";
 import {
   loadTarbiyahV2Store,
   saveTarbiyahV2StoreLocally,
@@ -471,7 +464,6 @@ export default function UsthadPortal({
   >({});
   const [expandedTarbiyahStudentId, setExpandedTarbiyahStudentId] = useState<string | null>(null);
   const [hasUnsavedTarbiyah, setHasUnsavedTarbiyah] = useState<boolean>(false);
-  const [tarbiyahRankPngBusy, setTarbiyahRankPngBusy] = useState<"download" | "whatsapp" | null>(null);
   const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
   const [tarbiyahSubTab, setTarbiyahSubTab] = useState<
     "entry" | "pending_reminders" | "rank_print"
@@ -4346,87 +4338,11 @@ export default function UsthadPortal({
                       ക്ലാസ് തർബിയ്യത്ത് റാങ്ക് പട്ടിക
                     </h3>
                     <p className="text-xs text-slate-500">
-                      PNG ചിത്രമായി സേവ് ചെയ്യുകയോ WhatsApp വഴി ഷെയർ ചെയ്യുകയോ പ്രിന്റ് ചെയ്യുകയോ ചെയ്യാം.
+                      ക്ലാസ്/ഡിവിഷൻ തിരിച്ച് ദൈനംദിന പോയിന്റ് നില (A4 PDF) തുറന്ന് പ്രിന്റ് ചെയ്യാം.
                     </p>
                   </div>
                   {canPrintClassReports ? (
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={tarbiyahRankPngBusy !== null}
-                        onClick={async () => {
-                          const el = document.getElementById("usthad-tarbiyah-rank-sheet");
-                          if (!el) return;
-                          setTarbiyahRankPngBusy("download");
-                          try {
-                            const mName =
-                              portalState?.madrasaProfile?.madrasaName ||
-                              publicMeta?.madrasaName ||
-                              "Madrasa";
-                            const slug = `${mName.replace(/\s+/g, "_")}_${assignedClass.replace(
-                              /\s+/g,
-                              "_"
-                            )}_Tarbiyah_Rank.png`;
-                            await downloadElementAsPng(el, slug);
-                            showToast("റാങ്ക് പട്ടിക ചിത്രമായി (PNG) ഡൗൺലോഡ് ചെയ്തു!");
-                          } catch {
-                            showToast("ചിത്രം തയ്യാറാക്കുന്നതിൽ തടസ്സമുണ്ടായി.", "error");
-                          } finally {
-                            setTarbiyahRankPngBusy(null);
-                          }
-                        }}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {tarbiyahRankPngBusy === "download" ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Download className="w-4 h-4" />
-                        )}
-                        <span>ചിത്രമായി (PNG)</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={tarbiyahRankPngBusy !== null}
-                        onClick={async () => {
-                          const el = document.getElementById("usthad-tarbiyah-rank-sheet");
-                          if (!el) return;
-                          setTarbiyahRankPngBusy("whatsapp");
-                          try {
-                            const mName =
-                              portalState?.madrasaProfile?.madrasaName ||
-                              publicMeta?.madrasaName ||
-                              "മദ്റസ";
-                            const slug = `${mName.replace(/\s+/g, "_")}_${assignedClass.replace(
-                              /\s+/g,
-                              "_"
-                            )}_Tarbiyah_Rank.png`;
-                            const resMode = await shareElementPngToWhatsApp(el, {
-                              fileName: slug,
-                              title: `${mName} - ${assignedClass} തർബിയ്യത്ത് റാങ്ക് പട്ടിക`,
-                              text: `*${mName}* — ${assignedClass} തർബിയ്യത്ത് റാങ്ക് പട്ടിക`,
-                            });
-                            showToast(
-                              resMode === "web_share"
-                                ? "വാട്സ്ആപ്പ് ഷെയർ തുറന്നു!"
-                                : "PNG ചിത്രം സേവ് ചെയ്തു — വാട്സ്ആപ്പിൽ അയക്കാം."
-                            );
-                          } catch {
-                            showToast("വാട്സ്ആപ്പ് ഷെയർ തയ്യാറാക്കാൻ കഴിഞ്ഞില്ല.", "error");
-                          } finally {
-                            setTarbiyahRankPngBusy(null);
-                          }
-                        }}
-                        className="min-h-[42px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {tarbiyahRankPngBusy === "whatsapp" ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Share2 className="w-4 h-4" />
-                        )}
-                        <span>വാട്സ്ആപ്പ് (PNG)</span>
-                      </button>
-
                       {activeTarbiyahCycle && (
                         <button
                           type="button"
@@ -4438,15 +4354,6 @@ export default function UsthadPortal({
                           <span>പോയിന്റ് നില (A4 PDF)</span>
                         </button>
                       )}
-
-                      <button
-                        type="button"
-                        onClick={() => window.print()}
-                        className="min-h-[42px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Printer className="w-4 h-4" />
-                        <span>പ്രിന്റ് / PDF</span>
-                      </button>
                     </div>
                   ) : (
                     <span className="min-h-[40px] px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1.5">
