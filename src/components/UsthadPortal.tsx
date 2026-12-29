@@ -4164,7 +4164,6 @@ export default function UsthadPortal({
                         division: assignedDiv && assignedDiv !== "All" ? assignedDiv : undefined,
                         cycle: activeTarbiyahCycle?.id,
                         year: portalState?.madrasaProfile?.academicYear,
-                        tab: "tarbiyah",
                       });
                       const names = tarbiyahAnalytics.pendingParents
                         .map((r, i) => `${i + 1}. ${r.student.name}`)
@@ -4285,7 +4284,6 @@ export default function UsthadPortal({
                                 studentId: row.student.id,
                                 cycle: activeTarbiyahCycle?.id,
                                 year: portalState?.madrasaProfile?.academicYear,
-                                tab: "tarbiyah",
                               });
                               const todayYmd = getLocalPeriodKey("daily", getIstWallDate(Date.now()));
                               const cadenceLabel = formatCadenceBucketsMl(row.pendingParentBuckets || []);

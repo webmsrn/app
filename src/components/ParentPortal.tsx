@@ -644,8 +644,7 @@ export default function ParentPortal({
     }
     const sp = new URLSearchParams(window.location.search);
     const rawTab = (sp.get("tab") || "").trim();
-    const mappedTab: ParentPortalTab =
-      rawTab === "tarbiyah" ? "tarbiyah" : rawTab === "profile" ? "profile" : "home";
+    const mappedTab: ParentPortalTab = rawTab === "profile" ? "profile" : "home";
     return {
       inst: (sp.get("inst") || instId || defaultMadrasaId || "default").trim(),
       classLevel: (sp.get("class") || "").trim(),

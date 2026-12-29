@@ -173,7 +173,6 @@ export default function SadarRemindersStaffTab({
       division: div,
       studentId: st.id,
       cycle: cycle.id,
-      tab: "tarbiyah",
     });
     const pinInfo = getEffectiveStudentPinInfo(
       st,
@@ -206,7 +205,6 @@ export default function SadarRemindersStaffTab({
       classLevel: row.classLevel,
       division: row.division,
       cycle: cycle.id,
-      tab: "tarbiyah",
     });
     return `*${madrasaName}*\n${row.label} — തർബിയ്യത്ത് ഓർമ്മപ്പെടുത്തൽ (${cycle.title})\nതീയതി: ${dateContextLabel}${cadenceLine}\nതാഴെ പറയുന്ന കുട്ടികളുടെ രക്ഷിതാക്കൾ ദയവായി തർബിയ്യത്ത് എൻട്രി പൂർത്തിയാക്കുക (ബാക്കി: ${pendingList.length}):\n${names}\nലിങ്ക്: ${portalUrl}`;
   };
@@ -303,7 +301,6 @@ export default function SadarRemindersStaffTab({
         ? buildParentPortalUrl(resolvedInst, {
             madrasa: resolvedMadrasaLabel,
             cycle: cycle.id,
-            tab: "tarbiyah",
           })
         : buildUsthadPortalUrl(resolvedInst);
 
