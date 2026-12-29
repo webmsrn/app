@@ -1,9 +1,11 @@
 import {
   Student,
   StudentTarbiyahRecord,
+  TarbiyahCadenceBucketKey,
   TarbiyahCycle,
   TarbiyahPeriodLogEntry,
   TarbiyahQuestion,
+  isClassApplicableToTarbiyahCycle,
   isTarbiyahParentQuestion,
   isTarbiyahTeacherQuestion,
   normalizeTarbiyahClassName,
@@ -11,6 +13,7 @@ import {
 import {
   ProgramDaySlot,
   computeQuestionBonusMaxPoints,
+  doesPeriodKeyMatchBucket,
   enumerateProgramDays,
   getIstWallDate,
   getLocalPeriodKey,
@@ -41,13 +44,23 @@ export interface DailyLedgerStudentRow {
 }
 
 export interface DailyLedgerResult {
-  days: Array<ProgramDaySlot & { dayNumber: number; isSkipped: boolean; isFuture: boolean; shortDateMl: string }>;
+  days: Array<
+    ProgramDaySlot & {
+      dayNumber: number;
+      isSkipped: boolean;
+      isFuture: boolean;
+      shortDateMl: string;
+      numericDate: string;
+    }
+  >;
   boys: DailyLedgerStudentRow[];
   girls: DailyLedgerStudentRow[];
   other: DailyLedgerStudentRow[];
   totalStudents: number;
   hasOtherPointsColumn: boolean;
   todayYmd: string;
+  startDate: string;
+  endDate: string;
   dayColumnTotals: Record<string, number>;
   grandTotal: number;
 }
@@ -74,6 +87,14 @@ function formatCompactYmd(ymd: string): string {
   const day = parseInt(parts[2], 10) || 0;
   const mon = SHORT_MONTHS_ML[monthIdx] || parts[1];
   return `${day} ${mon}`;
+}
+
+function formatNumericYmd(ymd: string): string {
+  const parts = String(ymd || "").split("-");
+  if (parts.length !== 3) return ymd;
+  const month = parseInt(parts[1], 10) || 0;
+  const day = parseInt(parts[2], 10) || 0;
+  return `${day}/${month}`;
 }
 
 function round2(n: number): number {
@@ -142,30 +163,59 @@ function sumDailySideForDate(
   return { sum: round2(sum), hasEntry };
 }
 
+function isLedgerSlotSkipped(
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  skippedDatesSet: Set<string>,
+  skippedWeeksSet: Set<string>,
+  bucket: TarbiyahCadenceBucketKey,
+  pk: string
+): boolean {
+  if (bucket === "daily") return skippedDatesSet.has(pk);
+  if (bucket === "weekly") return skippedWeeksSet.has(pk);
+  const customSkips = cycle?.cadenceSchedules?.[bucket]?.skippedSlots;
+  return Array.isArray(customSkips) && customSkips.includes(pk);
+}
+
 function sumNonDailySide(
   qs: TarbiyahQuestion[],
   logs: Record<string, Record<string, TarbiyahPeriodLogEntry>> | undefined,
   scoresFallback: Record<string, number> | undefined,
-  bonusFallback: Record<string, number> | undefined
+  bonusFallback: Record<string, number> | undefined,
+  cycle: Partial<TarbiyahCycle> | null | undefined,
+  skippedDatesSet: Set<string>,
+  skippedWeeksSet: Set<string>
 ): number {
   let total = 0;
   for (const q of qs) {
     const bucket = getQuestionCadenceBucket(q);
     const bonMax = computeQuestionBonusMaxPoints(q);
-    if (bucket === "term" || !bucket) {
-      if (typeof scoresFallback?.[q.id] === "number") {
-        const base = Math.max(0, Number(scoresFallback[q.id]) || 0);
+    if (bucket !== "term" && logs) {
+      let sumBase = 0;
+      let sumBon = 0;
+      let loggedAllCount = 0;
+      for (const [pk, qMap] of Object.entries(logs)) {
+        if (!doesPeriodKeyMatchBucket(bucket, pk)) continue;
+        const entry = qMap?.[q.id];
+        if (!entry) continue;
+        loggedAllCount++;
+        if (isLedgerSlotSkipped(cycle, skippedDatesSet, skippedWeeksSet, bucket, pk)) continue;
+        sumBase += Math.max(0, Number(entry.score) || 0);
+        if (bonMax > 0) {
+          sumBon += Math.min(bonMax, Math.max(0, Number(entry.bonusScore) || 0));
+        }
+      }
+      if (loggedAllCount > 0) {
+        total += sumBase + sumBon;
+      } else {
+        const base = Math.max(0, Number(scoresFallback?.[q.id]) || 0);
         const bonus = bonMax > 0 ? Math.min(bonMax, Math.max(0, Number(bonusFallback?.[q.id]) || 0)) : 0;
         total += base + bonus;
       }
       continue;
     }
-    if (!logs) continue;
-    for (const qMap of Object.values(logs)) {
-      const entry = qMap?.[q.id];
-      if (!entry) continue;
-      const base = Math.max(0, Number(entry.score) || 0);
-      const bonus = bonMax > 0 ? Math.min(bonMax, Math.max(0, Number(entry.bonusScore) || 0)) : 0;
+    if (typeof scoresFallback?.[q.id] === "number") {
+      const base = Math.max(0, Number(scoresFallback[q.id]) || 0);
+      const bonus = bonMax > 0 ? Math.min(bonMax, Math.max(0, Number(bonusFallback?.[q.id]) || 0)) : 0;
       total += base + bonus;
     }
   }
@@ -182,7 +232,11 @@ export function buildDailyPointsLedger(params: {
   const { cycle, students, classLevel, division, scoreMode } = params;
   const todayYmd = getLocalPeriodKey("daily", getIstWallDate());
   const skippedSet = new Set(cycle.cadenceSchedules?.daily?.skippedDates || []);
-  const rawDays = enumerateProgramDays(cycle.startDate, cycle.endDate);
+  const skippedWeeksSet = new Set(cycle.cadenceSchedules?.weekly?.skippedWeeks || []);
+  const dailyStartDate = String(cycle.cadenceSchedules?.daily?.startDate || cycle.startDate || "").trim();
+  const dailyEndDate = String(cycle.cadenceSchedules?.daily?.endDate || cycle.endDate || "").trim();
+  const rawDays =
+    dailyStartDate && dailyEndDate ? enumerateProgramDays(dailyStartDate, dailyEndDate) : [];
 
   const days = rawDays.map((d, idx) => ({
     ...d,
@@ -190,6 +244,7 @@ export function buildDailyPointsLedger(params: {
     isSkipped: skippedSet.has(d.ymd),
     isFuture: d.ymd > todayYmd,
     shortDateMl: formatCompactYmd(d.ymd),
+    numericDate: formatNumericYmd(d.ymd),
   }));
 
   const targetClassNorm = classLevel && classLevel !== "ALL" ? normalizeTarbiyahClassName(classLevel) : "";
@@ -197,6 +252,7 @@ export function buildDailyPointsLedger(params: {
 
   const filteredStudents = (students || []).filter((st) => {
     if (!st || st.isActive === false) return false;
+    if (!isClassApplicableToTarbiyahCycle(cycle, st.classLevel)) return false;
     if (targetClassNorm && normalizeTarbiyahClassName(st.classLevel) !== targetClassNorm) {
       return false;
     }
@@ -280,7 +336,10 @@ export function buildDailyPointsLedger(params: {
             nonDailyParentQs,
             rec?.periodLogs?.parent,
             rec?.parentScores,
-            rec?.parentBonusScores
+            rec?.parentBonusScores,
+            cycle,
+            skippedSet,
+            skippedWeeksSet
           )
         : 0;
       const otherTeacher = includeTeacher
@@ -288,7 +347,10 @@ export function buildDailyPointsLedger(params: {
             nonDailyTeacherQs,
             rec?.periodLogs?.teacher,
             rec?.teacherScores,
-            rec?.teacherBonusScores
+            rec?.teacherBonusScores,
+            cycle,
+            skippedSet,
+            skippedWeeksSet
           )
         : 0;
       const otherPoints = round2(otherParent + otherTeacher);
@@ -324,6 +386,8 @@ export function buildDailyPointsLedger(params: {
     totalStudents: boys.length + girls.length + other.length,
     hasOtherPointsColumn,
     todayYmd,
+    startDate: dailyStartDate,
+    endDate: dailyEndDate,
     dayColumnTotals,
     grandTotal,
   };

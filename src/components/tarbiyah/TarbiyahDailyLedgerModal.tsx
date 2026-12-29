@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Printer, X } from "lucide-react";
-import { Student, TarbiyahCycle, normalizeTarbiyahClassName } from "../../types";
+import {
+  Student,
+  TarbiyahCycle,
+  isClassApplicableToTarbiyahCycle,
+  normalizeTarbiyahClassName,
+} from "../../types";
 import {
   DailyLedgerScoreMode,
   DailyLedgerStudentRow,
@@ -53,7 +58,7 @@ export default function TarbiyahDailyLedgerModal({
   const availableClasses = useMemo(() => {
     const set = new Set<string>();
     (students || [])
-      .filter((s) => s && s.isActive !== false)
+      .filter((s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel))
       .forEach((s) => {
         const cls = normalizeTarbiyahClassName(s.classLevel);
         if (cls) set.add(cls);
@@ -63,7 +68,7 @@ export default function TarbiyahDailyLedgerModal({
         (parseInt(a.replace(/\D/g, ""), 10) || 999) -
         (parseInt(b.replace(/\D/g, ""), 10) || 999)
     );
-  }, [students]);
+  }, [students, cycle]);
 
   const [selectedClass, setSelectedClass] = useState<string>(() => {
     if (lockedClass) return normalizeTarbiyahClassName(lockedClass);
@@ -86,29 +91,32 @@ export default function TarbiyahDailyLedgerModal({
     if (!isOpen) return;
     if (lockedClass) {
       setSelectedClass(normalizeTarbiyahClassName(lockedClass));
-    } else if (defaultClass && defaultClass !== "ALL") {
+    } else if (defaultClass && defaultClass !== "ALL" && availableClasses.includes(normalizeTarbiyahClassName(defaultClass))) {
       setSelectedClass(normalizeTarbiyahClassName(defaultClass));
-    } else if (availableClasses.length > 0 && selectedClass === "ALL") {
+    } else if (
+      availableClasses.length > 0 &&
+      (selectedClass === "ALL" || !availableClasses.includes(selectedClass))
+    ) {
       setSelectedClass(availableClasses[0]);
     }
     if (lockedDivision && lockedDivision !== "All") {
       setSelectedDivision(lockedDivision.trim().toUpperCase());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, lockedClass, lockedDivision, defaultClass]);
+  }, [isOpen, lockedClass, lockedDivision, defaultClass, cycle.id, availableClasses]);
 
   const availableDivisions = useMemo(() => {
     const set = new Set<string>();
     const targetCls = selectedClass && selectedClass !== "ALL" ? normalizeTarbiyahClassName(selectedClass) : "";
     (students || [])
-      .filter((s) => s && s.isActive !== false)
+      .filter((s) => s && s.isActive !== false && isClassApplicableToTarbiyahCycle(cycle, s.classLevel))
       .forEach((s) => {
         if (targetCls && normalizeTarbiyahClassName(s.classLevel) !== targetCls) return;
         const div = String(s.division || "A").trim().toUpperCase() || "A";
         set.add(div);
       });
     return Array.from(set).sort();
-  }, [students, selectedClass]);
+  }, [students, selectedClass, cycle]);
 
   useEffect(() => {
     if (lockedDivision && lockedDivision !== "All") return;
@@ -125,11 +133,16 @@ export default function TarbiyahDailyLedgerModal({
     }
     document.body.classList.add("print-landscape");
     document.body.classList.add("print-ledger-active");
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       document.body.classList.remove("print-landscape");
       document.body.classList.remove("print-ledger-active");
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   const ledger = useMemo(
     () =>
@@ -176,7 +189,7 @@ export default function TarbiyahDailyLedgerModal({
     if (rows.length === 0) return null;
     return (
       <section className="ledger-section space-y-1.5 break-inside-auto">
-        <div className="flex items-baseline justify-between border-b border-slate-400 pb-0.5">
+        <div className="ledger-section-header flex items-baseline justify-between border-b border-slate-400 pb-0.5">
           <h4 className="ledger-section-title text-xs font-extrabold text-slate-900">
             {title}
             <span className="ml-2 font-semibold text-slate-600 tabular-nums">
@@ -260,7 +273,11 @@ export default function TarbiyahDailyLedgerModal({
                       d.isSkipped ? "bg-slate-200/80" : ""
                     }`}
                   >
-                    {d.isSkipped ? "×" : d.shortDateMl.replace(/\s+/g, " ")}
+                    {d.isSkipped
+                      ? "×"
+                      : densityTier === "tight" || densityTier === "ultra"
+                        ? d.numericDate
+                        : d.shortDateMl.replace(/\s+/g, " ")}
                   </th>
                 ))}
               </tr>
@@ -343,6 +360,7 @@ export default function TarbiyahDailyLedgerModal({
               {ledger.days.length} ദിവസം
               <span aria-hidden="true"> · </span>
               ആൺ: {ledger.boys.length} / പെൺ: {ledger.girls.length}
+              {ledger.other.length > 0 ? ` / മറ്റുള്ളവ: ${ledger.other.length}` : ""}
             </p>
           </div>
 
@@ -350,7 +368,7 @@ export default function TarbiyahDailyLedgerModal({
             <button
               type="button"
               onClick={() => window.print()}
-              disabled={ledger.totalStudents === 0}
+              disabled={ledger.totalStudents === 0 || ledger.days.length === 0}
               className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
             >
               <Printer className="w-4 h-4" />
@@ -475,7 +493,9 @@ export default function TarbiyahDailyLedgerModal({
               <span>{SCORE_MODE_PRINT_LABELS[scoreMode]}</span>
               <span aria-hidden="true">·</span>
               <span>
-                {cycle.startDate} മുതൽ {cycle.endDate} വരെ
+                {ledger.startDate && ledger.endDate
+                  ? `${ledger.startDate} മുതൽ ${ledger.endDate} വരെ`
+                  : "തീയതി നിശ്ചയിച്ചിട്ടില്ല"}
               </span>
               {!prefillPoints && (
                 <>
@@ -486,7 +506,11 @@ export default function TarbiyahDailyLedgerModal({
             </div>
           </div>
 
-          {ledger.totalStudents === 0 ? (
+          {ledger.days.length === 0 ? (
+            <div className="py-12 text-center text-sm font-bold text-slate-500">
+              ഈ തർബിയ്യത്ത് സൈക്കിളിന് തുടക്ക/അവസാന തീയതികൾ നിശ്ചയിച്ചിട്ടില്ല.
+            </div>
+          ) : ledger.totalStudents === 0 ? (
             <div className="py-12 text-center text-sm font-bold text-slate-500">
               തിരഞ്ഞെടുത്ത ക്ലാസിൽ/ഡിവിഷനിൽ വിദ്യാർത്ഥികളെ കണ്ടെത്തിയില്ല.
             </div>
@@ -502,7 +526,7 @@ export default function TarbiyahDailyLedgerModal({
           <div className="ledger-footer pt-3 border-t border-slate-300 flex flex-wrap items-end justify-between gap-4 text-[10px] font-semibold text-slate-700">
             <div className="space-y-0.5">
               <div>
-                D1–D{ledger.days.length}: ദൈനംദിന പോയിന്റ്
+                {ledger.days.length > 0 ? `D1–D${ledger.days.length}: ദൈനംദിന പോയിന്റ്` : "ദൈനംദിന പോയിന്റ്"}
                 <span aria-hidden="true"> · </span>
                 T: ഇതുവരെയുള്ള ആകെ പോയിന്റ്
                 {showOtherCol ? " · മറ്റു: ആഴ്ച/ടേം ചോദ്യ പോയിന്റ്" : ""}
@@ -512,7 +536,8 @@ export default function TarbiyahDailyLedgerModal({
                 <span aria-hidden="true"> · </span>
                 ആകെ കോളങ്ങൾ: {totalColsCount}
                 <span aria-hidden="true"> · </span>
-                ആകെ വിദ്യാർത്ഥികൾ: {ledger.totalStudents} (ആൺ {ledger.boys.length}, പെൺ {ledger.girls.length})
+                ആകെ വിദ്യാർത്ഥികൾ: {ledger.totalStudents} (ആൺ {ledger.boys.length}, പെൺ {ledger.girls.length}
+                {ledger.other.length > 0 ? `, മറ്റുള്ളവ ${ledger.other.length}` : ""})
               </div>
             </div>
 

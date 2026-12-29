@@ -541,7 +541,7 @@ textarea:focus-visible {
   /* A4 Landscape single-page daily points ledger (fully isolated from #root) */
   body.print-ledger-active {
     page: print-landscape-mode;
-    width: 297mm !important;
+    width: 100% !important;
     max-width: 297mm !important;
   }
 
@@ -557,14 +557,14 @@ textarea:focus-visible {
     opacity: 1 !important;
     position: static !important;
     inset: auto !important;
-    width: 297mm !important;
+    width: 100% !important;
     max-width: 297mm !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
     background: white !important;
-    margin: 0 !important;
+    margin: 0 auto !important;
     padding: 0 !important;
     border: none !important;
   }
@@ -588,7 +588,7 @@ textarea:focus-visible {
     display: block !important;
     visibility: visible !important;
     opacity: 1 !important;
-    width: 297mm !important;
+    width: 100% !important;
     max-width: 297mm !important;
     margin: 0 auto !important;
     padding: 4mm 4.5mm !important;
@@ -659,11 +659,24 @@ textarea:focus-visible {
   body.print-ledger-active .ledger-density-ultra .ledger-col-name { width: 64px !important; }
   body.print-ledger-active .ledger-density-ultra .ledger-col-subdate { font-size: 4px !important; }
 
+  body.print-ledger-active .ledger-table thead {
+    display: table-header-group !important;
+  }
+  body.print-ledger-active .ledger-section-header,
+  body.print-ledger-active .ledger-section-title {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+    font-size: 8.5px !important;
+  }
   body.print-ledger-active .ledger-title { font-size: 13px !important; }
   body.print-ledger-active .ledger-subtitle,
   body.print-ledger-active .ledger-meta { font-size: 8px !important; }
-  body.print-ledger-active .ledger-section-title { font-size: 8.5px !important; }
-  body.print-ledger-active .ledger-footer { font-size: 7.5px !important; padding-top: 4px !important; }
+  body.print-ledger-active .ledger-footer {
+    font-size: 7.5px !important;
+    padding-top: 4px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
 }
 
 /* Screen helpers for horizontally scrollable daily points ledger */
