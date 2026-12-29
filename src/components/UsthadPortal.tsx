@@ -37,6 +37,7 @@ import {
   Loader2,
   FileSpreadsheet,
   CalendarDays,
+  Table2,
 } from "lucide-react";
 import {
   Student,
@@ -164,6 +165,7 @@ import {
   appendPatchEntryToSheet,
   FullSheetWorkspaceSnapshot,
 } from "../services/googleSheetsDb";
+import TarbiyahDailyLedgerModal from "./tarbiyah/TarbiyahDailyLedgerModal";
 
 type UsthadPortalTab = "home" | "students" | "tarbiyah";
 
@@ -470,6 +472,7 @@ export default function UsthadPortal({
   const [expandedTarbiyahStudentId, setExpandedTarbiyahStudentId] = useState<string | null>(null);
   const [hasUnsavedTarbiyah, setHasUnsavedTarbiyah] = useState<boolean>(false);
   const [tarbiyahRankPngBusy, setTarbiyahRankPngBusy] = useState<"download" | "whatsapp" | null>(null);
+  const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
   const [tarbiyahSubTab, setTarbiyahSubTab] = useState<
     "entry" | "pending_reminders" | "rank_print"
   >("entry");
@@ -4424,6 +4427,18 @@ export default function UsthadPortal({
                         <span>വാട്സ്ആപ്പ് (PNG)</span>
                       </button>
 
+                      {activeTarbiyahCycle && (
+                        <button
+                          type="button"
+                          onClick={() => setLedgerModalOpen(true)}
+                          className="min-h-[42px] px-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                          title="ക്ലാസ്/ഡിവിഷൻ തിരിച്ച് ദൈനംദിന പോയിന്റ് നില (A4 Landscape PDF)"
+                        >
+                          <Table2 className="w-4 h-4" />
+                          <span>പോയിന്റ് നില (A4 PDF)</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => window.print()}
@@ -4831,6 +4846,23 @@ export default function UsthadPortal({
         existingStudentsCount={scopedStudents.length}
         existingStudents={portalState?.students || []}
       />
+
+      {activeTarbiyahCycle && (
+        <TarbiyahDailyLedgerModal
+          isOpen={ledgerModalOpen}
+          onClose={() => setLedgerModalOpen(false)}
+          cycle={activeTarbiyahCycle}
+          students={portalState?.students || []}
+          madrasaName={
+            portalState?.madrasaProfile?.madrasaName || publicMeta?.madrasaName || "സമസ്ത മദ്റസ"
+          }
+          madrasaPlace={portalState?.madrasaProfile?.madrasaPlace || publicMeta?.madrasaPlace}
+          madrasaRegNo={portalState?.madrasaProfile?.madrasaRegNo || publicMeta?.madrasaRegNo}
+          lockedClass={assignedClass}
+          lockedDivision={assignedDiv}
+          usthadName={loggedInUsthad?.name}
+        />
+      )}
 
       <ConfirmModal
         isOpen={Boolean(confirmOptions)}

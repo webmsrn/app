@@ -12,6 +12,7 @@ import {
   Plus,
   Printer,
   Sparkles,
+  Table2,
   Trash2,
   Trophy,
   Unlock,
@@ -42,6 +43,7 @@ import {
 } from "../../utils/meeladTeamEngine";
 import TeamSpiritScoreboard from "../TeamSpiritScoreboard";
 import TarbiyahPrintSheetModal from "./TarbiyahPrintSheetModal";
+import TarbiyahDailyLedgerModal from "./TarbiyahDailyLedgerModal";
 import {
   PublishConfirmModal,
   CheckpointCreateModal,
@@ -78,6 +80,7 @@ export default function SadarRanksPublishTab({
   const [classFilter, setClassFilter] = useState<string>("ALL");
   const [checkpointSavedMsg, setCheckpointSavedMsg] = useState(false);
   const [printSheetOpen, setPrintSheetOpen] = useState(false);
+  const [ledgerModalOpen, setLedgerModalOpen] = useState(false);
 
   // Modals state
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
@@ -360,6 +363,18 @@ export default function SadarRanksPublishTab({
             >
               {cycle.isPublishedBySadar ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               <span>{cycle.isPublishedBySadar ? "ഫലം പിൻവലിക്കുക" : "ഫലം ഇപ്പോൾ പബ്ലിഷ് ചെയ്യുക"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLedgerModalOpen(true)}
+              className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                themeDark ? "border-emerald-700/60 text-emerald-300 hover:bg-emerald-950/40" : "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+              }`}
+              title="ക്ലാസ്/ഡിവിഷൻ തിരിച്ച് ദൈനംദിന പോയിന്റ് നില (A4 Landscape PDF)"
+            >
+              <Table2 className="w-4 h-4" />
+              <span>പോയിന്റ് നില (A4 PDF)</span>
             </button>
 
             <button
@@ -765,6 +780,17 @@ export default function SadarRanksPublishTab({
         standings={standings}
         masterRows={masterRows}
         allCyclesCount={allCycles.filter((c) => !c.isArchived).length}
+      />
+
+      <TarbiyahDailyLedgerModal
+        isOpen={ledgerModalOpen}
+        onClose={() => setLedgerModalOpen(false)}
+        cycle={cycle}
+        students={students}
+        madrasaName={madrasaName}
+        madrasaPlace={madrasaPlace}
+        madrasaRegNo={madrasaRegNo}
+        defaultClass={classFilter !== "ALL" ? classFilter : undefined}
       />
 
       <PublishConfirmModal

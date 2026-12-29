@@ -537,5 +537,147 @@ textarea:focus-visible {
     page-break-after: auto !important;
     break-after: auto !important;
   }
+
+  /* A4 Landscape single-page daily points ledger (fully isolated from #root) */
+  body.print-ledger-active #root {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body.print-ledger-active .ledger-print-portal-root {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    position: static !important;
+    inset: auto !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: white !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.print-ledger-active .ledger-preview-viewport,
+  body.print-ledger-active .ledger-scroll-wrap {
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: white !important;
+  }
+
+  body.print-ledger-active .ledger-landscape-sheet {
+    page: print-landscape-mode !important;
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 297mm !important;
+    max-width: 297mm !important;
+    margin: 0 auto !important;
+    padding: 4mm 4.5mm !important;
+    box-sizing: border-box !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: white !important;
+  }
+
+  body.print-ledger-active .ledger-sticky-1,
+  body.print-ledger-active .ledger-sticky-2,
+  body.print-ledger-active .ledger-sticky-3 {
+    position: static !important;
+    left: auto !important;
+    z-index: auto !important;
+    box-shadow: none !important;
+  }
+
+  body.print-ledger-active .ledger-table {
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+  }
+
+  body.print-ledger-active .ledger-table th,
+  body.print-ledger-active .ledger-table td {
+    padding: 1.5px 1px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    line-height: 1.15 !important;
+  }
+
+  body.print-ledger-active .ledger-density-normal {
+    font-size: 8.5px !important;
+  }
+  body.print-ledger-active .ledger-density-normal .ledger-col-no { width: 18px !important; }
+  body.print-ledger-active .ledger-density-normal .ledger-col-adm { width: 34px !important; }
+  body.print-ledger-active .ledger-density-normal .ledger-col-name { width: 112px !important; }
+
+  body.print-ledger-active .ledger-density-compact {
+    font-size: 7.2px !important;
+  }
+  body.print-ledger-active .ledger-density-compact .ledger-col-no { width: 15px !important; }
+  body.print-ledger-active .ledger-density-compact .ledger-col-adm { width: 28px !important; }
+  body.print-ledger-active .ledger-density-compact .ledger-col-name { width: 92px !important; }
+
+  body.print-ledger-active .ledger-density-tight {
+    font-size: 6px !important;
+  }
+  body.print-ledger-active .ledger-density-tight .ledger-col-no { width: 13px !important; }
+  body.print-ledger-active .ledger-density-tight .ledger-col-adm { width: 24px !important; }
+  body.print-ledger-active .ledger-density-tight .ledger-col-name { width: 78px !important; }
+
+  body.print-ledger-active .ledger-density-ultra {
+    font-size: 5px !important;
+  }
+  body.print-ledger-active .ledger-density-ultra .ledger-col-no { width: 11px !important; }
+  body.print-ledger-active .ledger-density-ultra .ledger-col-adm { width: 20px !important; }
+  body.print-ledger-active .ledger-density-ultra .ledger-col-name { width: 64px !important; }
+  body.print-ledger-active .ledger-density-ultra .ledger-col-subdate { font-size: 4px !important; }
+
+  body.print-ledger-active .ledger-title { font-size: 13px !important; }
+  body.print-ledger-active .ledger-subtitle,
+  body.print-ledger-active .ledger-meta { font-size: 8px !important; }
+  body.print-ledger-active .ledger-section-title { font-size: 8.5px !important; }
+  body.print-ledger-active .ledger-footer { font-size: 7.5px !important; padding-top: 4px !important; }
+}
+
+/* Full-width unclipped PNG capture mode */
+.ledger-png-capture .ledger-scroll-wrap {
+  overflow: visible !important;
+}
+.ledger-png-capture .ledger-sticky-1,
+.ledger-png-capture .ledger-sticky-2,
+.ledger-png-capture .ledger-sticky-3 {
+  position: static !important;
+  left: auto !important;
+  box-shadow: none !important;
+}
+
+/* Screen helpers for horizontally scrollable daily points ledger */
+.ledger-table th,
+.ledger-table td {
+  padding: 5px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ledger-col-no { min-width: 30px; }
+.ledger-col-adm { min-width: 56px; }
+.ledger-col-name { min-width: 140px; max-width: 185px; }
+.ledger-col-day { min-width: 36px; }
+.ledger-col-total { min-width: 36px; }
+.ledger-col-subdate { font-size: 9px !important; padding: 2px 3px !important; }
+.ledger-name-text { display: block; overflow: hidden; text-overflow: ellipsis; }
+
+@media screen {
+  .ledger-sticky-1 { position: sticky; left: 0; z-index: 12; }
+  .ledger-sticky-2 { position: sticky; left: 30px; z-index: 12; }
+  .ledger-sticky-3 { position: sticky; left: 86px; z-index: 12; box-shadow: 2px 0 0 rgba(148, 163, 184, 0.45); }
 }
 
